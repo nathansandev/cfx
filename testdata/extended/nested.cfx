@@ -1,0 +1,5 @@
+matrix = [[1, 2], [3, 4]]
+settings = { debug = true, level = "verbose" }
+ports = [8080, 8443, 3000]
+empty_array = []
+empty_table = {}
