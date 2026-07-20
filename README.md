@@ -9,6 +9,26 @@ CFX parses Classic and Extended configuration files for Go applications.
 
 Use `ModeAuto` with file APIs to select Classic for `.conf` files and Extended for `.cfx` files. Reader and byte-slice APIs require an explicit mode.
 
+```cfx
+# Comments, sections, typed scalars
+[server]
+host = "localhost"
+port = 8080
+debug = true
+timeout = 30.5
+nothing = null
+
+# Dotted sections, arrays, inline tables
+[deploy.registry]
+tags = ["v1.0", "v2.0"]
+limits = { cpu = "2", mem = "512" }
+matrix = [[1, 0], [0, 1]]
+
+# Type annotation (validates value at parse time)
+count: int = 100
+ratio: float = 0.75
+```
+
 ## Usage
 
 ```go
