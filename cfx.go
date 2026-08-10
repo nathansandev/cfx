@@ -24,6 +24,9 @@ func Parse(r io.Reader, opts Options) (*Document, error) {
 			Message: "cannot auto-detect mode from a reader; specify ModeClassic or ModeExtended",
 		}
 	}
+	if err := validateMode(opts.Mode); err != nil {
+		return nil, err
+	}
 	data, err := readLimited(r)
 	if err != nil {
 		return nil, &cfxdata.Error{
@@ -43,6 +46,11 @@ func Parse(r io.Reader, opts Options) (*Document, error) {
 // mode is determined by the file extension: .conf selects ModeClassic, .cfx
 // selects ModeExtended. Any other extension with ModeAuto returns an error.
 func ParseFile(path string, opts Options) (*Document, error) {
+	if opts.Mode != ModeAuto {
+		if err := validateMode(opts.Mode); err != nil {
+			return nil, err
+		}
+	}
 	data, err := readFileLimited(path)
 	if err != nil {
 		return nil, &cfxdata.Error{
@@ -80,6 +88,9 @@ func Unmarshal(data []byte, v any, opts Options) error {
 			Message: "cannot auto-detect mode for byte slice; specify ModeClassic or ModeExtended",
 		}
 	}
+	if err := validateMode(opts.Mode); err != nil {
+		return err
+	}
 	if int64(len(data)) > maxInputSize {
 		return &cfxdata.Error{
 			Message: fmt.Sprintf("input too large: %d bytes (max %d)", len(data), maxInputSize),
@@ -96,6 +107,11 @@ func Unmarshal(data []byte, v any, opts Options) error {
 // UnmarshalFile reads and parses the file at path, then decodes the result
 // into v. Mode is auto-detected from the file extension unless explicitly set.
 func UnmarshalFile(path string, v any, opts Options) error {
+	if opts.Mode != ModeAuto {
+		if err := validateMode(opts.Mode); err != nil {
+			return err
+		}
+	}
 	data, err := readFileLimited(path)
 	if err != nil {
 		return &cfxdata.Error{
@@ -132,6 +148,9 @@ func UnmarshalFile(path string, v any, opts Options) error {
 
 // parseBytes parses the given byte slice using the specified mode.
 func parseBytes(data []byte, filename string, mode Mode) (*Document, error) {
+	if err := validateMode(mode); err != nil {
+		return nil, err
+	}
 	lx := lexer.New(data, filename)
 	classicMode := (mode == ModeClassic)
 	doc, err := parser.Parse(lx, classicMode)
@@ -139,6 +158,14 @@ func parseBytes(data []byte, filename string, mode Mode) (*Document, error) {
 		return nil, err
 	}
 	return doc, nil
+}
+
+// validateMode rejects values that do not identify a concrete grammar.
+func validateMode(mode Mode) error {
+	if mode != ModeClassic && mode != ModeExtended {
+		return &cfxdata.Error{Message: fmt.Sprintf("invalid mode %d", mode)}
+	}
+	return nil
 }
 
 // readLimited reads at most maxInputSize+1 bytes so callers can reject an

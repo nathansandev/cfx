@@ -1,12 +1,12 @@
 package cfx
 
-// Mode selects the parsing grammar.
+// Mode selects the CFX grammar used for parsing or serialization.
 type Mode int
 
 const (
 	// ModeAuto selects the grammar based on the file extension. .conf maps to
-	// ModeClassic, .cfx maps to ModeExtended. ModeAuto is rejected when parsing
-	// from a reader without a filename.
+	// ModeClassic and .cfx maps to ModeExtended. It is rejected by APIs without
+	// a filename.
 	ModeAuto Mode = iota
 
 	// ModeClassic selects the CFX Classic grammar. Every value is a string.
@@ -18,10 +18,11 @@ const (
 	ModeExtended
 )
 
-// Options configures the parser and decoder behavior.
+// Options configures parsing, decoding, and serialization.
 type Options struct {
-	// Mode selects the parsing grammar. Zero value (ModeAuto) defers to
-	// file extension detection in ParseFile, or is rejected by Parse.
+	// Mode selects the grammar. Zero value (ModeAuto) defers to file extension
+	// detection in file APIs, or is rejected by reader and byte-slice APIs.
+	// Other values are invalid and cause the operation to return an error.
 	Mode Mode
 
 	// Strict, when true, causes Unmarshal to return an error if the document

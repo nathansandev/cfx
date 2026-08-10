@@ -4,29 +4,45 @@ import (
 	"github.com/nathansandev/cfx/internal/cfxdata"
 )
 
-// Type aliases for the public API, backed by cfxdata types.
+// Type identifies the kind of a CFX value.
 type Type = cfxdata.Type
 
-// Exported type constants.
 const (
+	// StringType identifies a string value.
 	StringType = cfxdata.StringType
-	IntType    = cfxdata.IntType
-	FloatType  = cfxdata.FloatType
-	BoolType   = cfxdata.BoolType
-	NullType   = cfxdata.NullType
-	ArrayType  = cfxdata.ArrayType
-	TableType  = cfxdata.TableType
+	// IntType identifies an integer value.
+	IntType = cfxdata.IntType
+	// FloatType identifies a floating-point value.
+	FloatType = cfxdata.FloatType
+	// BoolType identifies a boolean value.
+	BoolType = cfxdata.BoolType
+	// NullType identifies a null value.
+	NullType = cfxdata.NullType
+	// ArrayType identifies an array value.
+	ArrayType = cfxdata.ArrayType
+	// TableType identifies a table value.
+	TableType = cfxdata.TableType
 )
 
 // Value is the interface implemented by all concrete value types.
 type Value = cfxdata.Value
 
-// Concrete value types.
+// String represents a string value.
 type String = cfxdata.String
+
+// Int represents an integer value.
 type Int = cfxdata.Int
+
+// Float represents a floating-point value.
 type Float = cfxdata.Float
+
+// Bool represents a boolean value.
 type Bool = cfxdata.Bool
+
+// Null represents a null value.
 type Null = cfxdata.Null
+
+// Array represents an ordered collection of values.
 type Array = cfxdata.Array
 
 // TableValue wraps a Table so it can be stored as a Value.
@@ -39,4 +55,6 @@ type Table = cfxdata.Table
 type Document = cfxdata.Document
 
 // SplitPath splits a dotted path into its component keys.
-var SplitPath = cfxdata.SplitPath
+func SplitPath(path string) []string {
+	return cfxdata.SplitPath(path)
+}

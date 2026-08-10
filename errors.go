@@ -6,7 +6,8 @@ import (
 	"github.com/nathansandev/cfx/internal/cfxdata"
 )
 
-// Error is an alias for the underlying error type used across the package.
+// Error reports a CFX parsing, decoding, or serialization failure. It may
+// include source position information and an underlying cause.
 type Error = cfxdata.Error
 
 // PositionError creates an Error with source position information.

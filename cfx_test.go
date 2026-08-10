@@ -17,6 +17,13 @@ func TestParseAutoRejectedReader(t *testing.T) {
 	}
 }
 
+func TestParseInvalidMode(t *testing.T) {
+	_, err := Parse(bytes.NewReader([]byte("key = value")), Options{Mode: Mode(99)})
+	if err == nil {
+		t.Fatal("expected error for invalid mode")
+	}
+}
+
 func TestParseClassicMode(t *testing.T) {
 	input := []byte("[server]\nhost = localhost\nport = 8080")
 	r := bytes.NewReader(input)
@@ -155,6 +162,14 @@ func TestUnmarshalAutoRejectedReader(t *testing.T) {
 	err := Unmarshal([]byte("key = val"), &cfg, Options{Mode: ModeAuto})
 	if err == nil {
 		t.Fatal("expected error for ModeAuto")
+	}
+}
+
+func TestUnmarshalInvalidMode(t *testing.T) {
+	var cfg map[string]any
+	err := Unmarshal([]byte("key = value"), &cfg, Options{Mode: Mode(99)})
+	if err == nil {
+		t.Fatal("expected error for invalid mode")
 	}
 }
 
