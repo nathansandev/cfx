@@ -1,0 +1,5 @@
+ ; leading comment
+key = "a\\b" ; preserve marker
+
+[Section] # header comment
+ key = value#tail

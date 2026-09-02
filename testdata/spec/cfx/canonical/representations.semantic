@@ -1,0 +1,8 @@
+string	/q"\k	"value"
+array	/items	
+integer	/items/0	1
+array	/items/1	
+integer	/items/1/0	2
+table	/items/2	
+string	/items/2/key	"v"
+string	/text	"line\ta\"\"\"b\ntail"

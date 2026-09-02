@@ -1,0 +1,5 @@
+text = """first
+second"""
+tricky = """a\"""b
+tail"""
+tabbed = """first	second"""

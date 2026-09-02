@@ -1,0 +1,6 @@
+# leading comment
+a = [1, /* inline */ 2, // trailing element comment
+ 3,]
+b = {
+  key = "value", # inline table comment
+}

@@ -1,0 +1,5 @@
+string	/server.name	"edge"
+string	/a~1b	"slash"
+string	/配置.name	"unicode"
+string	/server/host	"localhost"
+string	/deploy/registry/tag	"v1"

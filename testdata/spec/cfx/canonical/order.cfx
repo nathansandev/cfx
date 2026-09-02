@@ -1,0 +1,6 @@
+root:BOOL = true
+"a.b" = "x"
+[z]
+z = 1
+[a]
+b = 2

@@ -1,0 +1,8 @@
+root = 1
+
+[a]
+b = 2
+parent = "p"
+
+[a.child]
+value = 3

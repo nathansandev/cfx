@@ -1,0 +1,18 @@
+string	/s	"x"
+assertion	/s	string
+integer	/i	1
+assertion	/i	int
+integer	/f	4503599627370496
+assertion	/f	float
+integer	/fmax	9007199254740992
+assertion	/fmax	float
+boolean	/b	false
+assertion	/b	bool
+float	/n	0x3ff0000000000000
+assertion	/n	number
+null	/z	
+assertion	/z	null
+array	/a	
+assertion	/a	array
+table	/t	
+assertion	/t	table

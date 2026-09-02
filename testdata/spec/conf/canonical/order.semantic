@@ -1,0 +1,5 @@
+string	/a-section/x	"one"
+string	/a	"first"
+string	/b	"middle"
+string	/z-section/b	"zed"
+string	/z	"last"

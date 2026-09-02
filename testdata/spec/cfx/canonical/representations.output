@@ -1,0 +1,4 @@
+items = [1, [2], { key = "v" }]
+"q\"\\k" = "value"
+text = """line\ta\"\"\"b
+tail"""

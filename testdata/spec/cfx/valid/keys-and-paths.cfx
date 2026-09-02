@@ -1,0 +1,7 @@
+"server.name" = "edge"
+"a/b" = "slash"
+"配置.name" = "unicode"
+[server]
+host = "localhost"
+[deploy.registry]
+tag = "v1"

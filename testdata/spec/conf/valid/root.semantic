@@ -1,0 +1,5 @@
+string	/empty	""
+string	/hash	"a#b"
+string	/host	"localhost"
+string	/literal	"value"
+string	/port	"8080"

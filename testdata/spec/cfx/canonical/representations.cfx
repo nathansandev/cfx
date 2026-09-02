@@ -1,0 +1,8 @@
+"q\"\\k" = "value"
+items = [
+  1, /* nested */ [2],
+  { key = "v", // trailing pair
+  },
+]
+text = """line	a\"""b
+tail"""

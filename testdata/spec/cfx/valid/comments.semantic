@@ -1,0 +1,6 @@
+array	/a	
+integer	/a/0	1
+integer	/a/1	2
+integer	/a/2	3
+table	/b	
+string	/b/key	"value"

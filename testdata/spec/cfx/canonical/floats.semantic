@@ -1,0 +1,7 @@
+float	/above	0x444b1ae4d6e2ef50
+float	/below	0x3e7ad7f29abcaf48
+float	/high	0x4415af1d78b58c40
+float	/low	0x3eb0c6f7a0b5ed8d
+float	/negative_zero	0x8000000000000000
+float	/ordinary	0x3ff8000000000000
+float	/shortest	0x3ff3c0ca428c59fb

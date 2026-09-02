@@ -1,0 +1,5 @@
+integer	/z/z	1
+integer	/a/b	2
+boolean	/root	true
+assertion	/root	bool
+string	/a.b	"x"

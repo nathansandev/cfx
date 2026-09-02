@@ -1,15 +1,11 @@
-// Package cfx implements parsing and serialization for the CFX configuration
-// format.
+// Package cfx provides Go APIs for parsing, serializing, and decoding CFX configuration
+// documents.
 //
-// CFX v0.2 is data-only. It does not read files beyond the explicitly requested path,
-// does not access environment variables, cannot execute code, and does not dereference
-// imports. Parsing and serialization are deterministic and suitable for bootstrap and
-// configuration tools. Bare keys start with an ASCII letter, underscore, or hyphen and
-// may continue with ASCII digits. Non-ASCII bare keys are rejected to keep tokenization
-// deterministic.
+// The CFX project defines three configuration languages—CONF, INI, and CFX—through the language
+// specifications under docs/. Those specifications and the project charter are authoritative.
+// This package is being aligned with that baseline; its current behavior must not be treated as
+// the language definition while the alignment work is in progress.
 //
-// The package exposes separate document-oriented Parse functions and
-// encoding/json-style Unmarshal functions for decoding into Go values. Marshal
-// serializes Go values and parsed document values with sorted keys.
-
+// The language family is data-only. Its parsers do not import files, read the environment,
+// interpolate values, execute code, or resolve secrets.
 package cfx

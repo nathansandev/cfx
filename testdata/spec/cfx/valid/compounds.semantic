@@ -1,0 +1,9 @@
+array	/data	
+boolean	/data/0	true
+boolean	/data/1	false
+null	/data/2	
+array	/data/3	
+integer	/data/3/0	1
+integer	/data/3/1	2
+table	/data/4	
+integer	/data/4/x.y	3

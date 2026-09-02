@@ -1,0 +1,6 @@
+[server]
+port = 80
+[server.tls]
+enabled = true
+[server]
+host = "edge"

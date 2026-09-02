@@ -1,0 +1,8 @@
+"a.b" = "x"
+root:bool = true
+
+[a]
+b = 2
+
+[z]
+z = 1

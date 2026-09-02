@@ -1,0 +1,14 @@
+b = value
+backspace = "\u0008"
+control = "\r\tA"
+newline = "line\nnext"
+nul = "\u0000"
+quote = "\"start"
+root = "#start"
+z = edge value
+
+[Z]
+z = 1
+
+[a]
+x = 2

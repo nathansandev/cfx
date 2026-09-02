@@ -1,0 +1,5 @@
+string	/name	"demo"
+integer	/count	-42
+float	/ratio	0x3ff8000000000000
+boolean	/enabled	true
+null	/nothing	

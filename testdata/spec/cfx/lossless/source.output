@@ -1,0 +1,6 @@
+/* preserve block */
+key: STRING= "value" // preserve spelling
+values = [
+  1, // first
+  2,
+]

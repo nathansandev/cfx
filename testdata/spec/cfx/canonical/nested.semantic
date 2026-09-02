@@ -1,0 +1,4 @@
+integer	/root	1
+integer	/a/b	2
+string	/a/parent	"p"
+integer	/a/child/value	3

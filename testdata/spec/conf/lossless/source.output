@@ -1,0 +1,5 @@
+  # keep this indentation
+name   =  value # preserve marker
+
+[section] # preserve header comment
+ key = x

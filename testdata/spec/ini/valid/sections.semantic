@@ -1,0 +1,4 @@
+string	/root	"yes"
+string	/Server/Host	"localhost"
+string	/Server/Port	"8080"
+string	/server/Host	"lower"

@@ -1,0 +1,3 @@
+string	/root	"r"
+string	/server/host	"localhost"
+string	/server/port	"80"

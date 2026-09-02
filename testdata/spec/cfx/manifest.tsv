@@ -1,0 +1,56 @@
+case_id	language	spec_version	category	input_path	semantic_expected_path	output_expected_path	error_category	error_offset	error_line	error_column	limits
+CFX-VALID-001	cfx	v0.1.0	valid	testdata/spec/cfx/valid/scalars.cfx	testdata/spec/cfx/valid/scalars.semantic						
+CFX-VALID-002	cfx	v0.1.0	valid	testdata/spec/cfx/valid/keys-and-paths.cfx	testdata/spec/cfx/valid/keys-and-paths.semantic						
+CFX-VALID-003	cfx	v0.1.0	valid	testdata/spec/cfx/valid/comments.cfx	testdata/spec/cfx/valid/comments.semantic						
+CFX-VALID-004	cfx	v0.1.0	valid	testdata/spec/cfx/valid/compounds.cfx	testdata/spec/cfx/valid/compounds.semantic						
+CFX-VALID-005	cfx	v0.1.0	valid	testdata/spec/cfx/valid/multiline.cfx	testdata/spec/cfx/valid/multiline.semantic						
+CFX-VALID-006	cfx	v0.1.0	valid	testdata/spec/cfx/valid/assertions.cfx	testdata/spec/cfx/valid/assertions.semantic						
+CFX-VALID-007	cfx	v0.1.0	valid	testdata/spec/cfx/valid/numbers.cfx	testdata/spec/cfx/valid/numbers.semantic						
+CFX-VALID-008	cfx	v0.1.0	valid	testdata/spec/cfx/valid/section-reopen.cfx	testdata/spec/cfx/valid/section-reopen.semantic						
+CFX-VALID-009	cfx	v0.1.0	valid	testdata/spec/cfx/valid/string-boundary.cfx	testdata/spec/cfx/valid/string-boundary.semantic						
+CFX-VALID-010	cfx	v0.1.0	valid	testdata/spec/cfx/valid/crlf.cfx	testdata/spec/cfx/valid/crlf.semantic						
+CFX-VALID-011	cfx	v0.1.0	valid	testdata/spec/cfx/valid/final-no-newline.cfx	testdata/spec/cfx/valid/final-no-newline.semantic						
+CFX-VALID-012	cfx	v0.1.0	valid	testdata/spec/cfx/valid/escapes.cfx	testdata/spec/cfx/valid/escapes.semantic						
+CFX-INVALID-001	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/duplicate-key.cfx	testdata/spec/cfx/invalid/duplicate-key.error		duplicate-key	6	2	1	
+CFX-INVALID-002	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/path-conflict.cfx	testdata/spec/cfx/invalid/path-conflict.error		scalar-table-conflict	7	2	2	
+CFX-INVALID-003	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assertion-mismatch.cfx	testdata/spec/cfx/invalid/assertion-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-004	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/unknown-assertion.cfx	testdata/spec/cfx/invalid/unknown-assertion.error		unknown-type-assertion	3	1	4	
+CFX-INVALID-005	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/invalid-number.cfx	testdata/spec/cfx/invalid/invalid-number.error		invalid-number	4	1	5	
+CFX-INVALID-006	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/invalid-escape.cfx	testdata/spec/cfx/invalid/invalid-escape.error		invalid-escape	5	1	6	
+CFX-INVALID-007	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/unterminated-comment.cfx	testdata/spec/cfx/invalid/unterminated-comment.error		unexpected-token	4	1	5	
+CFX-INVALID-008	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/non-finite.cfx	testdata/spec/cfx/invalid/non-finite.error		non-finite-float	4	1	5	
+CFX-INVALID-009	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-string-mismatch.cfx	testdata/spec/cfx/invalid/assert-string-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-010	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-float-mismatch.cfx	testdata/spec/cfx/invalid/assert-float-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-011	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-bool-mismatch.cfx	testdata/spec/cfx/invalid/assert-bool-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-012	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-number-mismatch.cfx	testdata/spec/cfx/invalid/assert-number-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-013	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-null-mismatch.cfx	testdata/spec/cfx/invalid/assert-null-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-014	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-array-mismatch.cfx	testdata/spec/cfx/invalid/assert-array-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-015	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/assert-table-mismatch.cfx	testdata/spec/cfx/invalid/assert-table-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-016	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/invalid-key.cfx	testdata/spec/cfx/invalid/invalid-key.error		invalid-key	0	1	1	
+CFX-INVALID-017	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/invalid-string.cfx	testdata/spec/cfx/invalid/invalid-string.error		invalid-string	4	1	5	
+CFX-INVALID-018	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/integer-overflow.cfx	testdata/spec/cfx/invalid/integer-overflow.error		integer-overflow	4	1	5	
+CFX-INVALID-019	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/float-underflow.cfx	testdata/spec/cfx/invalid/float-underflow.error		float-underflow	4	1	5	
+CFX-INVALID-020	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/closed-table-section.cfx	testdata/spec/cfx/invalid/closed-table-section.error		duplicate-or-conflicting-section	14	2	2	
+CFX-INVALID-022	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/string-prefix.cfx	testdata/spec/cfx/invalid/string-prefix.error		invalid-string	8	1	9	
+CFX-INVALID-023	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/leading-dot.cfx	testdata/spec/cfx/invalid/leading-dot.error		invalid-number	4	1	5	
+CFX-INVALID-024	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/trailing-dot.cfx	testdata/spec/cfx/invalid/trailing-dot.error		invalid-number	4	1	5	
+CFX-INVALID-025	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/incomplete-exponent.cfx	testdata/spec/cfx/invalid/incomplete-exponent.error		invalid-number	4	1	5	
+CFX-INVALID-026	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/plus-sign.cfx	testdata/spec/cfx/invalid/plus-sign.error		invalid-number	4	1	5	
+CFX-INVALID-027	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/adjacent-number.cfx	testdata/spec/cfx/invalid/adjacent-number.error		invalid-number	4	1	5	
+CFX-CANON-001	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/order.cfx	testdata/spec/cfx/canonical/order.semantic	testdata/spec/cfx/canonical/order.output					
+CFX-CANON-002	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/empty.cfx	testdata/spec/cfx/canonical/empty.semantic	testdata/spec/cfx/canonical/empty.output					
+CFX-CANON-004	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/nested.cfx	testdata/spec/cfx/canonical/nested.semantic	testdata/spec/cfx/canonical/nested.output					
+CFX-CANON-005	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/representations.cfx	testdata/spec/cfx/canonical/representations.semantic	testdata/spec/cfx/canonical/representations.output					
+CFX-CANON-006	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/floats.cfx	testdata/spec/cfx/canonical/floats.semantic	testdata/spec/cfx/canonical/floats.output					
+CFX-CANON-007	cfx	v0.1.0	canonical	testdata/spec/cfx/canonical/crlf-multiline.cfx	testdata/spec/cfx/canonical/crlf-multiline.semantic	testdata/spec/cfx/canonical/crlf-multiline.output					
+CFX-LOSSLESS-001	cfx	v0.1.0	lossless	testdata/spec/cfx/lossless/source.cfx		testdata/spec/cfx/lossless/source.output					
+CFX-LOSSLESS-002	cfx	v0.1.0	lossless	testdata/spec/cfx/lossless/bom.cfx		testdata/spec/cfx/lossless/bom.output					
+CFX-LIMIT-001	cfx	v0.1.0	limits	testdata/spec/cfx/limits/input.cfx	testdata/spec/cfx/limits/input.semantic						small-input
+CFX-LIMIT-002	cfx	v0.1.0	limits	testdata/spec/cfx/limits/shallow-array.cfx	testdata/spec/cfx/limits/shallow-array.semantic						shallow-array
+CFX-INVALID-021	cfx	v0.1.0	invalid	testdata/spec/cfx/limits/too-large.cfx	testdata/spec/cfx/limits/too-large.error		resource-limit	1	1	2	one-byte-input
+CFX-INVALID-028	cfx	v0.1.0	invalid	testdata/spec/cfx/limits/deep-array.cfx	testdata/spec/cfx/limits/deep-array.error		resource-limit	7	1	8	deep-array
+CFX-INVALID-029	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/surrogate.cfx	testdata/spec/cfx/invalid/surrogate.error		invalid-escape	5	1	6	
+CFX-INVALID-030	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/out-of-range.cfx	testdata/spec/cfx/invalid/out-of-range.error		invalid-escape	5	1	6	
+CFX-INVALID-031	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/empty-quoted-key.cfx	testdata/spec/cfx/invalid/empty-quoted-key.error		invalid-key	0	1	1	
+CFX-CANON-003	cfx	v0.1.0	canonical	testdata/spec/cfx/lossless/bom.cfx	testdata/spec/cfx/canonical/bom.semantic	testdata/spec/cfx/canonical/bom.output					
+CFX-INVALID-032	cfx	v0.1.0	invalid	testdata/spec/cfx/invalid/invalid-utf8.cfx	testdata/spec/cfx/invalid/invalid-utf8.error		invalid-utf8	4	1	5	

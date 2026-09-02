@@ -1,0 +1,8 @@
+string	/literal	"semi;hash#"
+string	/message	"line\nnext"
+string	/path	"C:\\work\\#file"
+string	/controls	"\r\tA"
+string	/unicode	"A"
+string	/emoji	"😀"
+string	/quote	"say \"hi\""
+string	/nul	"\u0000"

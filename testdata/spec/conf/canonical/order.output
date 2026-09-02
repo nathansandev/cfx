@@ -1,0 +1,9 @@
+a = first
+b = middle
+z = last
+
+[a-section]
+x = one
+
+[z-section]
+b = zed

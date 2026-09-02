@@ -1,0 +1,7 @@
+above = 1e21
+below = 1e-7
+high = 100000000000000000000.0
+low = 0.000001
+negative_zero = -0.0
+ordinary = 1.5
+shortest = 1.2345678901234567
