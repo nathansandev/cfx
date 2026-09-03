@@ -1,0 +1,6 @@
+server = "localhost"
+[server]
+port = 8080
+duplicate = 1
+duplicate = 2
+bad-number = 01

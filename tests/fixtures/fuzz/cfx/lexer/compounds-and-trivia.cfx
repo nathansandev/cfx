@@ -1,0 +1,7 @@
+# comment
+items = [
+  1,
+  2,
+  { name = "x", enabled = true, },
+]
+settings = { retries = 3, }

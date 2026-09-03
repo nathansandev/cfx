@@ -2,7 +2,7 @@
 title: "INI Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-08-29
+last_updated: 2026-09-03
 author: cfx team
 language: INI
 version: v0.1.0
@@ -11,16 +11,19 @@ version: v0.1.0
 # INI Language Specification
 
 This document defines the repository-owned INI language. It adopts a strict, documented common
-core and does not claim compatibility with every application-specific dialect called INI.
+core and does not define application-specific dialect behavior.
 
-The specification is **Approved** and authoritative for INI v0.1.0. Its fixture IDs in
-`testdata/spec/ini/manifest.tsv` are approved conformance references. Future accepted
-syntax or semantic changes require a separately approved version.
+The specification is **Approved** and is the complete, self-contained authority for INI v0.1.0.
+Its fixture IDs in `tests/fixtures/spec/ini/manifest.tsv` are approved conformance references. Future
+accepted syntax or semantic changes require a separately approved version.
+
+This document contains the INI grammar, lexical rules, semantic values and declaration rules,
+diagnostics, resource accounting, and textual encodings. It is complete for INI. It does not
+define host-language APIs or application behavior.
 
 ## Scope and identity
 
 - The language name is **INI**.
-- The conventional file extension is `.ini`.
 - INI values are strings and tables only.
 - The root is a string-keyed table. Sections select one level of child tables.
 - Section names and keys are case-sensitive.
@@ -28,8 +31,6 @@ syntax or semantic changes require a separately approved version.
 - Assignment uses `=` only. A colon is not an alternate separator.
 - INI has no interpolation, inheritance, repeated-key arrays, continuation lines, platform
   registry semantics, executable directives, or implicit type conversion.
-- Filename-based selection is defined by the project mode-selection contract in Plan 050. A memory or stream
-  input requires explicit INI selection.
 
 The compatibility boundary is summarized in the compatibility section below. The source notes used
 during authoring are cached locally in `tmp/web-references/`. An application-specific behavior is
@@ -42,13 +43,64 @@ by the specification-governance policy. In this document, a requirement without 
 qualification is normative.
 
 The grammar and all INI language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, canonical
-encoding, and the language-level lossless identity guarantee. Cross-language API and editing rules
-are deliberately governed by Plans 050 and 060 rather than repeated here.
+productions; the surrounding sections define lexical context, semantics, diagnostics, resource
+accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
+are outside the language definition.
 
 The grammar's `document` production treats a final statement without a line ending as `final-line`.
 The `end-of-input` terminal is a zero-width marker used only at the end of that production; it is not
 an input character and is never placed inside a repetition.
+
+## Semantic model
+
+### Permitted value kinds
+
+The following lowercase ASCII identifiers are the stable INI value-kind spellings. They are
+identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
+internally, but any portable API, diagnostic, fixture, or serialized semantic result that names an
+INI value kind MUST use one of these spellings.
+
+| Stable identifier | Meaning | Produced by INI |
+|---|---|---|
+| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
+| `table` | A string-keyed collection of values. | structural |
+
+INI assignments produce `string` values only. The root table and the one-level section tables
+exist in the semantic projection but are not values produced by an INI assignment.
+
+INI does not produce `integer`, `float`, `boolean`, `null`, or `array` values. Those identifiers
+are not INI value kinds. The model is deliberately finite. It has no date, duration, bytes,
+expression, schema, executable, or implementation-defined custom kind. A later kind requires a
+governed language change.
+
+### Semantic result
+
+The semantic result of a valid INI document is a root `table` containing the string values and
+table structure defined by this specification. Tables have no semantic order.
+
+Comments, whitespace, source order, and source spelling are not part of INI semantic values. A
+source-preserving representation MAY retain those details, but this specification does not define
+its data structures or editing operations.
+
+### Equality
+
+INI value equality is recursive and type-sensitive:
+
+- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
+- Two `table` values are equal when they have the same decoded key set and each corresponding
+  value is equal. Table insertion or source order is ignored.
+
+There is no coercion in value equality. An INI value is never compared as a number, Boolean, or
+other non-string kind.
+
+### Semantic equivalence
+
+Two valid INI documents are semantically equivalent when their semantic results compare equal:
+
+- The root tables and all values are compared using the rules above.
+- Whitespace, comments, line endings, statement order, quote or escape spelling, and other source
+  trivia are ignored.
+- Application context and host implementation are not part of the semantic result.
 
 ## Encoding and source positions
 
@@ -56,7 +108,7 @@ an input character and is never placed inside a repetition.
 
 1. Input MUST be valid UTF-8.
 2. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is excluded from
-   semantic content, retained by a lossless document, and omitted by canonical encoding.
+    semantic content, retained by source-preserving rendering, and omitted by canonical encoding.
 3. LF and CRLF line endings are accepted. A bare CR is rejected.
 4. A final line MAY omit its line ending.
 5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
@@ -66,16 +118,22 @@ an input character and is never placed inside a repetition.
 
 ### Positions
 
-- Byte offsets are zero-based offsets into the original input byte sequence. An offset after an
-  accepted BOM includes the three BOM bytes.
-- Lines and columns are one-based.
-- A column counts Unicode scalar values, not UTF-8 bytes or display cells. CRLF advances one line
-  and one line-ending unit.
-- The BOM does not advance the semantic line or column; the first non-BOM scalar is line 1,
-  column 1.
-- An error is positioned at the first byte or scalar that makes the current production
-  impossible. A duplicate or conflict is positioned at the second declaration’s key or section
-  name, and the first declaration’s position is retained in structured error data when available.
+Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
+and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
+cells. A position is either present with all three values or absent.
+
+Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
+line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
+CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
+at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
+column is the next scalar position after the complete valid scalars on that line.
+
+The first offending position is selected from the original source, before semantic trimming or
+escape decoding. An error is positioned at the first byte or scalar that makes the current
+production impossible. A duplicate or conflict is positioned at the second declaration's key or
+section name, not the first; the source position of the first declaration is retained when one
+exists. A resource-profile failure is positioned before the source range whose accounting would
+exceed the selected profile.
 
 ## Grammar
 
@@ -146,7 +204,7 @@ inside a quoted value is preserved.
 `#` and `;` begin full-line comments after optional indentation. They begin inline comments only
 outside a quoted value and only when immediately preceded by horizontal whitespace. A marker
 without preceding horizontal whitespace is part of an unquoted value. Comments end at LF, CRLF,
-or end of input and are retained byte-for-byte by a lossless document.
+or end of input and may be retained byte-for-byte by a source-preserving representation.
 
 The grammar permits the unquoted-value and inline-comment alternatives to meet at the same source
 characters. Implementations MUST resolve that boundary by scanning left to right: a marker outside a
@@ -207,53 +265,72 @@ an existing scalar, is a `scalar-table-conflict` error.
 ## Stable diagnostics
 
 INI implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. The categories used by this
-specification are:
+for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
+identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
+these categories is portable. The category names below are the exact INI spellings.
 
-| Category | Use |
-|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. |
-| `unexpected-token` | A token cannot begin the required production, including a colon separator or continuation line. |
-| `invalid-key` | A key or section name violates the key rules. |
-| `invalid-string` | A quoted value is malformed or has trailing non-comment content. |
-| `invalid-escape` | A quoted value contains an invalid escape or Unicode escape sequence. |
-| `duplicate-key` | An assignment duplicates a key in its table. |
-| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. |
-| `resource-limit` | A configured input, value, entry, string, comment, or output bound is exceeded. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its INI string value. |
-| `invalid-mode` | The caller selects a mode that is not INI or uses auto selection without a filename. |
-| `io-failure` | Explicit file or stream I/O fails. |
+| Stable category | Use | Required source target or position |
+|---|---|---|
+| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
+| `unexpected-token` | A token cannot begin the required production, including a colon separator or continuation line. | The first token or scalar that makes the production impossible. |
+| `invalid-key` | A key or section name violates the key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
+| `invalid-string` | A quoted value is malformed or has trailing non-comment content. | The opening delimiter, offending scalar, or line ending selected by this specification. |
+| `invalid-escape` | A quoted value contains an invalid escape or Unicode escape sequence. | The backslash introducing the escape. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
+| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. | The second conflicting key or section name. The first declaration position is required when it exists. |
+| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, declaration, token, or source range whose accounting would exceed the profile. |
+| `unsupported-representation` | A semantic value cannot be emitted without changing its INI string value. | No source position is required. |
 
-Error comparison uses category and structured position, not localized message text.
+An INI parser MUST NOT emit any other category spelling.
 
-## Resource limits
+Error comparison uses category and source position, not localized message text.
 
-INI identifies these limit dimensions: input bytes, total semantic values, table entries, key
-bytes, string bytes, retained comment bytes, and output bytes. Arrays and nesting beyond the root
-plus one section level do not apply. The shared contract publishes common defaults and option names
-after the three language specifications are approved; this specification defines accounting units
-and failure positions independently of that later harmonization.
+## Resource accounting
 
-- The input-byte limit counts the complete input, including an accepted BOM.
-- The total-value limit counts one string value per assignment; the root and section tables are
-  not string values.
-- The table-entry limit counts each assignment in its containing table once.
-- Key and string limits count UTF-8 bytes of decoded semantic text.
-- The retained-comment limit counts comment bytes retained by a syntax document, including its
-  marker and source line-ending bytes.
-- Output limits count emitted bytes before returning canonical or lossless output.
-- A limit MUST be checked before the allocation or append that would exceed it.
+Resource limits do not change INI grammar or semantic values. An explicit conformance profile
+MAY impose finite limits. This specification defines the logical accounting and failure positions
+used when such a profile is selected; profile defaults and configuration interfaces are not
+language rules.
 
-For an input-byte limit, failure is positioned at the first input byte whose inclusion would exceed
-the limit. For the other limits, failure is positioned at the declaration or source range whose
-accounting would exceed the limit.
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected profile
-to exercise the input-byte boundary; these conformance profiles do not establish the shared default
-values finalized by Plan 050.
+### Accounting rules
+
+The following counters are logical counters, not host allocation sizes:
+
+- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
+  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
+  independent of decoded string or key expansion.
+- **Nesting depth** does not apply. INI rejects constructs beyond the specified root plus one
+  section level and does not use this dimension.
+- **Total values** count each semantic value node once, before it is stored. Each assignment
+  contributes one `string`; the root and one-level section tables are structural and do not
+  contribute a value node. Comments, whitespace, and source delimiters do not count.
+- **Table entries** count each key/value member inserted into any semantic table once, in one
+  global document counter. Reopening a section adds only new members. A duplicate does not create
+  a successful member. The root table itself is not an entry.
+- **Array elements** do not apply. INI has no arrays.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after quote and escape
+  processing and after INI unquoted-value edge trimming. The count is global across the document;
+  an empty string contributes zero.
+- **Key bytes** count UTF-8 bytes in decoded semantic key components, including section names.
+  The count is global; brackets and other structural delimiters are not decoded key bytes.
+- **Retained comment bytes** count source bytes of comments retained by a source-preserving
+  representation, including the marker, comment text, and its source line-ending bytes. A parse
+  that discards comments does not charge this counter.
+- **Output bytes** count emitted UTF-8/source bytes in the canonical or source-preserving result.
+  If a selected profile would be exceeded, the result is unsuccessful. Output accounting is based
+  on bytes, not characters.
+
+When a selected profile rejects input, the failure is positioned before the source range whose
+accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
+inclusion would exceed the limit. For the other limits, it is the declaration or source range
+whose accounting would exceed the profile.
+
+The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+profile to exercise the input-byte boundary.
 
 ## Canonical encoding
 
-Canonical encoding serializes semantic INI documents without comments or source trivia.
+Canonical encoding serializes the semantic result without comments or source trivia.
 
 1. The output is valid UTF-8 with LF line endings.
 2. Section headers contain no interior padding (`[name]`). Root assignments are emitted before
@@ -270,38 +347,36 @@ Canonical encoding serializes semantic INI documents without comments or source 
    quote are always escaped, raw LF/CR/tab use `\n`, `\r`, and `\t`, and all other permitted
    non-control Unicode scalars are emitted literally. Other semantic control characters use
    `\u` followed by four uppercase hexadecimal digits.
-8. An empty semantic document encodes as zero bytes. A non-empty document ends with exactly one
+8. An empty semantic result encodes as zero bytes. A non-empty document ends with exactly one
    LF.
 
-Canonical output MUST reparse to an equivalent semantic document. The canonical quote form is
+Canonical output MUST reparse to an equivalent semantic result. The canonical quote form is
  double quotes; the canonical escapes are `\\`, `\"`, `\n`, `\r`, and `\t`, while other permitted
  non-control Unicode scalars are emitted literally. Other semantic control characters use `\u`
  followed by four uppercase hexadecimal digits. Comments are never emitted by semantic canonical encoding.
 
-## Lossless document contract
+## Source-preserving rendering
 
-A lossless INI document retains the complete source buffer and token/trivia ranges needed for
-identity rendering. Rendering an unmodified valid document MUST reproduce the input byte-for-byte,
+Source-preserving rendering is separate from the semantic result. If an implementation provides it,
+rendering an unmodified valid INI source MUST reproduce the input byte-for-byte,
 including BOM, line endings, final-newline state, indentation, blank lines, comment marker choice,
 quote style, escape spelling, raw value spelling, and statement order.
 
-The syntax document also retains the semantic projection. Editing behavior, source-slice ownership,
-comment association, and invalidation rules are defined by Plan 060; this document only fixes
-byte-identical identity rendering for an unmodified valid document. Semantic-only callers are not
-required to construct a syntax document.
+The semantic result does not include source trivia. This specification does not define
+source-preserving data structures or editing operations.
 
 ## Executable examples and coverage
 
-The fixture manifest is [`testdata/spec/ini/manifest.tsv`](../testdata/spec/ini/manifest.tsv).
+The fixture manifest is [`tests/fixtures/spec/ini/manifest.tsv`](../tests/fixtures/spec/ini/manifest.tsv).
 Each row names an input fixture and its exact expected artifacts. The manifest is consumed directly
 by implementation conformance tests; the Go conformance test is planned at the repository root as
 `spec_test.go`. No standalone validator command exists.
 
 The conformance corpus covers
 root and section assignments, quoted and unquoted strings, both comment markers, inline marker
-boundaries, escapes, repeated sections, duplicates, conflicts, rejected dialect features, valid and invalid UTF-8,
-BOM handling, canonical quoting and ordering, lossless identity, and accepted/rejected limit profiles. Every fixture
-has an exact expected artifact recorded in the manifest.
+ boundaries, escapes, repeated sections, duplicates, conflicts, rejected dialect features, valid and invalid UTF-8,
+ BOM handling, canonical quoting and ordering, source-preserving identity, and accepted/rejected limit profiles. Every
+ fixture has an exact expected artifact recorded in the manifest.
 
 ## Explicit non-features
 
@@ -334,5 +409,7 @@ changes to accepted syntax or semantics require a separately approved version.
 - Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 22 manifest rows passed.
 - Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; no remaining specification, fixture, or command contradiction was found.
 - Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 22 manifest-linked fixtures, including quoted-value boundaries, deterministic canonical quoting, lossless identity, invalid UTF-8, and limit profiles.
-- Approved artifact paths: `docs/ini-language-specification.md` and `testdata/spec/ini/`.
+- Conformance impact: 22 manifest-linked fixtures, including quoted-value boundaries, deterministic canonical quoting, source-preserving identity, invalid UTF-8, and limit profiles.
+- Approved artifact paths: `docs/ini-language-specification.md` and `tests/fixtures/spec/ini/`.
+- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
+  configuration, API error context, and editing architecture were removed from this specification.

@@ -1,0 +1,23 @@
+case_id	language	spec_version	category	input_path	semantic_expected_path	output_expected_path	error_category	error_offset	error_line	error_column	limits
+INI-VALID-001	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/root.ini	tests/fixtures/spec/ini/valid/root.semantic					
+INI-VALID-002	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/quoted-values.ini	tests/fixtures/spec/ini/valid/quoted-values.semantic					
+INI-VALID-003	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/comments.ini	tests/fixtures/spec/ini/valid/comments.semantic					
+INI-VALID-004	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/sections.ini	tests/fixtures/spec/ini/valid/sections.semantic					
+INI-VALID-005	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/unicode.ini	tests/fixtures/spec/ini/valid/unicode.semantic					
+INI-VALID-006	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/crlf.ini	tests/fixtures/spec/ini/valid/crlf.semantic					
+INI-VALID-007	ini	v0.1.0	valid	tests/fixtures/spec/ini/valid/final-no-newline.ini	tests/fixtures/spec/ini/valid/final-no-newline.semantic					
+INI-INVALID-001	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/colon-separator.ini	tests/fixtures/spec/ini/invalid/colon-separator.error		unexpected-token	3	1	4	
+INI-INVALID-002	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/continuation.ini	tests/fixtures/spec/ini/invalid/continuation.error		unexpected-token	14	2	3	
+INI-INVALID-003	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/invalid-escape.ini	tests/fixtures/spec/ini/invalid/invalid-escape.error		invalid-escape	7	1	8	
+INI-INVALID-004	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/trailing-quote.ini	tests/fixtures/spec/ini/invalid/trailing-quote.error		invalid-string	11	1	12	
+INI-INVALID-005	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/duplicate-key.ini	tests/fixtures/spec/ini/invalid/duplicate-key.error		duplicate-key	10	2	1	
+INI-INVALID-006	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/scalar-table-conflict.ini	tests/fixtures/spec/ini/invalid/scalar-table-conflict.error		scalar-table-conflict	15	2	2	
+INI-INVALID-007	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/invalid-key.ini	tests/fixtures/spec/ini/invalid/invalid-key.error		invalid-key	0	1	1	
+INI-CANON-001	ini	v0.1.0	canonical	tests/fixtures/spec/ini/canonical/order.ini	tests/fixtures/spec/ini/canonical/order.semantic	tests/fixtures/spec/ini/canonical/order.output					
+INI-LOSSLESS-001	ini	v0.1.0	lossless	tests/fixtures/spec/ini/lossless/source.ini		tests/fixtures/spec/ini/lossless/source.output					
+INI-LOSSLESS-002	ini	v0.1.0	lossless	tests/fixtures/spec/ini/lossless/bom.ini		tests/fixtures/spec/ini/lossless/bom.output					
+INI-LIMIT-001	ini	v0.1.0	limits	tests/fixtures/spec/ini/limits/input.ini	tests/fixtures/spec/ini/limits/input.semantic						small-input
+INI-INVALID-008	ini	v0.1.0	invalid	tests/fixtures/spec/ini/limits/too-large.ini	tests/fixtures/spec/ini/limits/too-large.error		resource-limit	1	1	2	one-byte-input
+INI-INVALID-009	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/lone-surrogate.ini	tests/fixtures/spec/ini/invalid/lone-surrogate.error		invalid-escape	7	1	8	
+INI-CANON-002	ini	v0.1.0	canonical	tests/fixtures/spec/ini/lossless/bom.ini	tests/fixtures/spec/ini/canonical/bom.semantic	tests/fixtures/spec/ini/canonical/bom.output					
+INI-INVALID-010	ini	v0.1.0	invalid	tests/fixtures/spec/ini/invalid/invalid-utf8.ini	tests/fixtures/spec/ini/invalid/invalid-utf8.error		invalid-utf8	4	1	5	

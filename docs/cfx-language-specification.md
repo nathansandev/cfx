@@ -2,7 +2,7 @@
 title: "CFX Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-08-29
+last_updated: 2026-09-03
 author: cfx team
 language: CFX
 version: v0.1.0
@@ -14,25 +14,26 @@ This document defines CFX as an independent, deterministic, typed configuration 
 CFX remains an alpha language in the `v0.x.x` series and may evolve only through the
 specification-first process.
 
-The specification is **Approved** and authoritative for CFX v0.1.0. Its fixture IDs in
-`testdata/spec/cfx/manifest.tsv` are approved conformance references. Future accepted
-syntax or semantic changes require a separately approved version.
+The specification is **Approved** and is the complete, self-contained authority for CFX v0.1.0.
+Its fixture IDs in `tests/fixtures/spec/cfx/manifest.tsv` are approved conformance references. Future
+accepted syntax or semantic changes require a separately approved version.
+
+This document contains the CFX grammar, lexical rules, semantic values and declaration rules,
+diagnostics, resource accounting, and textual encodings. It is complete for CFX. It does not
+define host-language APIs or application behavior.
 
 ## Scope and identity
 
 - The language name is **CFX**, derived from **Config Extended**.
-- The conventional file extension is `.cfx`.
 - CFX is a configuration data language, not a schema language.
 - The root is a string-keyed table.
 - The execution model is data-only: parsing does not import files, read the environment,
   interpolate values, execute code, or resolve secrets.
-- Filename-based selection is defined by the project mode-selection contract in Plan 050. A memory or stream
-  input requires explicit CFX selection.
 
 The grammar and all CFX language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, limits,
-canonical encoding, and the language-level lossless identity guarantee. Cross-language API and
-editing rules are deliberately governed by Plans 050 and 060 rather than repeated here.
+productions; the surrounding sections define lexical context, semantics, diagnostics, resource
+accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
+are outside the language definition.
 
 ## Implementation evidence (non-normative)
 
@@ -52,7 +53,7 @@ decisions, not a compatibility requirement for CFX.
 | Diagnostics and positions | Errors expose token line/column values; stable categories, byte offsets, Unicode columns, and first-definition positions are not defined. | Stable categories, byte offsets, Unicode columns, and first-definition positions are normative. | `internal/parser/parser.go:90-113`; `internal/cfxdata/cfxdata.go:205-230` |
 | Limits | Array and nesting limits are fixed parser constants. | Input, value, table, string, depth, and output accounting are configurable as specified above. | `internal/parser/extended.go:230-235,246-250,279-283` |
 | Canonical ordering | The existing marshal path is deterministic but is not the CFX canonical contract. | CFX defines exact section/key ordering, float spelling, escaping, and empty-document behavior. | `marshal.go`; `marshal_test.go:225-242` |
-| Lossless rendering | No source-backed syntax document or identity renderer exists. | The language-level identity guarantee is required; edit operations remain governed by Plan 060. | `marshal.go`; `marshal_test.go:225-242` |
+| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `marshal.go`; `marshal_test.go:225-242` |
 
 The grammar's `end-of-input` terminal is a zero-width marker used only at the end of the
 `document` production. `statement-separator` requires a line ending, so a completed top-level
@@ -145,7 +146,7 @@ document = [ bom ], trivia, [ statement, { statement-separator, statement } ], t
 
 1. Input MUST be valid UTF-8.
 2. At most one UTF-8 BOM is accepted, and only at byte offset zero. It is excluded from semantic
-   content, retained by a lossless document, and omitted by canonical encoding.
+    content, retained by source-preserving rendering, and omitted by canonical encoding.
 3. LF and CRLF line endings are accepted. A bare CR is rejected.
 4. A final statement MAY end at end of input without a line ending.
 5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
@@ -154,16 +155,22 @@ document = [ bom ], trivia, [ statement, { statement-separator, statement } ], t
 
 ### Positions
 
-- Byte offsets are zero-based offsets into the original input byte sequence. An offset after an
-  accepted BOM includes the three BOM bytes.
-- Lines and columns are one-based.
-- A column counts Unicode scalar values, not UTF-8 bytes or display cells. CRLF advances one line
-  and one line-ending unit.
-- The BOM does not advance the semantic line or column; the first non-BOM scalar is line 1,
-  column 1.
-- A lexical error is positioned at the first offending byte. A syntax error is positioned at the
-  first token that makes the production impossible. Duplicate declarations are positioned at the
-  second key or section path; the first-definition position is retained in structured error data.
+Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
+and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
+cells. A position is either present with all three values or absent.
+
+Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
+line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
+CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
+at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
+column is the next scalar position after the complete valid scalars on that line.
+
+The first offending position is selected from the original source, before semantic trimming or
+escape decoding. A lexical error is positioned at the first offending byte. A syntax error is
+positioned at the first token that makes the production impossible. Duplicate declarations are
+positioned at the second key or section path, not the first; the source position of the first
+declaration is retained when one exists. A resource-profile failure is positioned before the
+allocation or append that would exceed the selected profile.
 
 ## Lexical rules
 
@@ -227,19 +234,77 @@ follows a valid multiline body prefix.
 
 ## Semantic values
 
-CFX has these semantic value kinds:
+The following lowercase ASCII identifiers are the stable CFX value-kind spellings. They are
+identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
+internally, but any portable API, diagnostic, fixture, or serialized semantic result that names a
+value kind MUST use one of these spellings. A fixture record such as an assertion metadata record
+is not itself a value kind.
 
-| Kind | Definition |
+| Stable identifier | Meaning |
 |---|---|
-| string | A valid UTF-8 string of Unicode scalars. |
-| integer | A signed 64-bit integer. |
-| float | A finite IEEE 754 binary64 value, including a distinguishable negative zero. |
-| boolean | `true` or `false`. |
-| null | The single literal `null`. |
-| array | An ordered heterogeneous sequence of values. |
-| table | A string-keyed collection of values. Tables are semantically unordered. |
+| `string` | A valid UTF-8 sequence representing Unicode scalars. |
+| `integer` | A signed 64-bit integer in the inclusive range -2^63 through 2^63-1. |
+| `float` | A finite IEEE 754 binary64 value. The sign of zero is retained. |
+| `boolean` | One of the two Boolean values, true or false. |
+| `null` | The single null value. |
+| `array` | An ordered, heterogeneous sequence of values. |
+| `table` | A string-keyed collection of values. Tables are semantically unordered. |
 
-Syntax documents retain source order and representation. Semantic tables do not.
+CFX uses `table` both for open tables created by sections or paths and for closed inline-table
+values, subject to the conflict rules in this specification.
+
+The CFX assertion spellings `int`, `bool`, and `number` are language-specific assertion names;
+they are not alternate value-kind identifiers. In particular, an assertion does not turn an
+`integer` into a `float`, and a CFX assignment's assertion is not part of the underlying value.
+
+The model is deliberately finite. It has no date, duration, bytes, expression, schema,
+executable, or implementation-defined custom kind. A later kind requires a governed language
+change.
+
+### Semantic result
+
+The semantic result of a valid CFX document is a root `table` containing the values and
+declaration metadata defined by this specification. Tables have no semantic order. A CFX
+assignment retains its optional type assertion as normalized declaration metadata; the assertion
+name is lowercase in the semantic result.
+
+Comments, whitespace, source order, quote or escape spelling, and line-ending style are not part of
+CFX semantic values. A source-preserving representation MAY retain those details, but
+this specification does not define its data structures or editing operations.
+
+### Equality
+
+CFX value equality is recursive and type-sensitive:
+
+- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
+- Two `integer` values are equal only when their signed 64-bit values are identical.
+- Two `float` values are equal only when their IEEE 754 binary64 bit patterns are identical.
+  Consequently, positive zero and negative zero are different values. Non-finite values are not
+  in the model.
+- Two `boolean` values are equal when their Boolean values are identical.
+- All instances of `null` are equal to one another and to no other kind.
+- Two `array` values are equal when they have the same length and pairwise equal elements in the
+  same order.
+- Two `table` values are equal when they have the same decoded key set and each corresponding
+  value is equal. Table insertion or source order is ignored.
+
+There is no numeric coercion in value equality. In particular, an `integer` with value `1` is not
+equal to a `float` with value `1.0`. A value's CFX type assertion is ignored.
+
+### Semantic equivalence
+
+Two valid CFX documents are semantically equivalent when their semantic results, including
+assignment metadata that CFX defines as semantic, compare equal:
+
+- The root tables and all values are compared using the rules above.
+- A CFX assertion is compared by its normalized lowercase name and its attachment to the
+  assignment. An assertion and no assertion are different documents even when their values are
+  equal.
+- Assertion source spelling, whitespace, comments, line endings, statement order, and section
+  versus dotted-assignment representation are ignored.
+- Table openness, path-created structural parents, and inline-table representation are ignored
+  when the resulting semantic projection is otherwise the same; the CFX conflict rules still
+  determine whether the source was valid.
 
 ## Numbers
 
@@ -324,7 +389,7 @@ but remains a closed table for section/path updates.
 ## Type assertions
 
 An assertion follows a path, is separated by a colon, and is local to that assignment. Assertion
-names are ASCII and case-insensitive. The semantic document stores the lowercase name; lossless
+names are ASCII and case-insensitive. The semantic result stores the lowercase name; source-preserving
 rendering retains the original spelling. The supported names and accepted kinds are:
 
 | Assertion | Accepted value kinds |
@@ -342,8 +407,8 @@ Assertions validate without coercion. An integer accepted by `float` remains an 
 integer is exactly representable as binary64 only when conversion to binary64 and conversion back
 to signed integer reproduce the original value. A known assertion applied to another kind is a
 `type-assertion-mismatch` positioned at the assertion name. An unknown assertion is an
-`unknown-type-assertion` positioned at its name. Value equality ignores assertions; document
-equivalence and canonical document output include the normalized assertion.
+`unknown-type-assertion` positioned at its name. Value equality ignores assertions; semantic
+equivalence and canonical output include the normalized assertion.
 
 ## Duplicate and conflict rules
 
@@ -354,66 +419,91 @@ equivalence and canonical document output include the normalized assertion.
 - A scalar or array used as a table path component is `scalar-table-conflict`.
 - A table and a scalar cannot occupy the same semantic leaf.
 - Duplicate keys inside an inline table are `duplicate-key`.
-- The first-definition position is included in structured duplicate and conflict diagnostics.
+- The source position of the first declaration is retained for duplicate and conflict diagnostics
+  when one exists.
 
 ## Stable diagnostics
 
 CFX implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. The categories used by this
-specification are:
+for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
+identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
+these categories is portable. The category names below are the exact CFX spellings.
 
-| Category | Use |
-|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. |
-| `unexpected-token` | A token cannot begin the required production, including malformed compounds or comments. |
-| `invalid-key` | A key component violates bare or quoted-key rules. |
-| `invalid-string` | A string is unterminated or contains a forbidden raw character. |
-| `invalid-escape` | A string escape or Unicode scalar escape is invalid. |
-| `invalid-number` | Numeric text violates the lexical grammar. |
-| `integer-overflow` | An integer is outside signed 64-bit range. |
-| `float-underflow` | A nonzero finite float rounds to zero. |
-| `non-finite-float` | A float conversion is non-finite or an explicit non-finite spelling is used. |
-| `duplicate-key` | An assignment duplicates a key in its table. |
-| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. |
-| `scalar-table-conflict` | A scalar or array conflicts with a required table path. |
-| `type-assertion-mismatch` | A known assertion does not accept the assigned value kind. |
-| `unknown-type-assertion` | An assertion name is not supported. |
-| `resource-limit` | A configured input, depth, value, entry, string, comment, or output bound is exceeded. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its CFX meaning. |
-| `invalid-mode` | The caller selects a mode that is not CFX or uses auto selection without a filename. |
-| `io-failure` | Explicit file or stream I/O fails. |
+| Stable category | Use | Required source target or position |
+|---|---|---|
+| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
+| `unexpected-token` | A token cannot begin the required production, including malformed compounds or comments. | The first token or scalar that makes the production impossible. |
+| `invalid-key` | A key component violates bare or quoted-key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
+| `invalid-string` | A string is unterminated or contains a forbidden raw character. | The opening delimiter, offending scalar, or line ending selected by this specification. |
+| `invalid-escape` | A string escape or Unicode scalar escape is invalid. | The backslash introducing the escape. |
+| `invalid-number` | Numeric text violates the lexical grammar. | The first byte of the maximally scanned numeric candidate. |
+| `integer-overflow` | An integer is outside signed 64-bit range. | The first byte of the maximally scanned candidate. |
+| `float-underflow` | A nonzero finite float rounds to zero. | The first byte of the maximally scanned candidate. |
+| `non-finite-float` | A float conversion is non-finite or an explicit non-finite spelling is used. | The first byte of the maximally scanned candidate or spelling. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
+| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. | The second section/path name. The conflicting declaration position is required when it exists. |
+| `scalar-table-conflict` | A scalar or array conflicts with a required table path. | The second conflicting key, section name, or path component. The first declaration position is required when it exists. |
+| `type-assertion-mismatch` | A known assertion does not accept the assigned value kind. | The assertion name. |
+| `unknown-type-assertion` | An assertion name is not supported. | The assertion name. |
+| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, opening delimiter, declaration, token, or source range whose accounting would exceed the profile. |
+| `unsupported-representation` | A semantic value cannot be emitted without changing its CFX meaning. | No source position is required. |
 
-## Resource limits
+A CFX parser MUST NOT emit any other category spelling.
 
-CFX applies these limit dimensions: input bytes, nesting depth, total semantic value nodes, table
-entries, array elements, decoded string bytes, decoded key bytes, retained comment bytes, and
-output bytes. Common default values and public option names are finalized by Plan 050 after the
-language specifications are approved; the accounting below is independent of that later
-harmonization.
+## Resource accounting
 
-- The root table is structural. Every scalar, array, inline table, and path-created table below it
-  counts as one semantic value node exactly once.
-- Each table assignment counts one table entry. Inline-table entries count in the inline table’s
-  table-entry total as well as in the total value-node accounting for their values.
-- Each array element counts toward the array-element limit of its containing array.
-- Nesting depth counts container transitions below the root; an array or table value at the first
-  level has depth one.
-- String and key limits count UTF-8 bytes after escape decoding. Input and retained-comment limits
-  count source bytes, including an accepted BOM where applicable.
-- Output limits count bytes before canonical or lossless output is returned.
-- A limit MUST be checked before the allocation or append that would exceed it.
+Resource limits do not change CFX grammar or semantic values. An explicit conformance profile MAY
+impose finite limits. This specification defines the logical accounting and failure positions used
+when such a profile is selected; profile defaults and configuration interfaces are not language
+rules.
 
-For an input-byte limit, failure is positioned at the first input byte whose inclusion would exceed
-the limit. For nesting depth, failure is positioned at the opening delimiter or path-created table
-transition whose inclusion would exceed the limit. For the other limits, failure is positioned at
-the token or source range whose accounting would exceed the limit.
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected profile
-to exercise the input-byte boundary; these conformance profiles do not establish the shared default
-values finalized by Plan 050.
+### Accounting rules
+
+The following counters are logical counters, not host allocation sizes:
+
+- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
+  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
+  independent of decoded string or key expansion.
+- **Nesting depth** applies to CFX container and path transitions below the root. The root has
+  depth zero; an array or table value at the first level has depth one. A path-created table and
+  each nested array or table transition count once.
+- **Total values** count each semantic value node once, before it is stored. The root is
+  structural and every scalar, array, inline table, and path-created/open table below it
+  contributes once. CFX table members' values are counted recursively. Type assertions, comments,
+  whitespace, and source delimiters do not count.
+- **Table entries** count each key/value member inserted into any semantic table once, in one
+  global document counter. A path-created table member and each inline-table member count when
+  created. Reopening a section adds only new members. A duplicate does not create a successful
+  member. The root table itself is not an entry.
+- **Array elements** count each element of its containing CFX array. The count is per array, not a
+  replacement for any global value limit. Nested arrays each have their own element counter, and
+  an empty array has zero elements.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after quote and escape
+  processing. The count is global across the document; an empty string contributes zero. CFX
+  assertion names and other metadata are not string values.
+- **Key bytes** count UTF-8 bytes in decoded semantic key components. Bare keys, quoted key
+  components, section names, dotted path components, and inline-table keys are counted. The count
+  is global; structural path-separator dots, brackets, quotes, and escape source bytes are not
+  decoded key bytes, while a literal dot inside a quoted key component is a decoded key byte.
+- **Retained comment bytes** count source bytes of comments retained by a source-preserving
+  representation, including the marker, comment text, and its source line-ending bytes. A parse
+  that discards comments does not charge this counter.
+- **Output bytes** count bytes before appending them to the canonical or source-preserving result. If a
+  limit would be exceeded, the operation fails with no successful output. Output accounting is
+  based on emitted UTF-8/source bytes, not characters.
+
+When a selected profile rejects input, the failure is positioned before the source range whose
+accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
+inclusion would exceed the limit. For nesting depth, it is the opening delimiter or path-created
+table transition whose inclusion would exceed the limit.
+
+The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+profile to exercise the input-byte boundary; the `shallow-array` and `deep-array` profiles are
+explicit test profiles.
 
 ## Canonical encoding
 
-Canonical encoding serializes the semantic document without comments or source trivia.
+Canonical encoding serializes the semantic result without comments or source trivia.
 
 1. Output is valid UTF-8 with LF line endings.
 2. At every table level, direct assignments are emitted before child section tables.
@@ -456,14 +546,14 @@ Canonical encoding serializes the semantic document without comments or source t
     No leading or trailing empty line is emitted.
 12. An empty document encodes as zero bytes. A non-empty document ends with exactly one LF.
 
-Canonical output MUST reparse to an equivalent document. It MUST fail with
+Canonical output MUST reparse to an equivalent semantic result. It MUST fail with
 `unsupported-representation` if a value cannot be encoded without changing its semantic kind or
 value.
 
-## Lossless document contract
+## Source-preserving rendering
 
-A lossless CFX document retains the complete source buffer and concrete syntax information needed
-for byte-identical identity rendering. Rendering an unmodified valid document MUST preserve:
+Source-preserving rendering is separate from the semantic result. If an implementation provides
+it, rendering an unmodified valid CFX source MUST preserve:
 
 - the BOM and exact line endings;
 - final-newline presence, whitespace, blank lines, and comments of all three forms;
@@ -472,14 +562,12 @@ for byte-identical identity rendering. Rendering an unmodified valid document MU
 - array and inline-table layout, comments, and trailing commas;
 - multiline-string delimiters, body bytes, and type-assertion spelling.
 
-The semantic projection retains normalized assertion metadata but does not retain source trivia.
-Editing, comment association, source-slice ownership, and invalidation rules are defined by Plan 060;
-this document only fixes byte-identical identity rendering for an unmodified valid document.
-Semantic-only callers are not required to construct a syntax document.
+The semantic result retains normalized assertion metadata but does not retain source trivia. This
+specification does not define source-preserving data structures or editing operations.
 
 ## Executable examples and coverage
 
-The fixture manifest is [`testdata/spec/cfx/manifest.tsv`](../testdata/spec/cfx/manifest.tsv).
+The fixture manifest is [`tests/fixtures/spec/cfx/manifest.tsv`](../tests/fixtures/spec/cfx/manifest.tsv).
 Each row names an input fixture and its exact expected artifacts. The manifest is consumed directly
 by implementation conformance tests; the Go conformance test is planned at the repository root as
 `spec_test.go`. No standalone validator command exists.
@@ -489,8 +577,9 @@ all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots, dotted 
 arrays, inline tables, trailing commas, all eight assertion names, positive and negative assertion
 cases, exact integer-to-float boundaries, assertion mismatches and unknown names, all comment forms,
 all defined escape families and Unicode scalar boundaries, multiline strings, duplicate and path
-conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical ordering, lossless identity, and
-limit profiles. Every fixture has an exact expected artifact recorded in the manifest.
+conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical ordering,
+source-preserving identity, and limit profiles. Every fixture has an exact expected artifact
+recorded in the manifest.
 
 ## Explicit non-features
 
@@ -511,12 +600,15 @@ CFX v0.1.0 is the initial evolving baseline. Future additive or intentionally br
 a new `v0.x.0` document and describe their differences from the previous version. A clarification
 that does not change accepted semantics may use a correction release. No implementation may add
 syntax outside this specification-first process, and every new feature requires updated grammar,
-semantics, canonical and lossless rules, diagnostics, limits, and conformance cases.
+semantics, canonical and source-preserving rendering rules, diagnostics, limits, and conformance
+cases.
 
 ## Approval record
 
 - Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 manifest rows passed.
 - Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; the float-notation contradiction and implementation-evidence gap were resolved, with no remaining findings.
 - Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 55 manifest-linked fixtures, including all eight assertion names, numeric boundaries, invalid UTF-8, comment forms, canonical float notation, lossless identity, and limit profiles.
-- Approved artifact paths: `docs/cfx-language-specification.md` and `testdata/spec/cfx/`.
+- Conformance impact: 55 manifest-linked fixtures, including all eight assertion names, numeric boundaries, invalid UTF-8, comment forms, canonical float notation, source-preserving identity, and limit profiles.
+- Approved artifact paths: `docs/cfx-language-specification.md` and `tests/fixtures/spec/cfx/`.
+- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
+  configuration, API error context, and editing architecture were removed from this specification.

@@ -1,0 +1,8 @@
+text: string = "hello"
+whole: int = 7
+fraction: float = 1.5
+number: number = 2
+flag: bool = true
+nothing: null = null
+list: array = [1, 2]
+table: table = { key = "value" }

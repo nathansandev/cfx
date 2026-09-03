@@ -1,0 +1,4 @@
+"service.name" = "api"
+message = """line one
+line two"""
+escaped = "quote\" slash\\ snowman\u2603"

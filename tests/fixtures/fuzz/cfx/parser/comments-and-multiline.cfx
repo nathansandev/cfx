@@ -1,0 +1,7 @@
+// line comment
+description = """first line
+second line""" /* trailing block comment */
+items = [
+  1, /* between values */
+  2,
+]

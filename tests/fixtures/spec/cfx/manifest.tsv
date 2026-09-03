@@ -1,0 +1,56 @@
+case_id	language	spec_version	category	input_path	semantic_expected_path	output_expected_path	error_category	error_offset	error_line	error_column	limits
+CFX-VALID-001	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/scalars.cfx	tests/fixtures/spec/cfx/valid/scalars.semantic					
+CFX-VALID-002	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/keys-and-paths.cfx	tests/fixtures/spec/cfx/valid/keys-and-paths.semantic					
+CFX-VALID-003	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/comments.cfx	tests/fixtures/spec/cfx/valid/comments.semantic					
+CFX-VALID-004	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/compounds.cfx	tests/fixtures/spec/cfx/valid/compounds.semantic					
+CFX-VALID-005	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/multiline.cfx	tests/fixtures/spec/cfx/valid/multiline.semantic					
+CFX-VALID-006	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/assertions.cfx	tests/fixtures/spec/cfx/valid/assertions.semantic					
+CFX-VALID-007	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/numbers.cfx	tests/fixtures/spec/cfx/valid/numbers.semantic					
+CFX-VALID-008	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/section-reopen.cfx	tests/fixtures/spec/cfx/valid/section-reopen.semantic					
+CFX-VALID-009	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/string-boundary.cfx	tests/fixtures/spec/cfx/valid/string-boundary.semantic					
+CFX-VALID-010	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/crlf.cfx	tests/fixtures/spec/cfx/valid/crlf.semantic					
+CFX-VALID-011	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/final-no-newline.cfx	tests/fixtures/spec/cfx/valid/final-no-newline.semantic					
+CFX-VALID-012	cfx	v0.1.0	valid	tests/fixtures/spec/cfx/valid/escapes.cfx	tests/fixtures/spec/cfx/valid/escapes.semantic					
+CFX-INVALID-001	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/duplicate-key.cfx	tests/fixtures/spec/cfx/invalid/duplicate-key.error		duplicate-key	6	2	1	
+CFX-INVALID-002	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/path-conflict.cfx	tests/fixtures/spec/cfx/invalid/path-conflict.error		scalar-table-conflict	7	2	2	
+CFX-INVALID-003	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assertion-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assertion-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-004	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/unknown-assertion.cfx	tests/fixtures/spec/cfx/invalid/unknown-assertion.error		unknown-type-assertion	3	1	4	
+CFX-INVALID-005	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/invalid-number.cfx	tests/fixtures/spec/cfx/invalid/invalid-number.error		invalid-number	4	1	5	
+CFX-INVALID-006	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/invalid-escape.cfx	tests/fixtures/spec/cfx/invalid/invalid-escape.error		invalid-escape	5	1	6	
+CFX-INVALID-007	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/unterminated-comment.cfx	tests/fixtures/spec/cfx/invalid/unterminated-comment.error		unexpected-token	4	1	5	
+CFX-INVALID-008	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/non-finite.cfx	tests/fixtures/spec/cfx/invalid/non-finite.error		non-finite-float	4	1	5	
+CFX-INVALID-009	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-string-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-string-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-010	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-float-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-float-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-011	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-bool-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-bool-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-012	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-number-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-number-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-013	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-null-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-null-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-014	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-array-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-array-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-015	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/assert-table-mismatch.cfx	tests/fixtures/spec/cfx/invalid/assert-table-mismatch.error		type-assertion-mismatch	3	1	4	
+CFX-INVALID-016	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/invalid-key.cfx	tests/fixtures/spec/cfx/invalid/invalid-key.error		invalid-key	0	1	1	
+CFX-INVALID-017	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/invalid-string.cfx	tests/fixtures/spec/cfx/invalid/invalid-string.error		invalid-string	4	1	5	
+CFX-INVALID-018	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/integer-overflow.cfx	tests/fixtures/spec/cfx/invalid/integer-overflow.error		integer-overflow	4	1	5	
+CFX-INVALID-019	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/float-underflow.cfx	tests/fixtures/spec/cfx/invalid/float-underflow.error		float-underflow	4	1	5	
+CFX-INVALID-020	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/closed-table-section.cfx	tests/fixtures/spec/cfx/invalid/closed-table-section.error		duplicate-or-conflicting-section	14	2	2	
+CFX-INVALID-022	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/string-prefix.cfx	tests/fixtures/spec/cfx/invalid/string-prefix.error		invalid-string	8	1	9	
+CFX-INVALID-023	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/leading-dot.cfx	tests/fixtures/spec/cfx/invalid/leading-dot.error		invalid-number	4	1	5	
+CFX-INVALID-024	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/trailing-dot.cfx	tests/fixtures/spec/cfx/invalid/trailing-dot.error		invalid-number	4	1	5	
+CFX-INVALID-025	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/incomplete-exponent.cfx	tests/fixtures/spec/cfx/invalid/incomplete-exponent.error		invalid-number	4	1	5	
+CFX-INVALID-026	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/plus-sign.cfx	tests/fixtures/spec/cfx/invalid/plus-sign.error		invalid-number	4	1	5	
+CFX-INVALID-027	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/adjacent-number.cfx	tests/fixtures/spec/cfx/invalid/adjacent-number.error		invalid-number	4	1	5	
+CFX-CANON-001	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/order.cfx	tests/fixtures/spec/cfx/canonical/order.semantic	tests/fixtures/spec/cfx/canonical/order.output					
+CFX-CANON-002	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/empty.cfx	tests/fixtures/spec/cfx/canonical/empty.semantic	tests/fixtures/spec/cfx/canonical/empty.output					
+CFX-CANON-004	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/nested.cfx	tests/fixtures/spec/cfx/canonical/nested.semantic	tests/fixtures/spec/cfx/canonical/nested.output					
+CFX-CANON-005	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/representations.cfx	tests/fixtures/spec/cfx/canonical/representations.semantic	tests/fixtures/spec/cfx/canonical/representations.output					
+CFX-CANON-006	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/floats.cfx	tests/fixtures/spec/cfx/canonical/floats.semantic	tests/fixtures/spec/cfx/canonical/floats.output					
+CFX-CANON-007	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/canonical/crlf-multiline.cfx	tests/fixtures/spec/cfx/canonical/crlf-multiline.semantic	tests/fixtures/spec/cfx/canonical/crlf-multiline.output					
+CFX-LOSSLESS-001	cfx	v0.1.0	lossless	tests/fixtures/spec/cfx/lossless/source.cfx		tests/fixtures/spec/cfx/lossless/source.output					
+CFX-LOSSLESS-002	cfx	v0.1.0	lossless	tests/fixtures/spec/cfx/lossless/bom.cfx		tests/fixtures/spec/cfx/lossless/bom.output					
+CFX-LIMIT-001	cfx	v0.1.0	limits	tests/fixtures/spec/cfx/limits/input.cfx	tests/fixtures/spec/cfx/limits/input.semantic						small-input
+CFX-LIMIT-002	cfx	v0.1.0	limits	tests/fixtures/spec/cfx/limits/shallow-array.cfx	tests/fixtures/spec/cfx/limits/shallow-array.semantic						shallow-array
+CFX-INVALID-021	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/limits/too-large.cfx	tests/fixtures/spec/cfx/limits/too-large.error		resource-limit	1	1	2	one-byte-input
+CFX-INVALID-028	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/limits/deep-array.cfx	tests/fixtures/spec/cfx/limits/deep-array.error		resource-limit	7	1	8	deep-array
+CFX-INVALID-029	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/surrogate.cfx	tests/fixtures/spec/cfx/invalid/surrogate.error		invalid-escape	5	1	6	
+CFX-INVALID-030	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/out-of-range.cfx	tests/fixtures/spec/cfx/invalid/out-of-range.error		invalid-escape	5	1	6	
+CFX-INVALID-031	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/empty-quoted-key.cfx	tests/fixtures/spec/cfx/invalid/empty-quoted-key.error		invalid-key	0	1	1	
+CFX-CANON-003	cfx	v0.1.0	canonical	tests/fixtures/spec/cfx/lossless/bom.cfx	tests/fixtures/spec/cfx/canonical/bom.semantic	tests/fixtures/spec/cfx/canonical/bom.output					
+CFX-INVALID-032	cfx	v0.1.0	invalid	tests/fixtures/spec/cfx/invalid/invalid-utf8.cfx	tests/fixtures/spec/cfx/invalid/invalid-utf8.error		invalid-utf8	4	1	5	

@@ -2,7 +2,7 @@
 title: "CONF Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-08-29
+last_updated: 2026-09-03
 author: cfx team
 language: CONF
 version: v0.1.0
@@ -11,23 +11,24 @@ version: v0.1.0
 # CONF Language Specification
 
 This document defines the repository-owned CONF language. It is a conservative, line-oriented
-configuration language; it is not a claim to parse every file whose name ends in `.conf`.
+configuration language and does not define application-specific directive languages.
 
-The specification is **Approved** and authoritative for CONF v0.1.0. Its fixture IDs in
-`testdata/spec/conf/manifest.tsv` are approved conformance references. Future accepted
-syntax or semantic changes require a separately approved version.
+The specification is **Approved** and is the complete, self-contained authority for CONF v0.1.0.
+Its fixture IDs in `tests/fixtures/spec/conf/manifest.tsv` are approved conformance references. Future
+accepted syntax or semantic changes require a separately approved version.
+
+This document contains the CONF grammar, lexical rules, semantic values and declaration rules,
+diagnostics, resource accounting, and textual encodings. It is complete for CONF. It does not
+define host-language APIs or application behavior.
 
 ## Scope and identity
 
 - The language name is **CONF**.
-- The conventional file extension is `.conf`.
 - CONF values are strings and tables only.
 - The root is a string-keyed table.
 - Sections select one level of named tables. A section may be reopened to add new assignments.
 - CONF has no typed values, arrays, nested or dotted sections, includes, interpolation, execution,
   or schema declarations.
-- Filename-based selection is defined by the project mode-selection contract in Plan 050. A memory or stream
-  input requires explicit CONF selection.
 
 CONF is intentionally narrower than application-specific directive, shell, server, and registry
 configuration languages. The compatibility boundary is summarized in the compatibility section
@@ -40,13 +41,12 @@ decisions, not a compatibility requirement for CONF.
 
 | Area | Observed pre-baseline behavior | CONF decision | Evidence |
 |---|---|---|---|
-| Mode and language boundary | The package exposes `ModeClassic` and `ModeExtended`; `.conf` selects Classic and `.cfx` selects Extended. | CONF, INI, and CFX are separate language modes; historical Go mode behavior does not define CONF. | `options.go:3-18`; `internal/parser/parser.go:22-39` |
 | Encoding | A leading BOM is rejected and invalid UTF-8 is not completely rejected. | One leading BOM is accepted with the rules above; invalid UTF-8 fails at its first invalid byte. | `internal/lexer/lexer.go:78-101`; `internal/lexer/lexer_test.go:338-348` |
 | Newlines | LF, CRLF, and bare CR are treated as line endings. | LF and CRLF are accepted; bare CR is rejected. | `internal/lexer/lexer.go:88-101` |
 | Inline comments | Every `#` truncates a raw value, including `a#b`. | Only `#` preceded by horizontal whitespace starts an inline comment; `a#b` remains raw text. | `internal/lexer/lexer.go:109-113`; `internal/parser/classic.go:111-125` |
 | Values and keys | Values are trimmed raw strings; quoted keys and dotted paths are not supported. | The exact raw-string and bare-key rules in this document are normative; quoted keys and dotted paths remain rejected. | `internal/parser/classic.go:44-107`; `internal/parser/parser_test.go:30-114` |
 | Diagnostics and limits | Diagnostics and resource accounting are implementation-specific and incomplete. | Stable categories, positions, configurable dimensions, and failure positions are defined above. | `internal/parser/parser.go:90-113`; `internal/cfxdata/cfxdata.go:205-230` |
-| Lossless rendering | No source-backed syntax document exists. | The language-level identity guarantee is required; edit operations remain governed by Plan 060. | `marshal.go`; `marshal_test.go:225-242` |
+| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `marshal.go`; `marshal_test.go:225-242` |
 
 ## Conformance terms
 
@@ -55,13 +55,63 @@ by the specification-governance policy. In this document, a requirement without 
 qualification is normative.
 
 The grammar and all CONF language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, canonical
-encoding, and the language-level lossless identity guarantee. Cross-language API and editing rules
-are deliberately governed by Plans 050 and 060 rather than repeated here.
+productions; the surrounding sections define lexical context, semantics, diagnostics, resource
+accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
+are outside the language definition.
 
 The grammar's `document` production treats a final statement without a line ending as `final-line`.
 The `end-of-input` terminal is a zero-width marker used only at the end of that production; it is not
 an input character and is never placed inside a repetition.
+
+## Semantic model
+
+### Permitted value kinds
+
+The following lowercase ASCII identifiers are the stable CONF value-kind spellings. They are
+identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
+internally, but any portable API, diagnostic, fixture, or serialized semantic result that names a
+CONF value kind MUST use one of these spellings.
+
+| Stable identifier | Meaning | Produced by CONF |
+|---|---|---|
+| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
+| `table` | A string-keyed collection of values. | structural |
+
+CONF assignments produce `string` values only. The root table and the one-level section tables
+exist in the semantic projection but are not values produced by a CONF assignment.
+
+CONF does not produce `integer`, `float`, `boolean`, `null`, or `array` values. Those identifiers
+are not CONF value kinds. The model is deliberately finite. It has no date, duration, bytes,
+expression, schema, executable, or implementation-defined custom kind. A later kind requires a
+governed language change.
+
+### Semantic result
+
+The semantic result of a valid CONF document is a root `table` containing the string values and
+table structure defined by this specification. Tables have no semantic order.
+
+Comments, whitespace, source order, and source spelling are not part of CONF semantic values. A
+source-preserving representation MAY retain those details, but this specification does not define
+its data structures or editing operations.
+
+### Equality
+
+CONF value equality is recursive and type-sensitive:
+
+- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
+- Two `table` values are equal when they have the same decoded key set and each corresponding
+  value is equal. Table insertion or source order is ignored.
+
+There is no coercion in value equality. A CONF value is never compared as a number, Boolean, or
+other non-string kind.
+
+### Semantic equivalence
+
+Two valid CONF documents are semantically equivalent when their semantic results compare equal:
+
+- The root tables and all values are compared using the rules above.
+- Whitespace, comments, line endings, statement order, and other source trivia are ignored.
+- Application context and host implementation are not part of the semantic result.
 
 ## Encoding and source positions
 
@@ -69,7 +119,7 @@ an input character and is never placed inside a repetition.
 
 1. Input MUST be valid UTF-8.
 2. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is excluded from
-   semantic content, retained by a lossless document, and omitted by canonical encoding.
+    semantic content, retained by source-preserving rendering, and omitted by canonical encoding.
 3. LF and CRLF line endings are accepted. A bare CR is not a line ending and is rejected.
 4. A final line MAY omit its line ending.
 5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
@@ -79,16 +129,21 @@ an input character and is never placed inside a repetition.
 
 ### Positions
 
-- Byte offsets are zero-based offsets into the original input byte sequence. Consequently, an
-  offset after an accepted BOM includes the three BOM bytes.
-- Lines and columns are one-based.
-- A column counts Unicode scalar values, not UTF-8 bytes or display cells. CRLF advances one line
-  and one line-ending unit.
-- The BOM does not advance the semantic line or column; the first non-BOM scalar is line 1,
-  column 1.
-- An error is positioned at the first byte or scalar that makes the current production impossible.
-  A duplicate or conflict is positioned at the second declaration’s key or section name. The
-  first declaration’s position is retained in structured error data when available.
+Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
+and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
+cells. A position is either present with all three values or absent.
+
+Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
+line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
+CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
+at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
+column is the next scalar position after the complete valid scalars on that line.
+
+The first offending position is selected from the original source, before semantic trimming.
+An error is positioned at the first byte or scalar that makes the current production impossible.
+A duplicate or conflict is positioned at the second declaration's key or section name, not the
+first; the source position of the first declaration is retained when one exists. A resource-profile
+failure is positioned before the source range whose accounting would exceed the selected profile.
 
 ## Grammar
 
@@ -148,7 +203,8 @@ and surround a section name inside brackets. Horizontal whitespace at both edges
 removed semantically. Internal horizontal whitespace is preserved.
 
 Blank lines contain only horizontal whitespace and a line ending, or only horizontal whitespace at
-end of input. Blank lines have no semantic effect and are retained by lossless documents.
+end of input. Blank lines have no semantic effect and may be retained by a source-preserving
+representation.
 
 ### Comments
 
@@ -156,8 +212,8 @@ end of input. Blank lines have no semantic effect and are retained by lossless d
 - An inline `#` starts a comment only when it is preceded immediately by horizontal whitespace.
 - A `#` without preceding horizontal whitespace is part of the raw value.
 - A comment continues through the next LF, the CRLF line ending, or end of input.
-- The comment marker, text, indentation, line ending, and placement are retained by a lossless
-  document.
+- The comment marker, text, indentation, line ending, and placement may be retained by a
+  source-preserving representation.
 
 The inline rule is evaluated against the original source. Thus, the `#` in a raw value that is
 adjacent to a non-whitespace character remains part of that value. In an otherwise empty value,
@@ -208,52 +264,70 @@ section and permit new keys. Repeating an assignment in a reopened section is st
 ## Stable diagnostics
 
 CONF implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. The categories used by this
-specification are:
+for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
+identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
+these categories is portable. The category names below are the exact CONF spellings.
 
-| Category | Use |
-|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. |
-| `unexpected-token` | A token cannot begin the required production. |
-| `invalid-key` | A key or section name violates the key rules. |
-| `duplicate-key` | An assignment duplicates a key in its table. |
-| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. |
-| `resource-limit` | A configured input, value, entry, string, comment, or output bound is exceeded. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its CONF string value. |
-| `invalid-mode` | The caller selects a mode that is not CONF or uses auto selection without a filename. |
-| `io-failure` | Explicit file or stream I/O fails. |
+| Stable category | Use | Required source target or position |
+|---|---|---|
+| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
+| `unexpected-token` | A token cannot begin the required production. | The first token or scalar that makes the production impossible. |
+| `invalid-key` | A key or section name violates the key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
+| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. | The second conflicting key or section name. The first declaration position is required when it exists. |
+| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, declaration, token, or source range whose accounting would exceed the profile. |
+| `unsupported-representation` | A semantic value cannot be emitted without changing its CONF string value. | No source position is required. |
 
-The error position is the first offending key, section name, byte, or token according to the rules
-above. Error messages MUST NOT be used for conformance comparison.
+A CONF parser MUST NOT emit any other category spelling. In particular, CONF has no quoted-string
+production, so `invalid-string` and `invalid-escape` do not apply.
 
-## Resource limits
+Error messages MUST NOT be used for conformance comparison.
 
-CONF identifies these limit dimensions: input bytes, total semantic values, table entries, key
-bytes, string bytes, retained comment bytes, and output bytes. Arrays and nesting beyond the root
-plus one section level do not apply. The shared contract publishes common defaults and option names
-after the three language specifications are approved; this specification defines the accounting
-units and failure positions independently of that later harmonization.
+## Resource accounting
 
-- The input-byte limit counts the complete input, including an accepted BOM.
-- The total-value limit counts one string value per assignment; the root and section tables are
-  not string values.
-- The table-entry limit counts each assignment in its containing table once.
-- Key and string limits count UTF-8 bytes of decoded semantic text.
-- The retained-comment limit counts comment bytes retained by a syntax document, including its
-  marker and source line-ending bytes.
-- Output limits count emitted bytes before returning canonical or lossless output.
-- A limit MUST be checked before the allocation or append that would exceed it.
+Resource limits do not change CONF grammar or semantic values. An explicit conformance profile MAY
+impose finite limits. This specification defines the logical accounting and failure positions used
+when such a profile is selected; profile defaults and configuration interfaces are not language
+rules.
 
-For an input-byte limit, failure is positioned at the first input byte whose inclusion would exceed
-the limit. For the other limits, failure is positioned at the declaration or source range whose
-accounting would exceed the limit.
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected profile
-to exercise the input-byte boundary; these conformance profiles do not establish the shared default
-values finalized by Plan 050.
+### Accounting rules
+
+The following counters are logical counters, not host allocation sizes:
+
+- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
+  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
+  independent of decoded string or key expansion.
+- **Nesting depth** does not apply. CONF rejects constructs beyond the specified root plus one
+  section level and does not use this dimension.
+- **Total values** count each semantic value node once, before it is stored. Each assignment
+  contributes one `string`; the root and one-level section tables are structural and do not
+  contribute a value node. Comments, whitespace, and source delimiters do not count.
+- **Table entries** count each key/value member inserted into any semantic table once, in one
+  global document counter. Reopening a section adds only new members. A duplicate does not create
+  a successful member. The root table itself is not an entry.
+- **Array elements** do not apply. CONF has no arrays.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after CONF edge trimming.
+  The count is global across the document; an empty string contributes zero.
+- **Key bytes** count UTF-8 bytes in decoded semantic key components, including section names.
+  The count is global; brackets and other structural delimiters are not decoded key bytes.
+- **Retained comment bytes** count source bytes of comments retained by a source-preserving
+  representation, including the marker, comment text, and its source line-ending bytes. A parse
+  that discards comments does not charge this counter.
+- **Output bytes** count emitted UTF-8/source bytes in the canonical or source-preserving result.
+  If a selected profile would be exceeded, the result is unsuccessful. Output accounting is based
+  on bytes, not characters.
+
+When a selected profile rejects input, the failure is positioned before the source range whose
+accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
+inclusion would exceed the limit. For the other limits, it is the declaration or source range
+whose accounting would exceed the profile.
+
+The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+profile to exercise the input-byte boundary.
 
 ## Canonical encoding
 
-Canonical encoding serializes semantic CONF documents without comments or source trivia.
+Canonical encoding serializes the semantic result without comments or source trivia.
 
 1. The output is valid UTF-8 with LF line endings.
 2. Root assignments are emitted before sections.
@@ -264,39 +338,37 @@ Canonical encoding serializes semantic CONF documents without comments or source
    padding (`[name]`).
 6. Root assignments and sections are separated by exactly one empty LF line. Consecutive sections
    are separated by exactly one empty LF line. No leading or trailing empty line is emitted.
-7. An empty semantic document encodes as zero bytes. A non-empty document ends with exactly one
+7. An empty semantic result encodes as zero bytes. A non-empty document ends with exactly one
    LF.
 8. A value is emitted as raw text without quoting or escaping. If that would change the semantic
    string because of edge whitespace, a comment boundary, a line ending, a forbidden control, or
    another unrepresentable byte, canonical encoding fails with `unsupported-representation`.
 
-Canonical output MUST reparse to an equivalent semantic document. Comments are never emitted by
+Canonical output MUST reparse to an equivalent semantic result. Comments are never emitted by
 semantic canonical encoding.
 
-## Lossless document contract
+## Source-preserving rendering
 
-A lossless CONF document retains the complete source buffer and the token/trivia ranges needed for
-identity rendering. Rendering an unmodified valid document MUST reproduce the input byte-for-byte,
+Source-preserving rendering is separate from the semantic result. If an implementation provides it,
+rendering an unmodified valid CONF source MUST reproduce the input byte-for-byte,
 including BOM, line endings, final-newline state, indentation, blank lines, comments, raw value
 spelling, and statement order.
 
-The syntax document also retains the semantic projection. Editing behavior, source-slice ownership,
-comment association, and invalidation rules are defined by Plan 060; this document only fixes
-byte-identical identity rendering for an unmodified valid document. Semantic-only callers are not
-required to construct a syntax document.
+The semantic result does not include source trivia. This specification does not define
+source-preserving data structures or editing operations.
 
 ## Executable examples and coverage
 
-The fixture manifest is [`testdata/spec/conf/manifest.tsv`](../testdata/spec/conf/manifest.tsv).
+The fixture manifest is [`tests/fixtures/spec/conf/manifest.tsv`](../tests/fixtures/spec/conf/manifest.tsv).
 Each row names an input fixture and its exact expected artifacts. The manifest is consumed directly
 by implementation conformance tests; the Go conformance test is planned at the repository root as
 `spec_test.go`. No standalone validator command exists.
 
 The conformance corpus
 covers root and section assignments, empty and raw values, whitespace, comments, literal comment
-markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8, BOM handling, final-line handling,
-canonical ordering, lossless identity, and accepted/rejected limit profiles. Every fixture has an exact expected
-artifact recorded in the manifest.
+ markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8, BOM handling, final-line handling,
+ canonical ordering, source-preserving identity, and accepted/rejected limit profiles. Every fixture has an exact
+ artifact recorded in the manifest.
 
 ## Explicit non-features
 
@@ -328,5 +400,7 @@ changes to accepted syntax or semantics require a separately approved version.
 - Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 18 manifest rows passed.
 - Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; no remaining CONF specification, fixture, or command contradiction was found.
 - Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 18 manifest-linked fixtures, including invalid UTF-8, deterministic error positions, canonical output, lossless identity, and limit profiles.
-- Approved artifact paths: `docs/conf-language-specification.md` and `testdata/spec/conf/`.
+- Conformance impact: 18 manifest-linked fixtures, including invalid UTF-8, deterministic error positions, canonical output, source-preserving identity, and limit profiles.
+- Approved artifact paths: `docs/conf-language-specification.md` and `tests/fixtures/spec/conf/`.
+- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
+  configuration, API error context, and editing architecture were removed from this specification.
