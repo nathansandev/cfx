@@ -1,3 +1,0 @@
-profile_id	metric	limit	expectation
-small-input	input-bytes	64	accepted
-one-byte-input	input-bytes	1	rejected

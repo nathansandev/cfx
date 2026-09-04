@@ -23,9 +23,9 @@ read the environment, interpolate values, execute code, or resolve secrets.
 - [Program charter and roadmap](dev/plans/000-program-charter-and-roadmap.md)
 - [Specification governance](dev/archive/plans/010-specification-governance-and-standards.md)
 
-Specifications are authoritative. The current Go package at the repository root is a
-pre-baseline implementation under the roadmap; it is not a substitute for an approved
-language specification.
+Specifications are authoritative. The current Go package lives under `go/` and remains a
+provisional implementation under the roadmap; it is not a substitute for an approved language
+specification.
 
 ## Repository direction
 

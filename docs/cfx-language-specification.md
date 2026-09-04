@@ -15,8 +15,9 @@ CFX remains an alpha language in the `v0.x.x` series and may evolve only through
 specification-first process.
 
 The specification is **Approved** and is the complete, self-contained authority for CFX v0.1.0.
-Its fixture IDs in `tests/fixtures/spec/cfx/manifest.tsv` are approved conformance references. Future
-accepted syntax or semantic changes require a separately approved version.
+Its executable conformance fixtures are the flat files in
+`tests/fixtures/spec/cfx/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
+semantic changes require a separately approved version.
 
 This document contains the CFX grammar, lexical rules, semantic values and declaration rules,
 diagnostics, resource accounting, and textual encodings. It is complete for CFX. It does not
@@ -567,19 +568,21 @@ specification does not define source-preserving data structures or editing opera
 
 ## Executable examples and coverage
 
-The fixture manifest is [`tests/fixtures/spec/cfx/manifest.tsv`](../tests/fixtures/spec/cfx/manifest.tsv).
-Each row names an input fixture and its exact expected artifacts. The manifest is consumed directly
-by implementation conformance tests; the Go conformance test is planned at the repository root as
-`spec_test.go`. No standalone validator command exists.
+The executable fixture corpus is the five flat category directories under
+[`tests/fixtures/spec/cfx/`](../tests/fixtures/spec/cfx/). A source file and its artifacts are
+sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
+`<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
+lossless cases use expected output, and limits cases use `<stem>.limits` plus expected values or an
+expected error. The Go language-local conformance test scans these directories deterministically;
+there is no separate index or validator command.
 
-The conformance corpus covers
-all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots, dotted paths and sections,
-arrays, inline tables, trailing commas, all eight assertion names, positive and negative assertion
-cases, exact integer-to-float boundaries, assertion mismatches and unknown names, all comment forms,
-all defined escape families and Unicode scalar boundaries, multiline strings, duplicate and path
-conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical ordering,
-source-preserving identity, and limit profiles. Every fixture has an exact expected artifact
-recorded in the manifest.
+The conformance corpus covers all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots,
+dotted paths and sections, arrays, inline tables, trailing commas, all eight assertion names, positive
+and negative assertion cases, exact integer-to-float boundaries, assertion mismatches and unknown names,
+all comment forms, all defined escape families and Unicode scalar boundaries, multiline strings,
+duplicate and path conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical
+ordering, source-preserving identity, and per-case limit settings. Every source has its expected artifact
+beside it.
 
 ## Explicit non-features
 
@@ -605,10 +608,10 @@ cases.
 
 ## Approval record
 
-- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 manifest rows passed.
+- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 fixture cases passed.
 - Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; the float-notation contradiction and implementation-evidence gap were resolved, with no remaining findings.
 - Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 55 manifest-linked fixtures, including all eight assertion names, numeric boundaries, invalid UTF-8, comment forms, canonical float notation, source-preserving identity, and limit profiles.
+- Conformance impact: 55 fixture cases, including all eight assertion names, numeric boundaries, invalid UTF-8, comment forms, canonical float notation, lossless identity, and per-case limit settings.
 - Approved artifact paths: `docs/cfx-language-specification.md` and `tests/fixtures/spec/cfx/`.
 - Language-boundary correction: 2026-09-03 — application integration, host binding, profile
   configuration, API error context, and editing architecture were removed from this specification.

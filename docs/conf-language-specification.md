@@ -14,8 +14,9 @@ This document defines the repository-owned CONF language. It is a conservative, 
 configuration language and does not define application-specific directive languages.
 
 The specification is **Approved** and is the complete, self-contained authority for CONF v0.1.0.
-Its fixture IDs in `tests/fixtures/spec/conf/manifest.tsv` are approved conformance references. Future
-accepted syntax or semantic changes require a separately approved version.
+Its executable conformance fixtures are the flat files in
+`tests/fixtures/spec/conf/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
+semantic changes require a separately approved version.
 
 This document contains the CONF grammar, lexical rules, semantic values and declaration rules,
 diagnostics, resource accounting, and textual encodings. It is complete for CONF. It does not
@@ -359,16 +360,18 @@ source-preserving data structures or editing operations.
 
 ## Executable examples and coverage
 
-The fixture manifest is [`tests/fixtures/spec/conf/manifest.tsv`](../tests/fixtures/spec/conf/manifest.tsv).
-Each row names an input fixture and its exact expected artifacts. The manifest is consumed directly
-by implementation conformance tests; the Go conformance test is planned at the repository root as
-`spec_test.go`. No standalone validator command exists.
+The executable fixture corpus is the five flat category directories under
+[`tests/fixtures/spec/conf/`](../tests/fixtures/spec/conf/). A source file and its artifacts are
+sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
+`<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
+lossless cases use expected output, and limits cases use `<stem>.limits` plus expected values or an
+expected error. The Go language-local conformance test scans these directories deterministically;
+there is no separate index or validator command.
 
-The conformance corpus
-covers root and section assignments, empty and raw values, whitespace, comments, literal comment
- markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8, BOM handling, final-line handling,
- canonical ordering, source-preserving identity, and accepted/rejected limit profiles. Every fixture has an exact
- artifact recorded in the manifest.
+The conformance corpus covers root and section assignments, empty and raw values, whitespace,
+comments, literal comment markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8,
+BOM handling, final-line handling, canonical ordering, source-preserving identity, and accepted/rejected
+limit settings. Every source has its expected artifact beside it.
 
 ## Explicit non-features
 
@@ -397,10 +400,10 @@ changes to accepted syntax or semantics require a separately approved version.
 
 ## Approval record
 
-- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 18 manifest rows passed.
+- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 18 fixture cases passed.
 - Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; no remaining CONF specification, fixture, or command contradiction was found.
 - Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 18 manifest-linked fixtures, including invalid UTF-8, deterministic error positions, canonical output, source-preserving identity, and limit profiles.
+- Conformance impact: 18 fixture cases, including invalid UTF-8, deterministic error positions, expected canonical output, lossless identity, and per-case limit settings.
 - Approved artifact paths: `docs/conf-language-specification.md` and `tests/fixtures/spec/conf/`.
 - Language-boundary correction: 2026-09-03 — application integration, host binding, profile
   configuration, API error context, and editing architecture were removed from this specification.

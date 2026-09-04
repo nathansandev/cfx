@@ -177,21 +177,52 @@ func TestCSTNodeAssertionMetadata(t *testing.T) {
 
 func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "app.ini")
-	if err := os.WriteFile(path, []byte("name = value\n"), 0644); err != nil {
+	tests := []struct {
+		name     string
+		filename string
+		source   string
+		wantMode Mode
+	}{
+		{name: "conf", filename: "app.conf", source: "name = value\n", wantMode: ModeConf},
+		{name: "ini case insensitive", filename: "app.INI", source: "name = value\n", wantMode: ModeIni},
+		{name: "cfx case insensitive", filename: "app.CFX", source: "name = \"value\"\n", wantMode: ModeCfx},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, tc.filename)
+			if err := os.WriteFile(path, []byte(tc.source), 0644); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := ParseCSTFile(path, Options{Mode: ModeAuto})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.Mode() != tc.wantMode || doc.Filename() != path {
+				t.Fatalf("file context = mode %v, filename %q", doc.Mode(), doc.Filename())
+			}
+		})
+	}
+
+	for _, filename := range []string{"app.txt", "app", "app.conf.bak"} {
+		t.Run("reject "+filename, func(t *testing.T) {
+			if _, err := ParseCSTFile(filepath.Join(dir, filename), Options{Mode: ModeAuto}); err == nil {
+				t.Fatal("expected invalid mode")
+			} else {
+				requireErrorCategory(t, err, ErrorCategoryInvalidMode)
+			}
+		})
+	}
+
+	explicitPath := filepath.Join(dir, "explicit.conf")
+	if err := os.WriteFile(explicitPath, []byte("items = [1]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := ParseCSTFile(path, Options{Mode: ModeAuto})
+	doc, err := ParseCSTFile(explicitPath, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Mode() != ModeIni || doc.Filename() != path {
-		t.Fatalf("file context = mode %v, filename %q", doc.Mode(), doc.Filename())
-	}
-	if _, err := ParseCSTFile(filepath.Join(dir, "app.txt"), Options{Mode: ModeAuto}); err == nil {
-		t.Fatal("expected invalid mode for unknown extension")
-	} else {
-		requireErrorCategory(t, err, ErrorCategoryInvalidMode)
+	if doc.Mode() != ModeCfx {
+		t.Fatalf("explicit mode = %v, want %v", doc.Mode(), ModeCfx)
 	}
 }
 

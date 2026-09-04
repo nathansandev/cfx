@@ -1,100 +1,95 @@
 package spec_test
 
 import (
-	"encoding/csv"
+	"bytes"
 	"errors"
-	"io"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	cfx "github.com/nathansandev/cfx/go"
 )
 
-type manifestCase struct {
-	id            string
-	language      string
-	category      string
-	inputPath     string
-	semanticPath  string
-	outputPath    string
-	errorCategory cfx.ErrorCategory
-	errorOffset   int
-	errorLine     int
-	errorColumn   int
-	limits        string
+var fixtureCategories = []string{"valid", "invalid", "canonical", "lossless", "limits"}
+
+type fixtureLanguage struct {
+	name      string
+	extension string
+	mode      cfx.Mode
 }
 
-type specLanguage struct {
-	name string
-	mode cfx.Mode
+type fixtureCase struct {
+	id             string
+	category       string
+	stem           string
+	sourcePath     string
+	valuesPath     string
+	errorPath      string
+	outputPath     string
+	limitsPath     string
+	changesPath    string
+	options        cfx.Options
+	expectedValues *cfx.Document
+	expectedError  *expectedError
+}
+
+type expectedError struct {
+	category      cfx.ErrorCategory
+	position      *cfx.Position
+	firstPosition *cfx.Position
+}
+
+type fixtureFileKind string
+
+const (
+	fixtureSource         fixtureFileKind = "source"
+	fixtureExpectedValues fixtureFileKind = "expected values"
+	fixtureExpectedError  fixtureFileKind = "expected error"
+	fixtureExpectedOutput fixtureFileKind = "expected output"
+	fixtureLimits         fixtureFileKind = "limits"
+	fixtureChanges        fixtureFileKind = "changes"
+)
+
+var fixtureArtifactSuffixes = []struct {
+	suffix string
+	kind   fixtureFileKind
+}{
+	{suffix: ".expected.values", kind: fixtureExpectedValues},
+	{suffix: ".expected.error", kind: fixtureExpectedError},
+	{suffix: ".expected.output", kind: fixtureExpectedOutput},
+	{suffix: ".limits", kind: fixtureLimits},
+	{suffix: ".changes", kind: fixtureChanges},
 }
 
 func TestSpecificationFixtures(t *testing.T) {
 	repository := repositoryRoot(t)
-	languages := []specLanguage{
-		{name: "conf", mode: cfx.ModeConf},
-		{name: "ini", mode: cfx.ModeIni},
-		{name: "cfx", mode: cfx.ModeCfx},
+	languages := []fixtureLanguage{
+		{name: "conf", extension: ".conf", mode: cfx.ModeConf},
+		{name: "ini", extension: ".ini", mode: cfx.ModeIni},
+		{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx},
 	}
 	for _, language := range languages {
 		language := language
-		manifest := filepath.Join(repository, "tests", "fixtures", "spec", language.name, "manifest.tsv")
-		cases := readManifest(t, manifest)
-		for _, tc := range cases {
-			tc := tc
-			t.Run(tc.id, func(t *testing.T) {
-				source, err := os.ReadFile(fixturePath(repository, tc.inputPath))
-				if err != nil {
-					t.Fatal(err)
-				}
-				opts := fixtureOptions(language.mode, tc.limits)
-				doc, parseErr := cfx.ParseCST(source, opts)
-				if tc.category == "invalid" {
-					assertInvalidCase(t, doc, parseErr, tc)
-					return
-				}
-				if parseErr != nil {
-					t.Fatalf("ParseCST(%s): %v", tc.inputPath, parseErr)
-				}
-				if doc == nil || doc.Root() == nil || doc.Root().Kind != cfx.CSTNodeDocument {
-					t.Fatalf("ParseCST(%s) returned an invalid CST", tc.inputPath)
-				}
-				if tc.semanticPath != "" {
-					assertSemanticFixture(t, repository, doc, tc.semanticPath)
-				}
-				switch tc.category {
-				case "canonical":
-					got, err := cfx.Marshal(doc.Values(), cfx.Options{Mode: language.mode})
-					if err != nil {
-						t.Fatalf("Marshal(%s): %v", tc.inputPath, err)
-					}
-					want, err := os.ReadFile(fixturePath(repository, tc.outputPath))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if string(got) != string(want) {
-						t.Fatalf("canonical output = %q, want %q", got, want)
-					}
-				case "lossless":
-					got, err := doc.Render()
-					if err != nil {
-						t.Fatalf("Render(%s): %v", tc.inputPath, err)
-					}
-					want, err := os.ReadFile(fixturePath(repository, tc.outputPath))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if string(got) != string(want) {
-						t.Fatalf("lossless output = %q, want %q", got, want)
-					}
-				}
-			})
-		}
+		t.Run(language.name, func(t *testing.T) {
+			root := filepath.Join(repository, "tests", "fixtures", "spec", language.name)
+			cases, err := scanFixtureLanguage(root, language)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range cases {
+				tc := tc
+				t.Run(tc.id, func(t *testing.T) {
+					runSpecificationFixture(t, language, tc)
+				})
+			}
+		})
 	}
 }
 
@@ -107,185 +102,587 @@ func repositoryRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
 }
 
-func fixturePath(repository, path string) string {
-	if filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(repository, filepath.FromSlash(path))
-}
-
-func readManifest(t *testing.T, path string) []manifestCase {
-	t.Helper()
-	file, err := os.Open(path)
+func scanFixtureLanguage(root string, language fixtureLanguage) ([]fixtureCase, error) {
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		t.Fatal(err)
+		return nil, fmt.Errorf("read fixture language directory %s: %w", root, err)
 	}
-	defer file.Close()
-	reader := csv.NewReader(file)
-	reader.Comma = '\t'
-	reader.FieldsPerRecord = -1
-	if _, err := reader.Read(); err != nil {
-		t.Fatalf("read manifest header: %v", err)
+
+	wantedCategories := make(map[string]struct{}, len(fixtureCategories))
+	for _, category := range fixtureCategories {
+		wantedCategories[category] = struct{}{}
 	}
-	var cases []manifestCase
-	for {
-		record, err := reader.Read()
-		if err == io.EOF {
-			break
+	seenCategories := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if _, ok := wantedCategories[entry.Name()]; !ok {
+			return nil, fmt.Errorf("%s: unexpected language-root entry %q", root, entry.Name())
 		}
+		if !entry.IsDir() {
+			return nil, fmt.Errorf("%s: category %q is not a directory", root, entry.Name())
+		}
+		seenCategories[entry.Name()] = struct{}{}
+	}
+	for _, category := range fixtureCategories {
+		if _, ok := seenCategories[category]; !ok {
+			return nil, fmt.Errorf("%s: missing category directory %q", root, category)
+		}
+	}
+
+	var cases []fixtureCase
+	for _, category := range fixtureCategories {
+		categoryCases, err := scanFixtureCategory(filepath.Join(root, category), category, language)
 		if err != nil {
-			t.Fatalf("read manifest %s: %v", path, err)
+			return nil, err
 		}
-		if len(record) < 5 {
-			t.Fatalf("manifest record has %d fields: %v", len(record), record)
-		}
-		// The CSV reader omits trailing empty fields, so a well-formed record
-		// may have fewer than 12 fields. Pad the record back to the full
-		// 12-column width so the fixed column meanings hold.
-		if len(record) < 12 {
-			record = append(record, make([]string, 12-len(record))...)
-		}
-		cases = append(cases, manifestCase{
-			id:            record[0],
-			language:      record[1],
-			category:      record[3],
-			inputPath:     record[4],
-			semanticPath:  record[5],
-			outputPath:    record[6],
-			errorCategory: cfx.ErrorCategory(record[7]),
-			errorOffset:   parseManifestInt(record[8]),
-			errorLine:     parseManifestInt(record[9]),
-			errorColumn:   parseManifestInt(record[10]),
-			limits:        record[11],
-		})
+		cases = append(cases, categoryCases...)
 	}
-	return cases
+	sort.Slice(cases, func(i, j int) bool { return cases[i].id < cases[j].id })
+	return cases, nil
 }
 
-func parseManifestInt(value string) int {
-	if value == "" {
-		return 0
-	}
-	parsed, err := strconv.Atoi(value)
+func scanFixtureCategory(root, category string, language fixtureLanguage) ([]fixtureCase, error) {
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		return 0
+		return nil, fmt.Errorf("read fixture category directory %s: %w", root, err)
 	}
-	return parsed
+
+	byStem := make(map[string]*fixtureCase)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return nil, fmt.Errorf("%s: unexpected nested directory %q; fixtures must be flat", root, entry.Name())
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, fmt.Errorf("inspect fixture file %s: %w", filepath.Join(root, entry.Name()), err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s: fixture entry %q is not a regular file", root, entry.Name())
+		}
+
+		kind, stem, ok := classifyFixtureFile(entry.Name(), language.extension)
+		if !ok || stem == "" {
+			return nil, fmt.Errorf("%s: unknown or invalid fixture file %q", root, entry.Name())
+		}
+		tc := byStem[stem]
+		if tc == nil {
+			tc = &fixtureCase{
+				id:       filepath.ToSlash(filepath.Join(category, stem)),
+				category: category,
+				stem:     stem,
+				options:  cfx.Options{Mode: language.mode},
+			}
+			byStem[stem] = tc
+		}
+		path := filepath.Join(root, entry.Name())
+		switch kind {
+		case fixtureSource:
+			if tc.sourcePath != "" {
+				return nil, fmt.Errorf("%s: duplicate source for case %q", root, stem)
+			}
+			tc.sourcePath = path
+		case fixtureExpectedValues:
+			if tc.valuesPath != "" {
+				return nil, fmt.Errorf("%s: duplicate expected values for case %q", root, stem)
+			}
+			tc.valuesPath = path
+		case fixtureExpectedError:
+			if tc.errorPath != "" {
+				return nil, fmt.Errorf("%s: duplicate expected error for case %q", root, stem)
+			}
+			tc.errorPath = path
+		case fixtureExpectedOutput:
+			if tc.outputPath != "" {
+				return nil, fmt.Errorf("%s: duplicate expected output for case %q", root, stem)
+			}
+			tc.outputPath = path
+		case fixtureLimits:
+			if tc.limitsPath != "" {
+				return nil, fmt.Errorf("%s: duplicate limits file for case %q", root, stem)
+			}
+			tc.limitsPath = path
+		case fixtureChanges:
+			if tc.changesPath != "" {
+				return nil, fmt.Errorf("%s: duplicate changes file for case %q", root, stem)
+			}
+			tc.changesPath = path
+		}
+	}
+
+	stems := make([]string, 0, len(byStem))
+	for stem := range byStem {
+		stems = append(stems, stem)
+	}
+	sort.Strings(stems)
+	cases := make([]fixtureCase, 0, len(stems))
+	for _, stem := range stems {
+		tc := *byStem[stem]
+		if err := validateFixtureCase(&tc, language); err != nil {
+			return nil, err
+		}
+		cases = append(cases, tc)
+	}
+	return cases, nil
 }
 
-func fixtureOptions(mode cfx.Mode, profile string) cfx.Options {
-	opts := cfx.Options{Mode: mode}
-	switch profile {
-	case "small-input":
-		opts.MaxInputBytes = 64
-	case "one-byte-input":
-		opts.MaxInputBytes = 1
-	case "shallow-array", "deep-array":
-		opts.MaxNestingDepth = 1
+func classifyFixtureFile(name, extension string) (fixtureFileKind, string, bool) {
+	if strings.HasSuffix(name, extension) {
+		return fixtureSource, strings.TrimSuffix(name, extension), true
 	}
-	return opts
+	for _, artifact := range fixtureArtifactSuffixes {
+		if strings.HasSuffix(name, artifact.suffix) {
+			return artifact.kind, strings.TrimSuffix(name, artifact.suffix), true
+		}
+	}
+	return "", "", false
 }
 
-func assertInvalidCase(t *testing.T, doc *cfx.CST, err error, tc manifestCase) {
+func validateFixtureCase(tc *fixtureCase, language fixtureLanguage) error {
+	if tc.sourcePath == "" {
+		return fmt.Errorf("%s: case %q has no %s source", tc.category, tc.stem, language.extension)
+	}
+	switch tc.category {
+	case "valid":
+		if tc.valuesPath == "" {
+			return fmt.Errorf("%s: case %q is missing %s.expected.values", tc.category, tc.stem, tc.stem)
+		}
+		if tc.errorPath != "" || tc.outputPath != "" || tc.limitsPath != "" || tc.changesPath != "" {
+			return fmt.Errorf("%s: case %q has an artifact not allowed for a valid case", tc.category, tc.stem)
+		}
+	case "invalid":
+		if tc.errorPath == "" {
+			return fmt.Errorf("%s: case %q is missing %s.expected.error", tc.category, tc.stem, tc.stem)
+		}
+		if tc.valuesPath != "" || tc.outputPath != "" || tc.limitsPath != "" || tc.changesPath != "" {
+			return fmt.Errorf("%s: case %q has an artifact not allowed for an invalid case", tc.category, tc.stem)
+		}
+	case "canonical":
+		if tc.valuesPath == "" || tc.outputPath == "" {
+			return fmt.Errorf("%s: case %q requires expected values and expected output", tc.category, tc.stem)
+		}
+		if tc.errorPath != "" || tc.limitsPath != "" || tc.changesPath != "" {
+			return fmt.Errorf("%s: case %q has an artifact not allowed for a canonical case", tc.category, tc.stem)
+		}
+	case "lossless":
+		if tc.outputPath == "" {
+			return fmt.Errorf("%s: case %q is missing %s.expected.output", tc.category, tc.stem, tc.stem)
+		}
+		if tc.errorPath != "" || tc.limitsPath != "" {
+			return fmt.Errorf("%s: case %q has an artifact not allowed for a lossless case", tc.category, tc.stem)
+		}
+		if tc.changesPath == "" && tc.valuesPath != "" {
+			return fmt.Errorf("%s: case %q has expected values without configuration modification instructions", tc.category, tc.stem)
+		}
+		if tc.changesPath != "" && tc.valuesPath == "" {
+			return fmt.Errorf("%s: modified lossless case %q is missing expected values", tc.category, tc.stem)
+		}
+	case "limits":
+		if tc.limitsPath == "" {
+			return fmt.Errorf("%s: case %q is missing %s.limits", tc.category, tc.stem, tc.stem)
+		}
+		if (tc.valuesPath == "") == (tc.errorPath == "") {
+			return fmt.Errorf("%s: case %q requires exactly one of expected values or expected error", tc.category, tc.stem)
+		}
+		if tc.outputPath != "" || tc.changesPath != "" {
+			return fmt.Errorf("%s: case %q has an artifact not allowed for a limits case", tc.category, tc.stem)
+		}
+	default:
+		return fmt.Errorf("unknown fixture category %q", tc.category)
+	}
+
+	if tc.valuesPath != "" {
+		data, err := os.ReadFile(tc.valuesPath)
+		if err != nil {
+			return fmt.Errorf("read expected values %s: %w", tc.valuesPath, err)
+		}
+		expectedValues, err := parseExpectedValues(data)
+		if err != nil {
+			return fmt.Errorf("parse expected values %s: %w", tc.valuesPath, err)
+		}
+		tc.expectedValues = expectedValues
+	}
+	if tc.errorPath != "" {
+		data, err := os.ReadFile(tc.errorPath)
+		if err != nil {
+			return fmt.Errorf("read expected error %s: %w", tc.errorPath, err)
+		}
+		parsedExpectedError, err := parseExpectedError(data)
+		if err != nil {
+			return fmt.Errorf("parse expected error %s: %w", tc.errorPath, err)
+		}
+		tc.expectedError = parsedExpectedError
+	}
+	if tc.limitsPath != "" {
+		data, err := os.ReadFile(tc.limitsPath)
+		if err != nil {
+			return fmt.Errorf("read limits %s: %w", tc.limitsPath, err)
+		}
+		options, err := parseLimitSettings(data, language.mode)
+		if err != nil {
+			return fmt.Errorf("parse limits %s: %w", tc.limitsPath, err)
+		}
+		tc.options = options
+	}
+	return nil
+}
+
+func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureCase) {
 	t.Helper()
-	if doc != nil || err == nil {
-		t.Fatalf("invalid case returned doc=%#v, err=%v", doc, err)
-	}
-	var structured *cfx.Error
-	if !errors.As(err, &structured) {
-		t.Fatalf("error type = %T, want *cfx.Error", err)
-	}
-	if structured.Category != tc.errorCategory || structured.Offset != tc.errorOffset || structured.Line != tc.errorLine || structured.Column != tc.errorColumn {
-		t.Fatalf("error = category=%q position=%d:%d:%d, want %q:%d:%d:%d", structured.Category, structured.Offset, structured.Line, structured.Column, tc.errorCategory, tc.errorOffset, tc.errorLine, tc.errorColumn)
-	}
-}
-
-func assertSemanticFixture(t *testing.T, repository string, doc *cfx.CST, path string) {
-	t.Helper()
-	data, err := os.ReadFile(fixturePath(repository, path))
+	source, err := os.ReadFile(tc.sourcePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := doc.Values()
-	for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+	doc, parseErr := cfx.ParseCST(source, tc.options)
+	if tc.category == "invalid" || (tc.category == "limits" && tc.expectedError != nil) {
+		assertExpectedError(t, parseErr, tc.expectedError, tc.id)
+		if doc != nil {
+			t.Fatalf("%s returned a document for an expected error", tc.id)
+		}
+		return
+	}
+	if parseErr != nil {
+		t.Fatalf("ParseCST(%s): %v", tc.sourcePath, parseErr)
+	}
+	if doc == nil || doc.Root() == nil || doc.Root().Kind != cfx.CSTNodeDocument {
+		t.Fatalf("ParseCST(%s) returned an invalid CST", tc.sourcePath)
+	}
+	if tc.expectedValues != nil {
+		assertExpectedValues(t, doc.Values(), tc.expectedValues, tc.id)
+	}
+
+	switch tc.category {
+	case "canonical":
+		got, err := cfx.Marshal(doc.Values(), cfx.Options{Mode: language.mode})
+		if err != nil {
+			t.Fatalf("Marshal(%s): %v", tc.sourcePath, err)
+		}
+		assertExpectedOutput(t, tc.outputPath, got, "canonical output")
+	case "lossless":
+		if tc.changesPath != "" {
+			t.Fatalf("%s contains configuration modification instructions, but no modification fixture is currently registered", tc.id)
+		}
+		got, err := doc.Render()
+		if err != nil {
+			t.Fatalf("Render(%s): %v", tc.sourcePath, err)
+		}
+		assertExpectedOutput(t, tc.outputPath, got, "lossless output")
+	}
+}
+
+func assertExpectedOutput(t *testing.T, outputPath string, actualOutput []byte, label string) {
+	t.Helper()
+	expectedOutput, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(actualOutput, expectedOutput) {
+		t.Fatalf("%s = %q, want %q", label, actualOutput, expectedOutput)
+	}
+}
+
+func assertExpectedValues(t *testing.T, actualValues, expectedValues *cfx.Document, id string) {
+	t.Helper()
+	if !cfx.DocumentEqual(actualValues, expectedValues) {
+		t.Fatalf("%s parsed values differ from expected values", id)
+	}
+}
+
+func assertExpectedError(t *testing.T, actualErr error, expectedError *expectedError, id string) {
+	t.Helper()
+	if actualErr == nil {
+		t.Fatalf("%s returned no error", id)
+	}
+	if expectedError == nil {
+		t.Fatalf("%s has no parsed expected error", id)
+	}
+	var actualError *cfx.Error
+	if !errors.As(actualErr, &actualError) {
+		t.Fatalf("%s error type = %T, want *cfx.Error", id, actualErr)
+	}
+	if actualError.Category != expectedError.category {
+		t.Fatalf("%s error category = %q, want %q", id, actualError.Category, expectedError.category)
+	}
+	actualPosition := structuredPosition(actualError)
+	if !positionsEqual(actualPosition, expectedError.position) {
+		t.Fatalf("%s error position = %#v, want %#v", id, actualPosition, expectedError.position)
+	}
+	if expectedError.firstPosition != nil && !positionsEqual(actualError.FirstPosition, expectedError.firstPosition) {
+		t.Fatalf("%s first declaration position = %#v, want %#v", id, actualError.FirstPosition, expectedError.firstPosition)
+	}
+}
+
+func structuredPosition(err *cfx.Error) *cfx.Position {
+	if err == nil {
+		return nil
+	}
+	if err.Position != nil {
+		return err.Position
+	}
+	if err.OffsetValid || err.Line != 0 || err.Column != 0 {
+		return &cfx.Position{Offset: err.Offset, Line: err.Line, Column: err.Column}
+	}
+	return nil
+}
+
+func positionsEqual(a, b *cfx.Position) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func parseExpectedValues(data []byte) (*cfx.Document, error) {
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("expected values are not UTF-8")
+	}
+	document := &cfx.Document{Root: make(cfx.Table), Assertions: make(map[string]string)}
+	declared := make(map[string]struct{})
+	var assertionPaths [][]string
+	text := string(data)
+	for lineNumber, line := range strings.Split(text, "\n") {
+		line = strings.TrimSuffix(line, "\r")
 		if line == "" {
 			continue
 		}
 		record := strings.SplitN(line, "\t", 3)
-		if len(record) < 3 {
-			t.Fatalf("malformed semantic record %q", line)
+		if len(record) != 3 {
+			return nil, fmt.Errorf("line %d is not a kind, path, literal record", lineNumber+1)
 		}
-		pathText := strings.TrimPrefix(record[1], "/")
-		parts := decodeSemanticPath(record[1])
+		parts, err := decodeExpectedPath(record[1])
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNumber+1, err)
+		}
+		id := expectedPathID(parts)
 		if record[0] == "assertion" {
-			got, ok := values.Assertion(pathText)
-			if !ok || got != record[2] {
-				t.Errorf("%s assertion = (%q, %v), want %q", record[1], got, ok, record[2])
+			if len(parts) == 0 || record[2] == "" {
+				return nil, fmt.Errorf("line %d: assertion requires a value path and name", lineNumber+1)
 			}
+			if _, exists := document.Assertions[strings.Join(parts, ".")]; exists {
+				return nil, fmt.Errorf("line %d: duplicate assertion path", lineNumber+1)
+			}
+			document.Assertions[strings.Join(parts, ".")] = record[2]
+			assertionPaths = append(assertionPaths, parts)
 			continue
 		}
-		value, ok := semanticValue(values.Root, parts)
-		if !ok || value.Type().String() != record[0] {
-			t.Errorf("%s value = %v (ok=%v), want kind %s", record[1], value, ok, record[0])
-			continue
+		if _, exists := declared[id]; exists {
+			return nil, fmt.Errorf("line %d: duplicate value path", lineNumber+1)
 		}
-		switch record[0] {
-		case "string":
-			want, err := strconv.Unquote(record[2])
-			got := value.(cfx.String).S
-			if err != nil || got != want {
-				t.Errorf("%s string = %q, want %q", record[1], got, want)
-			}
-		case "integer":
-			want, err := strconv.ParseInt(record[2], 10, 64)
-			if err != nil || value.(cfx.Int).I != want {
-				t.Errorf("%s integer = %d, want %d", record[1], value.(cfx.Int).I, want)
-			}
-		case "float":
-			want, err := strconv.ParseUint(strings.TrimPrefix(record[2], "0x"), 16, 64)
-			if err != nil || math.Float64bits(value.(cfx.Float).F) != want {
-				t.Errorf("%s float bits = %#x, want %#x", record[1], mathFloatBits(value.(cfx.Float).F), want)
-			}
-		case "boolean":
-			want, err := strconv.ParseBool(record[2])
-			if err != nil || value.(cfx.Bool).B != want {
-				t.Errorf("%s boolean = %v, want %v", record[1], value.(cfx.Bool).B, want)
-			}
+		value, err := parseExpectedLiteral(record[0], record[2])
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNumber+1, err)
 		}
+		if err := installExpectedValue(document, parts, value, declared); err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNumber+1, err)
+		}
+	}
+	for _, parts := range assertionPaths {
+		if _, ok := expectedValue(document.Root, parts); !ok {
+			return nil, fmt.Errorf("assertion path %q has no expected value", strings.Join(parts, "."))
+		}
+	}
+	return document, nil
+}
+
+func decodeExpectedPath(raw string) ([]string, error) {
+	if raw == "" || raw == "/" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(raw, "/") {
+		return nil, fmt.Errorf("path %q is not a JSON Pointer", raw)
+	}
+	encodedParts := strings.Split(raw[1:], "/")
+	parts := make([]string, len(encodedParts))
+	for i, encoded := range encodedParts {
+		var decoded strings.Builder
+		for j := 0; j < len(encoded); j++ {
+			if encoded[j] != '~' {
+				decoded.WriteByte(encoded[j])
+				continue
+			}
+			if j+1 >= len(encoded) {
+				return nil, fmt.Errorf("path %q has an incomplete JSON Pointer escape", raw)
+			}
+			switch encoded[j+1] {
+			case '0':
+				decoded.WriteByte('~')
+			case '1':
+				decoded.WriteByte('/')
+			default:
+				return nil, fmt.Errorf("path %q has an invalid JSON Pointer escape", raw)
+			}
+			j++
+		}
+		parts[i] = decoded.String()
+		if parts[i] == "" {
+			return nil, fmt.Errorf("path %q contains an empty component", raw)
+		}
+	}
+	return parts, nil
+}
+
+func parseExpectedLiteral(kind, literal string) (cfx.Value, error) {
+	switch kind {
+	case "string":
+		value, err := strconv.Unquote(literal)
+		if err != nil {
+			return nil, fmt.Errorf("invalid string literal %q: %w", literal, err)
+		}
+		if !utf8.ValidString(value) {
+			return nil, fmt.Errorf("string literal is not UTF-8")
+		}
+		return cfx.String{S: value}, nil
+	case "integer":
+		value, err := strconv.ParseInt(literal, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid integer literal %q: %w", literal, err)
+		}
+		return cfx.Int{I: value}, nil
+	case "float":
+		if !strings.HasPrefix(literal, "0x") || len(literal) != len("0x")+16 {
+			return nil, fmt.Errorf("float literal %q is not 16 hexadecimal binary64 bits", literal)
+		}
+		bits, err := strconv.ParseUint(literal[2:], 16, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid float literal %q: %w", literal, err)
+		}
+		return cfx.Float{F: math.Float64frombits(bits)}, nil
+	case "boolean":
+		switch literal {
+		case "true":
+			return cfx.Bool{B: true}, nil
+		case "false":
+			return cfx.Bool{B: false}, nil
+		default:
+			return nil, fmt.Errorf("invalid Boolean literal %q", literal)
+		}
+	case "null":
+		if literal != "" {
+			return nil, fmt.Errorf("null literal must be empty")
+		}
+		return cfx.Null{}, nil
+	case "array":
+		if literal != "" {
+			return nil, fmt.Errorf("array literal must be empty")
+		}
+		return cfx.Array{V: []cfx.Value{}}, nil
+	case "table":
+		if literal != "" {
+			return nil, fmt.Errorf("table literal must be empty")
+		}
+		return cfx.TableValue{T: make(cfx.Table)}, nil
+	default:
+		return nil, fmt.Errorf("unknown expected value kind %q", kind)
 	}
 }
 
-func decodeSemanticPath(path string) []string {
-	path = strings.TrimPrefix(path, "/")
-	if path == "" {
-		return []string{""}
+func installExpectedValue(document *cfx.Document, parts []string, value cfx.Value, declared map[string]struct{}) error {
+	id := expectedPathID(parts)
+	if len(parts) == 0 {
+		if _, ok := value.(cfx.TableValue); !ok {
+			return fmt.Errorf("root expected value must be a table")
+		}
+		if _, exists := declared[id]; exists {
+			return fmt.Errorf("duplicate root expected value")
+		}
+		if len(document.Root) != 0 {
+			return fmt.Errorf("root expected value must precede other values")
+		}
+		document.Root = value.(cfx.TableValue).T
+		declared[id] = struct{}{}
+		return nil
 	}
-	parts := strings.Split(path, "/")
-	for i := range parts {
-		parts[i] = strings.ReplaceAll(strings.ReplaceAll(parts[i], "~1", "/"), "~0", "~")
+
+	updated, err := installExpectedValueAt(cfx.TableValue{T: document.Root}, parts, value, declared, id)
+	if err != nil {
+		return err
 	}
-	return parts
+	document.Root = updated.(cfx.TableValue).T
+	declared[id] = struct{}{}
+	return nil
 }
 
-func semanticValue(root cfx.Table, parts []string) (cfx.Value, bool) {
-	if len(parts) == 1 && parts[0] == "" {
-		return cfx.TableValue{T: root}, true
+func installExpectedValueAt(current cfx.Value, parts []string, value cfx.Value, declared map[string]struct{}, id string) (cfx.Value, error) {
+	if len(parts) == 0 {
+		return current, fmt.Errorf("expected value path is empty")
 	}
+	switch container := current.(type) {
+	case cfx.TableValue:
+		part := parts[0]
+		if len(parts) == 1 {
+			existing, exists := container.T[part]
+			if exists {
+				// Structural section tables are not represented by their own
+				// record in the existing encoding. An explicit table record may
+				// therefore confirm an implicitly created table without replacing
+				// its children.
+				if _, explicit := declared[id]; explicit {
+					return nil, fmt.Errorf("duplicate value path %q", strings.Join(parts, "."))
+				}
+				if _, existingTable := existing.(cfx.TableValue); !existingTable {
+					return nil, fmt.Errorf("value path %q is already a non-table value", strings.Join(parts, "."))
+				}
+				if _, expectedTable := value.(cfx.TableValue); !expectedTable {
+					return nil, fmt.Errorf("value path %q was implicitly made a table", strings.Join(parts, "."))
+				}
+			} else {
+				container.T[part] = value
+			}
+			return container, nil
+		}
+		child, ok := container.T[part]
+		if !ok {
+			if isArrayIndex(parts[1]) {
+				return nil, fmt.Errorf("array path %q is missing its array declaration", strings.Join(parts[:1], "."))
+			}
+			child = cfx.TableValue{T: make(cfx.Table)}
+		}
+		updated, err := installExpectedValueAt(child, parts[1:], value, declared, id)
+		if err != nil {
+			return nil, err
+		}
+		container.T[part] = updated
+		return container, nil
+	case cfx.Array:
+		index, err := parseArrayIndex(parts[0])
+		if err != nil {
+			return nil, fmt.Errorf("array component %q is not a valid index", parts[0])
+		}
+		if len(parts) == 1 {
+			if index != len(container.V) {
+				return nil, fmt.Errorf("array index %d is out of order or duplicated", index)
+			}
+			container.V = append(container.V, value)
+			return container, nil
+		}
+		if index >= len(container.V) {
+			return nil, fmt.Errorf("array index %d is not present", index)
+		}
+		updated, err := installExpectedValueAt(container.V[index], parts[1:], value, declared, id)
+		if err != nil {
+			return nil, err
+		}
+		container.V[index] = updated
+		return container, nil
+	default:
+		return nil, fmt.Errorf("path %q traverses a scalar", strings.Join(parts, "."))
+	}
+}
+
+func expectedValue(root cfx.Table, parts []string) (cfx.Value, bool) {
 	var current cfx.Value = cfx.TableValue{T: root}
 	for _, part := range parts {
-		switch value := current.(type) {
+		switch container := current.(type) {
 		case cfx.TableValue:
-			next, ok := value.T[part]
+			value, ok := container.T[part]
 			if !ok {
 				return nil, false
 			}
-			current = next
+			current = value
 		case cfx.Array:
-			index, err := strconv.Atoi(part)
-			if err != nil || index < 0 || index >= len(value.V) {
+			index, err := parseArrayIndex(part)
+			if err != nil || index >= len(container.V) {
 				return nil, false
 			}
-			current = value.V[index]
+			current = container.V[index]
 		default:
 			return nil, false
 		}
@@ -293,51 +690,340 @@ func semanticValue(root cfx.Table, parts []string) (cfx.Value, bool) {
 	return current, true
 }
 
-func mathFloatBits(value float64) uint64 { return math.Float64bits(value) }
+func expectedPathID(parts []string) string {
+	if len(parts) == 0 {
+		return "<root>"
+	}
+	return strings.Join(parts, "\x00")
+}
 
-func TestReadManifestTrailingEmptyFields(t *testing.T) {
-	manifest := filepath.Join(t.TempDir(), "manifest.tsv")
-	content := strings.Join([]string{
-		"case_id\tlanguage\tspec_version\tcategory\tinput_path\tsemantic_expected_path\toutput_expected_path\terror_category\terror_offset\terror_line\terror_column\tlimits",
-		"TRAILING-VALID-001\tcfx\tv0.1.0\tvalid\tinput.cfx\tsemantic.semantic\t\t\t\t\t",
-		"TRAILING-SHORT-001\tcfx\tv0.1.0\tvalid\tinput.cfx\tsemantic.semantic",
-		"TRAILING-INVALID-001\tcfx\tv0.1.0\tinvalid\tinput.cfx\terror.error\t\tinvalid-key\t0\t1\t1\t",
-		"TRAILING-LIMIT-001\tcfx\tv0.1.0\tlimits\tinput.cfx\tsemantic.semantic\t\t\t\t\t\tsmall-input",
-	}, "\n")
-	if err := os.WriteFile(manifest, []byte(content), 0o644); err != nil {
+func isArrayIndex(value string) bool {
+	_, err := parseArrayIndex(value)
+	return err == nil
+}
+
+func parseArrayIndex(value string) (int, error) {
+	if value == "" {
+		return 0, errors.New("empty array index")
+	}
+	parsed, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || uint64(int(parsed)) != parsed {
+		return 0, fmt.Errorf("invalid array index %q", value)
+	}
+	return int(parsed), nil
+}
+
+func parseExpectedError(data []byte) (*expectedError, error) {
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("expected error is not UTF-8")
+	}
+	fields := make(map[string]string)
+	for lineNumber, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		separator := strings.IndexByte(line, '=')
+		if separator <= 0 {
+			return nil, fmt.Errorf("line %d is not a key=value field", lineNumber+1)
+		}
+		key, value := line[:separator], line[separator+1:]
+		switch key {
+		case "category", "offset", "line", "column", "first_offset", "first_line", "first_column":
+		default:
+			return nil, fmt.Errorf("line %d has unknown field %q", lineNumber+1, key)
+		}
+		if _, exists := fields[key]; exists {
+			return nil, fmt.Errorf("line %d repeats field %q", lineNumber+1, key)
+		}
+		fields[key] = value
+	}
+	categoryText, ok := fields["category"]
+	if !ok || categoryText == "" {
+		return nil, fmt.Errorf("category is required")
+	}
+	category := cfx.ErrorCategory(categoryText)
+	if !knownErrorCategory(category) {
+		return nil, fmt.Errorf("unknown error category %q", categoryText)
+	}
+	position, err := parseExpectedPosition(fields, "offset", "line", "column")
+	if err != nil {
+		return nil, err
+	}
+	firstPosition, err := parseExpectedPosition(fields, "first_offset", "first_line", "first_column")
+	if err != nil {
+		return nil, err
+	}
+	if position == nil && expectedErrorNeedsPosition(category) {
+		return nil, fmt.Errorf("category %q requires offset, line, and column", category)
+	}
+	return &expectedError{category: category, position: position, firstPosition: firstPosition}, nil
+}
+
+func parseExpectedPosition(fields map[string]string, offsetKey, lineKey, columnKey string) (*cfx.Position, error) {
+	count := 0
+	for _, key := range []string{offsetKey, lineKey, columnKey} {
+		if _, ok := fields[key]; ok {
+			count++
+		}
+	}
+	if count == 0 {
+		return nil, nil
+	}
+	if count != 3 {
+		return nil, fmt.Errorf("fields %q, %q, and %q must appear together", offsetKey, lineKey, columnKey)
+	}
+	offset, err := strconv.Atoi(fields[offsetKey])
+	if err != nil || offset < 0 {
+		return nil, fmt.Errorf("invalid %s %q", offsetKey, fields[offsetKey])
+	}
+	line, err := strconv.Atoi(fields[lineKey])
+	if err != nil || line < 1 {
+		return nil, fmt.Errorf("invalid %s %q", lineKey, fields[lineKey])
+	}
+	column, err := strconv.Atoi(fields[columnKey])
+	if err != nil || column < 1 {
+		return nil, fmt.Errorf("invalid %s %q", columnKey, fields[columnKey])
+	}
+	return &cfx.Position{Offset: offset, Line: line, Column: column}, nil
+}
+
+func knownErrorCategory(category cfx.ErrorCategory) bool {
+	switch category {
+	case cfx.ErrorCategoryInvalidMode,
+		cfx.ErrorCategoryInvalidUTF8,
+		cfx.ErrorCategoryUnexpectedToken,
+		cfx.ErrorCategoryInvalidKey,
+		cfx.ErrorCategoryInvalidString,
+		cfx.ErrorCategoryInvalidEscape,
+		cfx.ErrorCategoryInvalidNumber,
+		cfx.ErrorCategoryIntegerOverflow,
+		cfx.ErrorCategoryFloatUnderflow,
+		cfx.ErrorCategoryNonFiniteFloat,
+		cfx.ErrorCategoryDuplicateKey,
+		cfx.ErrorCategoryDuplicateOrConflictingSection,
+		cfx.ErrorCategoryScalarTableConflict,
+		cfx.ErrorCategoryTypeAssertionMismatch,
+		cfx.ErrorCategoryUnknownTypeAssertion,
+		cfx.ErrorCategoryResourceLimit,
+		cfx.ErrorCategoryUnsupportedRepresentation,
+		cfx.ErrorCategoryIOFailure,
+		cfx.ErrorCategoryInvalidEditOperation,
+		cfx.ErrorCategoryABIMisuse:
+		return true
+	default:
+		return false
+	}
+}
+
+func expectedErrorNeedsPosition(category cfx.ErrorCategory) bool {
+	switch category {
+	case cfx.ErrorCategoryInvalidMode,
+		cfx.ErrorCategoryUnsupportedRepresentation,
+		cfx.ErrorCategoryIOFailure,
+		cfx.ErrorCategoryInvalidEditOperation,
+		cfx.ErrorCategoryABIMisuse:
+		return false
+	default:
+		return true
+	}
+}
+
+func parseLimitSettings(data []byte, mode cfx.Mode) (cfx.Options, error) {
+	if !utf8.Valid(data) {
+		return cfx.Options{}, fmt.Errorf("limits are not UTF-8")
+	}
+	options := cfx.Options{Mode: mode}
+	seen := make(map[string]struct{})
+	settingCount := 0
+	profileSeen := false
+	for lineNumber, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if line == "" {
+			continue
+		}
+		if !strings.Contains(line, "=") {
+			if profileSeen || settingCount != 0 {
+				return cfx.Options{}, fmt.Errorf("line %d: a named profile cannot be combined with other settings", lineNumber+1)
+			}
+			if err := applyLimitProfile(&options, line); err != nil {
+				return cfx.Options{}, fmt.Errorf("line %d: %w", lineNumber+1, err)
+			}
+			profileSeen = true
+			settingCount++
+			continue
+		}
+		key, valueText, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return cfx.Options{}, fmt.Errorf("line %d: malformed limit setting", lineNumber+1)
+		}
+		key = strings.TrimSpace(key)
+		valueText = strings.TrimSpace(valueText)
+		if key == "profile" {
+			if profileSeen || settingCount != 0 {
+				return cfx.Options{}, fmt.Errorf("line %d: a named profile cannot be combined with other settings", lineNumber+1)
+			}
+			if err := applyLimitProfile(&options, valueText); err != nil {
+				return cfx.Options{}, fmt.Errorf("line %d: %w", lineNumber+1, err)
+			}
+			profileSeen = true
+			settingCount++
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			return cfx.Options{}, fmt.Errorf("line %d: duplicate limit dimension %q", lineNumber+1, key)
+		}
+		seen[key] = struct{}{}
+		value, err := strconv.ParseInt(valueText, 10, 64)
+		if err != nil || value < 0 {
+			return cfx.Options{}, fmt.Errorf("line %d: limit %q is not a non-negative integer", lineNumber+1, valueText)
+		}
+		if err := setLimitDimension(&options, key, value); err != nil {
+			return cfx.Options{}, fmt.Errorf("line %d: %w", lineNumber+1, err)
+		}
+		settingCount++
+	}
+	if settingCount == 0 {
+		return cfx.Options{}, fmt.Errorf("at least one limit setting is required")
+	}
+	return options, nil
+}
+
+func applyLimitProfile(options *cfx.Options, profile string) error {
+	switch profile {
+	case "small-input":
+		options.MaxInputBytes = 64
+	case "one-byte-input":
+		options.MaxInputBytes = 1
+	case "shallow-array", "deep-array":
+		options.MaxNestingDepth = 1
+	default:
+		return fmt.Errorf("unknown limit profile %q", profile)
+	}
+	return nil
+}
+
+func setLimitDimension(options *cfx.Options, dimension string, value int64) error {
+	switch dimension {
+	case "input-bytes":
+		options.MaxInputBytes = value
+	case "nesting-depth":
+		options.MaxNestingDepth = value
+	case "total-values":
+		options.MaxTotalValues = value
+	case "table-entries":
+		options.MaxTableEntries = value
+	case "array-elements":
+		options.MaxArrayElements = value
+	case "string-bytes":
+		options.MaxStringBytes = value
+	case "key-bytes":
+		options.MaxKeyBytes = value
+	case "retained-comment-bytes":
+		options.MaxRetainedCommentBytes = value
+	case "output-bytes":
+		options.MaxOutputBytes = value
+	default:
+		return fmt.Errorf("unknown limit dimension %q", dimension)
+	}
+	return nil
+}
+
+func TestScanSpecificationFixtures(t *testing.T) {
+	language := fixtureLanguage{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx}
+	root := newFixtureRoot(t)
+	writeFixture(t, root, "valid/z.cfx", "key = \"z\"\n")
+	writeFixture(t, root, "valid/z.expected.values", "string\t/key\t\"z\"\n")
+	writeFixture(t, root, "valid/a.cfx", "key = \"a\"\n")
+	writeFixture(t, root, "valid/a.expected.values", "string\t/key\t\"a\"\n")
+	cases, err := scanFixtureLanguage(root, language)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cases := readManifest(t, manifest)
-	if len(cases) != 4 {
-		t.Fatalf("readManifest returned %d cases, want 4", len(cases))
+	if len(cases) != 2 || cases[0].id != "valid/a" || cases[1].id != "valid/z" {
+		t.Fatalf("discovered case IDs = %#v, want [valid/a valid/z]", fixtureCaseIDs(cases))
 	}
+}
 
-	valid := cases[0]
-	if valid.id != "TRAILING-VALID-001" || valid.language != "cfx" || valid.category != "valid" ||
-		valid.inputPath != "input.cfx" || valid.semanticPath != "semantic.semantic" ||
-		valid.outputPath != "" || valid.errorCategory != "" || valid.errorOffset != 0 ||
-		valid.errorLine != 0 || valid.errorColumn != 0 || valid.limits != "" {
-		t.Fatalf("valid case = %#v", valid)
+func TestScanSpecificationFixturesRejectsMalformedFlatSets(t *testing.T) {
+	language := fixtureLanguage{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx}
+	tests := []struct {
+		name  string
+		setup func(string)
+	}{
+		{
+			name: "unknown file",
+			setup: func(root string) {
+				writeFixtureFile(t, root, "valid/extra.tsv", "not a fixture\n")
+			},
+		},
+		{
+			name: "nested directory",
+			setup: func(root string) {
+				if err := os.Mkdir(filepath.Join(root, "valid", "nested"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "missing expected artifact",
+			setup: func(root string) {
+				writeFixture(t, root, "valid/input.cfx", "key = \"value\"\n")
+			},
+		},
+		{
+			name: "unpaired artifact",
+			setup: func(root string) {
+				writeFixture(t, root, "valid/input.expected.values", "string\t/key\t\"value\"\n")
+			},
+		},
+		{
+			name: "wrong category artifact",
+			setup: func(root string) {
+				writeFixture(t, root, "valid/input.cfx", "key = \"value\"\n")
+				writeFixture(t, root, "valid/input.expected.error", "category=unexpected-token\noffset=0\nline=1\ncolumn=1\n")
+			},
+		},
 	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newFixtureRoot(t)
+			tc.setup(root)
+			if _, err := scanFixtureLanguage(root, language); err == nil {
+				t.Fatal("scanner accepted malformed fixture set")
+			}
+		})
+	}
+}
 
-	short := cases[1]
-	if short.id != "TRAILING-SHORT-001" || short.category != "valid" ||
-		short.semanticPath != "semantic.semantic" || short.outputPath != "" ||
-		short.errorCategory != "" || short.errorOffset != 0 || short.errorLine != 0 ||
-		short.errorColumn != 0 || short.limits != "" {
-		t.Fatalf("short case = %#v", short)
+func newFixtureRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, category := range fixtureCategories {
+		if err := os.Mkdir(filepath.Join(root, category), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return root
+}
 
-	invalid := cases[2]
-	if invalid.id != "TRAILING-INVALID-001" || invalid.category != "invalid" ||
-		invalid.errorCategory != cfx.ErrorCategory("invalid-key") || invalid.errorOffset != 0 ||
-		invalid.errorLine != 1 || invalid.errorColumn != 1 || invalid.limits != "" {
-		t.Fatalf("invalid case = %#v", invalid)
-	}
+func writeFixture(t *testing.T, root, relativePath, content string) {
+	t.Helper()
+	writeFixtureFile(t, root, relativePath, content)
+}
 
-	limits := cases[3]
-	if limits.id != "TRAILING-LIMIT-001" || limits.category != "limits" ||
-		limits.limits != "small-input" {
-		t.Fatalf("limits case = %#v", limits)
+func writeFixtureFile(t *testing.T, root, relativePath, content string) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(relativePath))
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func fixtureCaseIDs(cases []fixtureCase) []string {
+	ids := make([]string, len(cases))
+	for i := range cases {
+		ids[i] = cases[i].id
+	}
+	return ids
 }

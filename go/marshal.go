@@ -64,7 +64,7 @@ func MarshalFile(path string, v any, opts Options) error {
 	}
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return &Error{
-			Category:  ErrorCategoryIOFailure,
+			Category: ErrorCategoryIOFailure,
 			Filename: path,
 			Message:  fmt.Sprintf("writing file %s", path),
 			Cause:    err,
@@ -604,10 +604,10 @@ func quoteCanonicalINI(s string) string {
 }
 
 type cfxMarshalWriter struct {
-	b           strings.Builder
-	assertions  map[string]string
-	used        map[string]bool
-	active      map[marshalVisitKey]struct{}
+	b          strings.Builder
+	assertions map[string]string
+	used       map[string]bool
+	active     map[marshalVisitKey]struct{}
 }
 
 func marshalCFX(root Table, assertions map[string]string) ([]byte, error) {
