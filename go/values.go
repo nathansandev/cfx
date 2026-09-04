@@ -1,10 +1,7 @@
-// Package cfxdata defines the canonical data model shared between the public
-// API and internal parser/decoder packages. It exists solely to break the
-// import cycle between the top-level cfx package and internal sub-packages.
-package cfxdata
+package cfx
 
 import (
-	"fmt"
+	"math"
 	"strings"
 )
 
@@ -33,6 +30,29 @@ const (
 	// TableType represents a key-value mapping (section or inline table).
 	TableType
 )
+
+// String returns the stable lowercase value-kind identifier. The textual names,
+// rather than the historical integer ordinals, are the portable form.
+func (t Type) String() string {
+	switch t {
+	case StringType:
+		return "string"
+	case IntType:
+		return "integer"
+	case FloatType:
+		return "float"
+	case BoolType:
+		return "boolean"
+	case NullType:
+		return "null"
+	case ArrayType:
+		return "array"
+	case TableType:
+		return "table"
+	default:
+		return "unknown"
+	}
+}
 
 // Value is the interface implemented by all concrete value types.
 type Value interface {
@@ -201,43 +221,148 @@ func SplitPath(path string) []string {
 	return parts
 }
 
-// Document is the top-level result of parsing a CFX file.
+// Document is the top-level semantic result of parsing a CFX file.
+// Assertions contains normalized CFX assertion names keyed by dotted path.
 type Document struct {
-	Root Table
+	Root       Table
+	Assertions map[string]string
 }
 
-// Error represents a parse or decode error with optional source position.
-type Error struct {
-	Filename string
-	Line     int
-	Column   int
-	Message  string
-	Cause    error
-}
-
-// Error implements the error interface.
-func (e *Error) Error() string {
-	var b strings.Builder
-	if e.Filename != "" {
-		fmt.Fprintf(&b, "%s:", e.Filename)
+// Assertion returns the normalized assertion attached to path.
+func (d *Document) Assertion(path string) (string, bool) {
+	if d == nil {
+		return "", false
 	}
-	if e.Line > 0 {
-		fmt.Fprintf(&b, "%d:", e.Line)
-		if e.Column > 0 {
-			fmt.Fprintf(&b, "%d:", e.Column)
+	if value, ok := d.Assertions[path]; ok {
+		return value, true
+	}
+	parts := SplitPath(path)
+	if len(parts) == 0 {
+		return "", false
+	}
+	value, ok := d.Assertions[strings.Join(parts, ".")]
+	return value, ok
+}
+
+func cloneSemantic(src *Document) *Document {
+	if src == nil {
+		return nil
+	}
+	dst := &Document{Root: cloneTable(src.Root), Assertions: make(map[string]string, len(src.Assertions))}
+	for key, value := range src.Assertions {
+		dst.Assertions[key] = value
+	}
+	return dst
+}
+
+func cloneTable(src Table) Table {
+	if src == nil {
+		return nil
+	}
+	dst := make(Table, len(src))
+	for key, value := range src {
+		dst[key] = cloneValue(value)
+	}
+	return dst
+}
+
+func cloneValue(value Value) Value {
+	switch v := value.(type) {
+	case String:
+		return v
+	case Int:
+		return v
+	case Float:
+		return v
+	case Bool:
+		return v
+	case Null:
+		return v
+	case Array:
+		values := make([]Value, len(v.V))
+		for i, child := range v.V {
+			values[i] = cloneValue(child)
 		}
-		b.WriteByte(' ')
-	} else if e.Filename != "" {
-		b.WriteByte(' ')
+		return Array{V: values}
+	case TableValue:
+		return TableValue{T: cloneTable(v.T)}
+	default:
+		return value
 	}
-	b.WriteString(e.Message)
-	if e.Cause != nil {
-		fmt.Fprintf(&b, ": %v", e.Cause)
-	}
-	return b.String()
 }
 
-// Unwrap returns the underlying cause.
-func (e *Error) Unwrap() error {
-	return e.Cause
+// ValueEqual implements the language-neutral recursive, type-sensitive value
+// comparison. Float comparison uses IEEE-754 bit patterns, so signed zeroes
+// remain distinct.
+func ValueEqual(a, b Value) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch av := a.(type) {
+	case String:
+		bv, ok := b.(String)
+		return ok && av.S == bv.S
+	case Int:
+		bv, ok := b.(Int)
+		return ok && av.I == bv.I
+	case Float:
+		bv, ok := b.(Float)
+		return ok && math.Float64bits(av.F) == math.Float64bits(bv.F)
+	case Bool:
+		bv, ok := b.(Bool)
+		return ok && av.B == bv.B
+	case Null:
+		_, ok := b.(Null)
+		return ok
+	case Array:
+		bv, ok := b.(Array)
+		if !ok || len(av.V) != len(bv.V) {
+			return false
+		}
+		for i := range av.V {
+			if !ValueEqual(av.V[i], bv.V[i]) {
+				return false
+			}
+		}
+		return true
+	case TableValue:
+		bv, ok := b.(TableValue)
+		if !ok || len(av.T) != len(bv.T) {
+			return false
+		}
+		for key, value := range av.T {
+			other, exists := bv.T[key]
+			if !exists || !ValueEqual(value, other) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// DocumentEqual compares semantic projections, including normalized CFX
+// assertion metadata, while ignoring source trivia and representation.
+func DocumentEqual(a, b *Document) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if !ValueEqual(TableValue{T: a.Root}, TableValue{T: b.Root}) {
+		return false
+	}
+	if len(a.Assertions) != len(b.Assertions) {
+		return false
+	}
+	for path, assertion := range a.Assertions {
+		if b.Assertions[path] != assertion {
+			return false
+		}
+	}
+	return true
+}
+
+// Equal reports semantic equality of two snapshots.
+func (d *Document) Equal(other *Document) bool {
+	return DocumentEqual(d, other)
 }

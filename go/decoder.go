@@ -1,11 +1,9 @@
-package decode
+package cfx
 
 import (
 	"fmt"
 	"reflect"
 	"strings"
-
-	"github.com/nathansandev/cfx/internal/cfxdata"
 )
 
 // Decoder decodes CFX values into Go types.
@@ -22,7 +20,7 @@ func New(strict bool) *Decoder {
 
 // Decode decodes a CFX Table into the value pointed to by v. The target v must
 // be a pointer to a struct, map, or interface{}. Nil pointers are initialized.
-func (d *Decoder) Decode(tbl cfxdata.Table, v any) error {
+func (d *Decoder) Decode(tbl Table, v any) error {
 	if v == nil {
 		return decodeErrorf("decode: target must not be nil")
 	}
@@ -35,7 +33,7 @@ func (d *Decoder) Decode(tbl cfxdata.Table, v any) error {
 
 // decodeTable decodes a CFX Table into a reflect.Value. The target must be
 // a struct, map, or interface{}.
-func (d *Decoder) decodeTable(tbl cfxdata.Table, dst reflect.Value, depth int) error {
+func (d *Decoder) decodeTable(tbl Table, dst reflect.Value, depth int) error {
 	if depth > maxDecodeDepth {
 		return decodeErrorf("decode: nesting exceeds maximum depth of %d", maxDecodeDepth)
 	}
@@ -58,7 +56,7 @@ func (d *Decoder) decodeTable(tbl cfxdata.Table, dst reflect.Value, depth int) e
 // decodeTableToStruct maps CFX table keys to struct fields. Fields are matched
 // by cfx:"key" tag first, then by lowercased field name. Exported fields without
 // a matching key are left at their zero value.
-func (d *Decoder) decodeTableToStruct(tbl cfxdata.Table, dst reflect.Value, depth int) error {
+func (d *Decoder) decodeTableToStruct(tbl Table, dst reflect.Value, depth int) error {
 	t := dst.Type()
 	fieldCount := t.NumField()
 
@@ -107,7 +105,7 @@ func (d *Decoder) decodeTableToStruct(tbl cfxdata.Table, dst reflect.Value, dept
 }
 
 // decodeTableToMap decodes a CFX table into a reflect.Value of kind Map.
-func (d *Decoder) decodeTableToMap(tbl cfxdata.Table, dst reflect.Value, depth int) error {
+func (d *Decoder) decodeTableToMap(tbl Table, dst reflect.Value, depth int) error {
 	if dst.IsNil() {
 		dst.Set(reflect.MakeMap(dst.Type()))
 	}
@@ -134,7 +132,7 @@ func (d *Decoder) decodeTableToMap(tbl cfxdata.Table, dst reflect.Value, depth i
 }
 
 // decodeValue decodes a single CFX value into a reflect.Value.
-func (d *Decoder) decodeValue(val cfxdata.Value, dst reflect.Value, depth int) error {
+func (d *Decoder) decodeValue(val Value, dst reflect.Value, depth int) error {
 	// Handle interface{} targets.
 	if dst.Kind() == reflect.Interface {
 		return setAssignable(dst, val)
@@ -149,19 +147,19 @@ func (d *Decoder) decodeValue(val cfxdata.Value, dst reflect.Value, depth int) e
 	}
 
 	switch v := val.(type) {
-	case cfxdata.String:
+	case String:
 		return d.decodeString(v.S, dst)
-	case cfxdata.Int:
+	case Int:
 		return d.decodeInt(v.I, dst)
-	case cfxdata.Float:
+	case Float:
 		return d.decodeFloat(v.F, dst)
-	case cfxdata.Bool:
+	case Bool:
 		return d.decodeBool(v.B, dst)
-	case cfxdata.Null:
+	case Null:
 		return d.decodeNull(dst)
-	case cfxdata.Array:
+	case Array:
 		return d.decodeArray(v.V, dst, depth+1)
-	case cfxdata.TableValue:
+	case TableValue:
 		return d.decodeTable(v.T, dst, depth+1)
 	default:
 		return decodeErrorf("decode: unsupported value type %T", val)
@@ -261,7 +259,7 @@ func (d *Decoder) decodeNull(dst reflect.Value) error {
 }
 
 // decodeArray decodes a CFX array into a target slice or array.
-func (d *Decoder) decodeArray(vals []cfxdata.Value, dst reflect.Value, depth int) error {
+func (d *Decoder) decodeArray(vals []Value, dst reflect.Value, depth int) error {
 	if depth > maxDecodeDepth {
 		return decodeErrorf("decode: nesting exceeds maximum depth of %d", maxDecodeDepth)
 	}
@@ -301,7 +299,7 @@ func (d *Decoder) decodeArray(vals []cfxdata.Value, dst reflect.Value, depth int
 
 // DecodeValue decodes a single CFX Value into the target. This is used by
 // Unmarshal for top-level value targets.
-func DecodeValue(val cfxdata.Value, v any) error {
+func DecodeValue(val Value, v any) error {
 	if v == nil {
 		return decodeErrorf("decode: target must not be nil")
 	}
@@ -313,12 +311,12 @@ func DecodeValue(val cfxdata.Value, v any) error {
 	return d.decodeValue(val, rv.Elem(), 0)
 }
 
-func decodeErrorf(format string, args ...any) *cfxdata.Error {
-	return &cfxdata.Error{Message: fmt.Sprintf(format, args...)}
+func decodeErrorf(format string, args ...any) *Error {
+	return &Error{Message: fmt.Sprintf(format, args...)}
 }
 
-func wrapDecodeError(cause error, format string, args ...any) *cfxdata.Error {
-	return &cfxdata.Error{Message: fmt.Sprintf(format, args...), Cause: cause}
+func wrapDecodeError(cause error, format string, args ...any) *Error {
+	return &Error{Message: fmt.Sprintf(format, args...), Cause: cause}
 }
 
 func setAssignable(dst reflect.Value, src any) error {

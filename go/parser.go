@@ -1,0 +1,2122 @@
+package cfx
+
+import (
+	"fmt"
+	"io"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Parse reads a complete configuration stream and returns its semantic
+// projection. The reader form requires an explicit concrete language mode.
+func Parse(r io.Reader, opts Options) (*Document, error) {
+	doc, err := ParseCSTReader(r, opts)
+	if err != nil {
+		return nil, err
+	}
+	return doc.Values(), nil
+}
+
+// ParseFile reads path and returns the semantic projection of the parsed
+// document. ModeAuto is resolved from the .conf, .ini, or .cfx extension.
+func ParseFile(path string, opts Options) (*Document, error) {
+	doc, err := ParseCSTFile(path, opts)
+	if err != nil {
+		return nil, err
+	}
+	return doc.Values(), nil
+}
+
+// Unmarshal parses data and decodes its semantic projection into v. The input
+// form requires an explicit concrete language mode.
+func Unmarshal(data []byte, v any, opts Options) error {
+	doc, err := ParseCST(data, opts)
+	if err != nil {
+		return err
+	}
+	return New(opts.Strict).Decode(doc.Values().Root, v)
+}
+
+// UnmarshalFile reads path, parses it, and decodes its semantic projection
+// into v. ModeAuto is resolved from the file extension.
+func UnmarshalFile(path string, v any, opts Options) error {
+	doc, err := ParseCSTFile(path, opts)
+	if err != nil {
+		return err
+	}
+	return New(opts.Strict).Decode(doc.Values().Root, v)
+}
+
+func (d *CST) makeSemantic() *Document {
+	if d.semantic == nil {
+		return &Document{Root: make(Table), Assertions: make(map[string]string)}
+	}
+	return cloneSemantic(d.semantic)
+}
+
+// parse dispatches lexing and parsing through the one language selection point
+// shared by the semantic and lossless CST APIs.
+func (d *CST) parse() error {
+	switch d.mode {
+	case ModeConf, ModeIni:
+		d.tokens = lexLineSyntax(d.source, d.mode, d.filename)
+		return d.parseLineSyntax()
+	case ModeCfx:
+		d.tokens = lexCFX(d.source, d.filename)
+		for _, tok := range d.tokens {
+			if tok.Kind == CSTTokenComment {
+				if err := d.validateCFXComment(tok.Start, tok.End); err != nil {
+					return err
+				}
+			}
+		}
+		return d.parseCFX()
+	default:
+		return validateConcreteMode(d.mode)
+	}
+}
+
+// CFX parser ---------------------------------------------------------------
+
+type cfxParser struct {
+	d      *CST
+	tokens []CSTToken
+	index  int
+
+	currentSection []string
+	// closed records semantic tables introduced by inline-table values.
+	// Tables introduced by sections and dotted assignments remain open.
+	closed map[string]bool
+}
+
+type parsedKey struct {
+	text   string
+	start  int
+	end    int
+	quoted bool
+	node   *nodeData
+}
+
+type keyLocation struct {
+	start int
+	end   int
+}
+
+func (d *CST) parseCFX() error {
+	d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+	p := &cfxParser{d: d, tokens: d.tokens, closed: make(map[string]bool)}
+	if p.peek().Kind == CSTTokenBOM {
+		p.take()
+	}
+	for {
+		p.skipFullTrivia(p.d.state.rootNode)
+		tok := p.peek()
+		if tok.Kind == CSTTokenEOF {
+			return nil
+		}
+		var err error
+		switch tok.Kind {
+		case CSTTokenPunctuation:
+			switch tok.Text {
+			case "[":
+				err = p.parseSection()
+			case ".", "+":
+				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
+			default:
+				err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a section or assignment")
+			}
+		case CSTTokenBareKey:
+			err = p.parseAssignment()
+		case CSTTokenBoolean, CSTTokenNull:
+			err = p.parseAssignment()
+		case CSTTokenString, CSTTokenQuotedKey:
+			// A quoted key is valid at assignment position, while a
+			// quoted value cannot begin a top-level statement without '='.
+			err = p.parseAssignment()
+		case CSTTokenError:
+			if tok.Text == "*" || strings.HasPrefix(tok.Text, "/*") {
+				err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid comment or token")
+			} else {
+				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
+			}
+		case CSTTokenInteger, CSTTokenFloat:
+			if validBareKey(tok.Text) {
+				err = p.parseAssignment()
+			} else {
+				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
+			}
+		default:
+			err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a section or assignment")
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func (p *cfxParser) peek() CSTToken {
+	if p.index >= len(p.tokens) {
+		return CSTToken{Kind: CSTTokenEOF, Start: len(p.d.source), End: len(p.d.source),
+			Line: lineAt(p.d.source, len(p.d.source)), Column: columnAt(p.d.source, len(p.d.source))}
+	}
+	return p.tokens[p.index]
+}
+
+func (p *cfxParser) take() CSTToken {
+	tok := p.peek()
+	if p.index < len(p.tokens) {
+		p.index++
+	}
+	return tok
+}
+
+func (p *cfxParser) at(text string) bool {
+	tok := p.peek()
+	return tok.Kind == CSTTokenPunctuation && tok.Text == text
+}
+
+func (p *cfxParser) skipFullTrivia(parent *nodeData) {
+	for {
+		tok := p.peek()
+		if tok.Kind != CSTTokenWhitespace && tok.Kind != CSTTokenNewline && tok.Kind != CSTTokenComment {
+			return
+		}
+		p.take()
+		if tok.Kind == CSTTokenComment {
+			p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
+		}
+		if parent != nil {
+			kind := CSTNodeTrivia
+			if tok.Kind == CSTTokenComment {
+				kind = CSTNodeComment
+			}
+			parent.children = append(parent.children, p.d.newNode(kind, tok.Start, tok.End, parent.path, "", nil))
+		}
+	}
+}
+
+// skipInlineTrivia consumes horizontal whitespace and block comments.  A
+// block comment may contain line endings, as required by CFX inline-trivia.
+func (p *cfxParser) skipInlineTrivia(parent *nodeData) error {
+	for {
+		tok := p.peek()
+		if tok.Kind == CSTTokenWhitespace {
+			p.take()
+			if parent != nil {
+				parent.children = append(parent.children, p.d.newNode(CSTNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
+			}
+			continue
+		}
+		if tok.Kind == CSTTokenComment && strings.HasPrefix(tok.Text, "/*") {
+			p.take()
+			if err := p.d.validateCFXComment(tok.Start, tok.End); err != nil {
+				return err
+			}
+			p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
+			if parent != nil {
+				parent.children = append(parent.children, p.d.newNode(CSTNodeComment, tok.Start, tok.End, parent.path, "", nil))
+			}
+			continue
+		}
+		if tok.Kind == CSTTokenError {
+			return p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid comment or token")
+		}
+		return nil
+	}
+}
+
+func (p *cfxParser) parseSection() error {
+	open := p.take()
+	start := lineStartAt(p.d.source, open.Start)
+	sectionNode := p.d.newNode(CSTNodeSection, start, open.End, "", "", nil)
+	if err := p.skipInlineTrivia(sectionNode); err != nil {
+		return err
+	}
+	path, pathNode, err := p.parsePath(nil)
+	if err != nil {
+		return err
+	}
+	locations := keyLocations(pathNode)
+	if err := p.checkPathDepth(path, locations, pathNode.start); err != nil {
+		return err
+	}
+	if err := p.accountPathKeys(pathNode); err != nil {
+		return err
+	}
+	if err := p.skipInlineTrivia(nil); err != nil {
+		return err
+	}
+	if !p.at("]") {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ']' to close section")
+	}
+	close := p.take()
+	if err := p.selectSection(path, locations, pathNode.start); err != nil {
+		return err
+	}
+	sectionNode.path = displayPath(path)
+	sectionNode.key = lastPath(path)
+	sectionNode.end = close.End
+	for _, child := range sectionNode.children {
+		if child != nil && (child.kind == CSTNodeTrivia || child.kind == CSTNodeComment) {
+			child.path = sectionNode.path
+		}
+	}
+	sectionNode.children = append(sectionNode.children, pathNode)
+	if err := p.finishStatement(sectionNode, close.End); err != nil {
+		return err
+	}
+	sectionNode.end = p.statementEnd(sectionNode.start, close.End)
+	p.d.appendTopLevel(sectionNode)
+	p.d.state.sections[pathKey(path)] = append(p.d.state.sections[pathKey(path)], sectionNode)
+	if _, exists := p.d.state.values[pathKey(path)]; !exists {
+		p.d.state.values[pathKey(path)] = sectionNode
+	}
+	st := &statement{node: sectionNode, path: path, section: true,
+		lineStart: sectionNode.start, lineEnd: sectionNode.end, removeStart: p.removalStart(open.Start),
+		keyStart: pathNode.start, keyEnd: pathNode.end, sectionPath: path}
+	prior := p.d.decls[pathKey(path)]
+	sectionKeyStart := pathNode.start
+	if location, ok := locationAt(locations, len(locations)-1); ok {
+		sectionKeyStart = location.start
+	}
+	if prior == nil || (prior.node == nil && prior.keyStart == sectionKeyStart) {
+		p.d.decls[pathKey(path)] = st
+	}
+	p.d.state.statements = append(p.d.state.statements, st)
+	return nil
+}
+
+func (p *cfxParser) parseAssignment() error {
+	startTok := p.peek()
+	start := lineStartAt(p.d.source, startTok.Start)
+	path, pathNode, err := p.parsePath(nil)
+	if err != nil {
+		return err
+	}
+	locations := keyLocations(pathNode)
+	fullPath := append(append([]string(nil), p.currentSection...), path...)
+	fullLocations := make([]keyLocation, len(fullPath))
+	for i := range fullLocations {
+		fullLocations[i] = keyLocation{start: -1, end: -1}
+	}
+	copy(fullLocations[len(p.currentSection):], locations)
+	if err := p.checkPathDepth(fullPath[:len(fullPath)-1], fullLocations, pathNode.start); err != nil {
+		return err
+	}
+	if err := p.accountPathKeys(pathNode); err != nil {
+		return err
+	}
+	if err := p.skipInlineTrivia(nil); err != nil {
+		return err
+	}
+	pathText := displayPath(fullPath)
+	assignment := p.d.newNode(CSTNodeAssignment, start, start, pathText, lastPath(fullPath), nil)
+	assignment.children = append(assignment.children, pathNode)
+	assertion := ""
+	assertionStart, assertionEnd := -1, -1
+	assertionNameStart, assertionNameEnd := -1, -1
+	var assertNode *nodeData
+	if p.at(":") {
+		p.take()
+		assertionStart = pathNode.end
+		assertNode = p.d.newNode(CSTNodeAssertion, assertionStart, assertionStart, pathText, "", nil)
+		assignment.children = append(assignment.children, assertNode)
+		if err := p.skipInlineTrivia(assertNode); err != nil {
+			return err
+		}
+		typeTok := p.peek()
+		if !isTypeName(typeTok.Text) || (typeTok.Kind != CSTTokenBareKey && typeTok.Kind != CSTTokenBoolean && typeTok.Kind != CSTTokenNull) {
+			return p.d.errAt(ErrorCategoryUnexpectedToken, typeTok.Start, "expected a type assertion name")
+		}
+		p.take()
+		assertionNameStart, assertionNameEnd = typeTok.Start, typeTok.End
+		assertionEnd = typeTok.End
+		assertion = strings.ToLower(typeTok.Text)
+		assertNode.assertion = assertion
+		assertNode.end = assertionEnd
+		if !knownAssertion(assertion) {
+			return p.d.errAt(ErrorCategoryUnknownTypeAssertion, assertionNameStart,
+				fmt.Sprintf("unknown type assertion %q", p.d.source[assertionNameStart:assertionNameEnd]))
+		}
+	}
+	if err := p.skipInlineTrivia(assignment); err != nil {
+		return err
+	}
+	if !p.at("=") {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected '=' after assignment path")
+	}
+	p.take()
+	if err := p.skipInlineTrivia(assignment); err != nil {
+		return err
+	}
+	if _, err := p.ensureOpenTable(fullPath[:len(fullPath)-1], fullLocations, startTok.Start); err != nil {
+		return err
+	}
+	value, valueNode, err := p.parseValue(len(fullPath) - 1)
+	if err != nil {
+		return err
+	}
+	if assertion != "" {
+		if !assertionAccepts(assertion, value) {
+			return p.d.errAt(ErrorCategoryTypeAssertionMismatch, assertionNameStart,
+				fmt.Sprintf("type assertion %q does not accept this value", p.d.source[assertionNameStart:assertionNameEnd]))
+		}
+	}
+
+	if err := p.installAssignment(fullPath, fullLocations, value, valueNode, startTok.Start); err != nil {
+		return err
+	}
+	valueNode.path = pathText
+	assignment.end = valueNode.end
+	assignment.value = value
+	assignment.assertion = assertion
+	assignment.children = append(assignment.children, valueNode)
+	if err := p.finishStatement(assignment, valueNode.end); err != nil {
+		return err
+	}
+	assignment.end = p.statementEnd(assignment.start, valueNode.end)
+	p.d.appendTopLevel(assignment)
+	p.d.state.assignments[pathKey(fullPath)] = assignment
+	p.d.state.values[pathKey(fullPath)] = valueNode
+	st := &statement{node: assignment, path: fullPath, lineStart: assignment.start, lineEnd: assignment.end,
+		removeStart: p.removalStart(startTok.Start),
+		keyStart:    pathNode.start, keyEnd: pathNode.end, valueStart: valueNode.start, valueEnd: valueNode.end,
+		assertionStart: assertionStart, assertionEnd: assertionEnd,
+		assertionNameStart: assertionNameStart, assertionNameEnd: assertionNameEnd, valueNode: valueNode,
+		sectionPath: append([]string(nil), p.currentSection...)}
+	p.d.decls[pathKey(fullPath)] = st
+	p.d.state.statements = append(p.d.state.statements, st)
+	if assertion != "" {
+		p.d.semantic.Assertions[displayPath(fullPath)] = assertion
+	}
+	return nil
+}
+
+func (p *cfxParser) finishStatement(parent *nodeData, valueEnd int) error {
+	_ = valueEnd
+	if err := p.skipInlineTrivia(parent); err != nil {
+		return err
+	}
+	if p.peek().Kind == CSTTokenComment && !strings.HasPrefix(p.peek().Text, "/*") {
+		tok := p.take()
+		p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
+		parent.children = append(parent.children, p.d.newNode(CSTNodeComment, tok.Start, tok.End, parent.path, "", nil))
+	}
+	if p.peek().Kind == CSTTokenNewline {
+		tok := p.take()
+		parent.children = append(parent.children, p.d.newNode(CSTNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
+		return nil
+	}
+	if p.peek().Kind != CSTTokenEOF {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start,
+			"a top-level statement must end at a line ending")
+	}
+	return nil
+}
+
+func (p *cfxParser) statementEnd(start, fallback int) int {
+	for _, tok := range p.tokens {
+		if tok.Start < fallback || tok.Start < start {
+			continue
+		}
+		if tok.Kind == CSTTokenNewline {
+			return tok.End
+		}
+		if tok.Kind == CSTTokenEOF {
+			return tok.End
+		}
+	}
+	return fallback
+}
+
+func (p *cfxParser) removalStart(tokenStart int) int {
+	lineStart := lineStartAt(p.d.source, tokenStart)
+	candidate := lineStart
+	for _, tok := range p.tokens {
+		if tok.Kind != CSTTokenComment || !strings.HasPrefix(tok.Text, "/*") || tok.End > tokenStart {
+			continue
+		}
+		if strings.ContainsAny(string(p.d.source[tok.End:tokenStart]), "\r\n") {
+			continue
+		}
+		if tok.End > candidate {
+			candidate = tok.End
+		}
+	}
+	if candidate == lineStart {
+		return lineStart
+	}
+	for candidate < tokenStart && isHSpace(p.d.source[candidate]) {
+		candidate++
+	}
+	return candidate
+}
+
+func (p *cfxParser) parsePath(parent *nodeData) ([]string, *nodeData, error) {
+	_ = parent
+	first, err := p.parseKey(parent)
+	if err != nil {
+		return nil, nil, err
+	}
+	parts := []string{first.text}
+	pathNode := p.d.newNode(CSTNodePath, first.start, first.end, displayPath(parts), first.text, nil)
+	pathNode.children = append(pathNode.children, first.node)
+	for {
+		if err := p.skipInlineTrivia(pathNode); err != nil {
+			return nil, nil, err
+		}
+		if !p.at(".") {
+			break
+		}
+		p.take()
+		if err := p.skipInlineTrivia(pathNode); err != nil {
+			return nil, nil, err
+		}
+		next, keyErr := p.parseKey(nil)
+		if keyErr != nil {
+			return nil, nil, keyErr
+		}
+		parts = append(parts, next.text)
+		pathNode.end = next.end
+		pathNode.path = displayPath(parts)
+		pathNode.children = append(pathNode.children, next.node)
+	}
+	return parts, pathNode, nil
+}
+
+func keyLocations(pathNode *nodeData) []keyLocation {
+	if pathNode == nil {
+		return nil
+	}
+	locations := make([]keyLocation, 0, len(pathNode.children))
+	for _, child := range pathNode.children {
+		if child != nil && child.kind == CSTNodeKey {
+			locations = append(locations, keyLocation{start: child.start, end: child.end})
+		}
+	}
+	return locations
+}
+
+func locationAt(locations []keyLocation, index int) (keyLocation, bool) {
+	if index < 0 || index >= len(locations) || locations[index].start < 0 {
+		return keyLocation{}, false
+	}
+	return locations[index], true
+}
+
+func (p *cfxParser) checkPathDepth(path []string, locations []keyLocation, fallback int) error {
+	if int64(len(path)) <= p.d.limits.nestingDepth {
+		return nil
+	}
+	index := len(path) - 1
+	if p.d.limits.nestingDepth >= 0 && p.d.limits.nestingDepth < int64(len(path)) {
+		index = int(p.d.limits.nestingDepth)
+	}
+	offset := fallback
+	if location, ok := locationAt(locations, index); ok {
+		offset = location.start
+	}
+	return p.d.errAt(ErrorCategoryResourceLimit, offset,
+		fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
+}
+
+func (p *cfxParser) accountPathKeys(pathNode *nodeData) error {
+	for _, child := range pathNode.children {
+		if child == nil || child.kind != CSTNodeKey {
+			continue
+		}
+		if err := p.d.accountKey(child.key, child.start); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func basicStringStoppedAtLineEnd(source []byte, tok CSTToken) bool {
+	if tok.End >= len(source) {
+		return false
+	}
+	switch source[tok.End] {
+	case '\r':
+		return true
+	case '\n':
+		// A backslash immediately before CRLF is consumed by the scanner as
+		// an invalid escape. Do not replace that more precise error with a
+		// line-ending error at the LF byte.
+		return tok.End == tok.Start || tok.End == 0 || source[tok.End-1] != '\r'
+	default:
+		return false
+	}
+}
+
+func looksLikeNumericCandidate(text string) bool {
+	if text == "" || (text[0] != '-' && text[0] != '+' && text[0] != '.') {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if !isNumericCandidateChar(text[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *cfxParser) parseKey(parent *nodeData) (parsedKey, error) {
+	tok := p.peek()
+	switch tok.Kind {
+	case CSTTokenBareKey, CSTTokenBoolean, CSTTokenNull:
+		p.take()
+		n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", tok.Text, nil)
+		if parent != nil {
+			parent.children = append(parent.children, n)
+		}
+		return parsedKey{text: tok.Text, start: tok.Start, end: tok.End, node: n}, nil
+	case CSTTokenString, CSTTokenQuotedKey:
+		if p.index < len(p.tokens) {
+			// Quoted keys and string values share the source delimiter, but
+			// the syntax token stream exposes the key context explicitly.
+			p.tokens[p.index].Kind = CSTTokenQuotedKey
+		}
+		p.take()
+		if strings.HasPrefix(tok.Text, `"""`) {
+			return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "multiline strings are not valid key components")
+		}
+		value, err := decodeCFXString(tok.Text, tok.Start, false)
+		if err != nil {
+			if err.category == ErrorCategoryInvalidString && err.offset == tok.Start &&
+				basicStringStoppedAtLineEnd(p.d.source, tok) {
+				return parsedKey{}, p.d.errAt(ErrorCategoryInvalidString, tok.End, "line ending in basic string")
+			}
+			return parsedKey{}, p.d.errAt(err.category, err.offset, err.message)
+		}
+		if value == "" {
+			return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "quoted key must not be empty")
+		}
+		if containsControl(value) {
+			return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "quoted key contains a control character")
+		}
+		n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", value, nil)
+		if parent != nil {
+			parent.children = append(parent.children, n)
+		}
+		return parsedKey{text: value, start: tok.Start, end: tok.End, quoted: true, node: n}, nil
+	case CSTTokenInteger, CSTTokenFloat:
+		if validBareKey(tok.Text) {
+			p.take()
+			n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", tok.Text, nil)
+			if parent != nil {
+				parent.children = append(parent.children, n)
+			}
+			return parsedKey{text: tok.Text, start: tok.Start, end: tok.End, node: n}, nil
+		}
+		return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "expected a key")
+	default:
+		return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "expected a key")
+	}
+}
+
+type valueParseError struct {
+	category ErrorCategory
+	offset   int
+	message  string
+}
+
+func (p *cfxParser) parseValue(depth int) (Value, *nodeData, error) {
+	tok := p.peek()
+	if tok.Kind == CSTTokenError {
+		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid token in value")
+	}
+	switch {
+	case tok.Kind == CSTTokenString:
+		p.take()
+		multiline := strings.HasPrefix(tok.Text, `"""`)
+		value, err := decodeCFXString(tok.Text, tok.Start, multiline)
+		if err != nil {
+			if !multiline && err.category == ErrorCategoryInvalidString && err.offset == tok.Start &&
+				basicStringStoppedAtLineEnd(p.d.source, tok) {
+				return nil, nil, p.d.errAt(ErrorCategoryInvalidString, tok.End, "line ending in basic string")
+			}
+			return nil, nil, p.d.errAt(err.category, err.offset, err.message)
+		}
+		v := String{S: value}
+		if err := p.accountValue(v, tok.Start, depth); err != nil {
+			return nil, nil, err
+		}
+		n := p.d.newNode(CSTNodeString, tok.Start, tok.End, "", "", v)
+		return v, n, nil
+	case tok.Kind == CSTTokenBoolean || tok.Kind == CSTTokenNull ||
+		(tok.Kind == CSTTokenBareKey && (tok.Text == "true" || tok.Text == "false" || tok.Text == "null")):
+		p.take()
+		var v Value
+		switch tok.Text {
+		case "true":
+			v = Bool{B: true}
+		case "false":
+			v = Bool{B: false}
+		default:
+			v = Null{}
+		}
+		if err := p.accountValue(v, tok.Start, depth); err != nil {
+			return nil, nil, err
+		}
+		n := p.d.newNode(valueNodeKind(v), tok.Start, tok.End, "", "", v)
+		return v, n, nil
+	case tok.Kind == CSTTokenBareKey && isNonFinite(tok.Text):
+		p.take()
+		return nil, nil, p.d.errAt(ErrorCategoryNonFiniteFloat, tok.Start, "non-finite float is not a CFX value")
+	case tok.Kind == CSTTokenInteger || tok.Kind == CSTTokenFloat ||
+		(tok.Kind == CSTTokenBareKey && looksLikeNumericCandidate(tok.Text)):
+		p.take()
+		v, err := parseCFXNumber(tok.Text, tok.Start)
+		if err != nil {
+			return nil, nil, p.d.errAt(err.category, err.offset, err.message)
+		}
+		if err := p.accountValue(v, tok.Start, depth); err != nil {
+			return nil, nil, err
+		}
+		n := p.d.newNode(valueNodeKind(v), tok.Start, tok.End, "", "", v)
+		return v, n, nil
+	case tok.Kind == CSTTokenPunctuation && tok.Text == "[":
+		return p.parseArray(depth + 1)
+	case tok.Kind == CSTTokenPunctuation && tok.Text == "{":
+		return p.parseInlineTable(depth + 1)
+	case tok.Kind == CSTTokenPunctuation && (tok.Text == "." || tok.Text == "+"):
+		return nil, nil, p.d.errAt(ErrorCategoryInvalidNumber, tok.Start, "invalid numeric candidate")
+	default:
+		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a value")
+	}
+}
+
+func (p *cfxParser) parseArray(depth int) (Value, *nodeData, error) {
+	open := p.take()
+	if int64(depth) > p.d.limits.nestingDepth {
+		return nil, nil, p.d.errAt(ErrorCategoryResourceLimit, open.Start,
+			fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
+	}
+	if err := p.accountValue(Array{}, open.Start, depth-1); err != nil {
+		return nil, nil, err
+	}
+	n := p.d.newNode(CSTNodeArray, open.Start, open.End, "", "", nil)
+	p.skipFullTrivia(n)
+	values := make([]Value, 0)
+	if p.at("]") {
+		close := p.take()
+		n.end = close.End
+		v := Array{V: values}
+		n.value = v
+		return v, n, nil
+	}
+	for {
+		if int64(len(values)) >= p.d.limits.arrayElements {
+			return nil, nil, p.d.errAt(ErrorCategoryResourceLimit, p.peek().Start,
+				fmt.Sprintf("array elements exceed limit of %d", p.d.limits.arrayElements))
+		}
+		value, child, err := p.parseValue(depth)
+		if err != nil {
+			return nil, nil, err
+		}
+		values = append(values, value)
+		element := p.d.newNode(CSTNodeArrayElement, child.start, child.end, "", "", value)
+		element.children = append(element.children, child)
+		n.children = append(n.children, element)
+		p.skipFullTrivia(n)
+		if p.at(",") {
+			p.take()
+			p.skipFullTrivia(n)
+			if p.at("]") {
+				close := p.take()
+				n.end = close.End
+				v := Array{V: values}
+				n.value = v
+				return v, n, nil
+			}
+			continue
+		}
+		if p.at("]") {
+			close := p.take()
+			n.end = close.End
+			v := Array{V: values}
+			n.value = v
+			return v, n, nil
+		}
+		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ',' or ']' in array")
+	}
+}
+
+func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
+	open := p.take()
+	if int64(depth) > p.d.limits.nestingDepth {
+		return nil, nil, p.d.errAt(ErrorCategoryResourceLimit, open.Start,
+			fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
+	}
+	if err := p.accountValue(TableValue{}, open.Start, depth-1); err != nil {
+		return nil, nil, err
+	}
+	n := p.d.newNode(CSTNodeInlineTable, open.Start, open.End, "", "", nil)
+	p.skipFullTrivia(n)
+	table := make(Table)
+	keyOffsets := make(map[string]int)
+	if p.at("}") {
+		close := p.take()
+		n.end = close.End
+		v := TableValue{T: table}
+		n.value = v
+		return v, n, nil
+	}
+	for {
+		// The key belongs to the table-entry node. Passing the inline table as
+		// the parent would put the same node in two places and make Parent
+		// ambiguous for callers walking the CST.
+		key, err := p.parseKey(nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := p.d.accountKey(key.text, key.start); err != nil {
+			return nil, nil, err
+		}
+		if err := p.skipInlineTrivia(n); err != nil {
+			return nil, nil, err
+		}
+		if p.at(".") {
+			return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "dotted keys are not valid inside inline tables")
+		}
+		if !p.at("=") {
+			return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected '=' in inline table")
+		}
+		p.take()
+		p.skipFullTrivia(n)
+		value, child, err := p.parseValue(depth)
+		if err != nil {
+			return nil, nil, err
+		}
+		if prior, exists := keyOffsets[key.text]; exists {
+			first := makePosition(p.d.source, prior)
+			return nil, nil, p.d.errAtWithFirst(ErrorCategoryDuplicateKey, key.start,
+				fmt.Sprintf("duplicate inline-table key %q", key.text), &first)
+		}
+		keyOffsets[key.text] = key.start
+		table[key.text] = value
+		entry := p.d.newNode(CSTNodeTableEntry, key.start, child.end, "", key.text, value)
+		entry.children = append(entry.children, key.node, child)
+		n.children = append(n.children, entry)
+		if err := p.d.accountEntry(key.start); err != nil {
+			return nil, nil, err
+		}
+		p.skipFullTrivia(n)
+		if p.at(",") {
+			p.take()
+			p.skipFullTrivia(n)
+			if p.at("}") {
+				close := p.take()
+				n.end = close.End
+				v := TableValue{T: table}
+				n.value = v
+				return v, n, nil
+			}
+			continue
+		}
+		if p.at("}") {
+			close := p.take()
+			n.end = close.End
+			v := TableValue{T: table}
+			n.value = v
+			return v, n, nil
+		}
+		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ',' or '}' in inline table")
+	}
+}
+
+func (p *cfxParser) accountValue(value Value, offset int, depth int) error {
+	_ = depth
+	if err := p.d.accountString(value, offset); err != nil {
+		return err
+	}
+	p.d.usage.totalValues++
+	if p.d.usage.totalValues > p.d.limits.totalValues {
+		return p.d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("total values exceed limit of %d", p.d.limits.totalValues))
+	}
+	if tv, ok := value.(TableValue); ok {
+		_ = tv
+	}
+	return nil
+}
+
+func (p *cfxParser) installAssignment(path []string, locations []keyLocation, value Value, valueNode *nodeData, offset int) error {
+	if len(path) == 0 {
+		return p.d.errAt(ErrorCategoryInvalidEditOperation, offset, "empty assignment path")
+	}
+	parent, err := p.ensureOpenTable(path[:len(path)-1], locations, offset)
+	if err != nil {
+		return err
+	}
+	leaf := path[len(path)-1]
+	if existing, exists := parent[leaf]; exists {
+		prior := p.d.decls[pathKey(path)]
+		if _, isTable := existing.(TableValue); isTable &&
+			(prior == nil || prior.node == nil || prior.node.value == nil) {
+			return p.d.conflictError(ErrorCategoryScalarTableConflict, offset,
+				fmt.Sprintf("assignment %q conflicts with a table", leaf), prior)
+		}
+		if prior != nil && prior.node != nil && prior.node.value == nil {
+			return p.d.conflictError(ErrorCategoryScalarTableConflict, offset,
+				fmt.Sprintf("assignment %q conflicts with a table", leaf), prior)
+		}
+		return p.d.conflictError(ErrorCategoryDuplicateKey, offset,
+			fmt.Sprintf("duplicate assignment key %q", leaf), prior)
+	}
+	entryOffset := offset
+	if leafLocation, ok := locationAt(locations, len(path)-1); ok {
+		entryOffset = leafLocation.start
+	}
+	if err := p.d.accountEntry(entryOffset); err != nil {
+		return err
+	}
+	parent[leaf] = value
+	if _, isTable := value.(TableValue); isTable {
+		p.closed[pathKey(path)] = true
+	}
+	if err := p.registerNestedValues(path, value, valueNode); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (p *cfxParser) ensureOpenTable(path []string, locations []keyLocation, offset int) (Table, error) {
+	table := p.d.semantic.Root
+	for i, part := range path {
+		prefix := path[:i+1]
+		partLocation, hasLocation := locationAt(locations, i)
+		partOffset := offset
+		if hasLocation {
+			partOffset = partLocation.start
+		}
+		if int64(i+1) > p.d.limits.nestingDepth {
+			return nil, p.d.errAt(ErrorCategoryResourceLimit, partOffset,
+				fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
+		}
+		value, exists := table[part]
+		if !exists {
+			t := make(Table)
+			if err := p.accountSyntheticTable(partOffset); err != nil {
+				return nil, err
+			}
+			if err := p.d.accountEntry(partOffset); err != nil {
+				return nil, err
+			}
+			table[part] = TableValue{T: t}
+			p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
+			table = t
+			continue
+		}
+		tv, ok := value.(TableValue)
+		if !ok {
+			prior := p.d.decls[pathKey(prefix)]
+			return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, partOffset,
+				fmt.Sprintf("path component %q is not a table", part), prior)
+		}
+		if p.closed[pathKey(prefix)] {
+			prior := p.d.decls[pathKey(prefix)]
+			return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, partOffset,
+				fmt.Sprintf("path component %q targets a closed inline table", part), prior)
+		}
+		if p.d.decls[pathKey(prefix)] == nil {
+			p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
+		}
+		table = tv.T
+	}
+	return table, nil
+}
+
+func (p *cfxParser) registerSyntheticTable(path []string, offset int, location keyLocation, hasLocation bool) {
+	key := pathKey(path)
+	if p.d.decls[key] != nil {
+		return
+	}
+	keyEnd := offset
+	if hasLocation {
+		keyEnd = location.end
+	}
+	p.d.decls[key] = &statement{path: append([]string(nil), path...), section: true,
+		keyStart: offset, keyEnd: keyEnd, sectionPath: append([]string(nil), path...)}
+	// The table was created by a path transition, not by an inline-table
+	// value, and is therefore explicitly open for later path extensions.
+	p.closed[key] = false
+}
+
+func (p *cfxParser) selectSection(path []string, locations []keyLocation, offset int) error {
+	if len(path) == 0 {
+		return p.d.errAt(ErrorCategoryInvalidKey, offset, "empty section path")
+	}
+	if _, err := p.ensureOpenTable(path, locations, offset); err != nil {
+		return err
+	}
+	if p.closed[pathKey(path)] {
+		prior := p.d.decls[pathKey(path)]
+		sectionOffset := offset
+		if location, ok := locationAt(locations, len(path)-1); ok {
+			sectionOffset = location.start
+		}
+		return p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, sectionOffset,
+			"section targets a closed inline table", prior)
+	}
+	p.currentSection = append([]string(nil), path...)
+	return nil
+}
+
+func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeData) error {
+	if node == nil {
+		return nil
+	}
+	switch v := value.(type) {
+	case TableValue:
+		for key, childValue := range v.T {
+			childPath := append(append([]string(nil), path...), key)
+			childNode := findChildValueNode(node, key)
+			if childNode != nil {
+				childNode.path = displayPath(childPath)
+			}
+			p.d.state.values[pathKey(childPath)] = childNode
+			if childNode != nil {
+				if err := p.registerNestedValues(childPath, childValue, childNode); err != nil {
+					return err
+				}
+			}
+		}
+	case Array:
+		elements := arrayElements(node)
+		for i, child := range v.V {
+			if i < len(elements) {
+				element := elements[i]
+				childPath := append(append([]string(nil), path...), fmt.Sprintf("[%d]", i))
+				element.path = displayPath(childPath)
+				p.registerNestedValues(childPath, child, firstValueChild(element))
+			}
+		}
+	}
+	return nil
+}
+
+func findChildValueNode(parent *nodeData, key string) *nodeData {
+	for _, child := range parent.children {
+		if child.kind == CSTNodeTableEntry && child.key == key {
+			for _, nested := range child.children {
+				if nested.value != nil {
+					return nested
+				}
+			}
+			return child
+		}
+	}
+	return nil
+}
+
+func firstValueChild(n *nodeData) *nodeData {
+	if n == nil {
+		return nil
+	}
+	for _, child := range n.children {
+		if child.value != nil {
+			return child
+		}
+	}
+	return n
+}
+
+func (p *cfxParser) accountSyntheticTable(offset int) error {
+	p.d.usage.totalValues++
+	if p.d.usage.totalValues > p.d.limits.totalValues {
+		return p.d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("total values exceed limit of %d", p.d.limits.totalValues))
+	}
+	return nil
+}
+
+func parseCFXNumber(text string, offset int) (Value, *valueParseError) {
+	if text == "" || strings.HasPrefix(text, "+") || strings.HasPrefix(text, ".") || strings.HasSuffix(text, ".") {
+		return nil, &valueParseError{ErrorCategoryInvalidNumber, offset, fmt.Sprintf("invalid number %q", text)}
+	}
+	negative := strings.HasPrefix(text, "-")
+	body := text
+	if negative {
+		body = body[1:]
+	}
+	if body == "" {
+		return nil, &valueParseError{ErrorCategoryInvalidNumber, offset, "invalid number"}
+	}
+	if strings.ContainsAny(body, "eE") || strings.Contains(body, ".") {
+		if !validFloatLexeme(text) {
+			return nil, &valueParseError{ErrorCategoryInvalidNumber, offset, fmt.Sprintf("invalid number %q", text)}
+		}
+		f, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			if f == 0 && !allZeroNumeric(text) {
+				return nil, &valueParseError{ErrorCategoryFloatUnderflow, offset, fmt.Sprintf("float %q underflows binary64", text)}
+			}
+			return nil, &valueParseError{ErrorCategoryNonFiniteFloat, offset, fmt.Sprintf("float %q is not finite", text)}
+		}
+		if math.IsInf(f, 0) || math.IsNaN(f) {
+			return nil, &valueParseError{ErrorCategoryNonFiniteFloat, offset, fmt.Sprintf("float %q is not finite", text)}
+		}
+		if f == 0 && !allZeroNumeric(text) {
+			return nil, &valueParseError{ErrorCategoryFloatUnderflow, offset, fmt.Sprintf("float %q underflows binary64", text)}
+		}
+		return Float{F: f}, nil
+	}
+	if !validIntegerLexeme(text) {
+		return nil, &valueParseError{ErrorCategoryInvalidNumber, offset, fmt.Sprintf("invalid number %q", text)}
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return nil, &valueParseError{ErrorCategoryIntegerOverflow, offset, fmt.Sprintf("integer %q overflows int64", text)}
+	}
+	return Int{I: n}, nil
+}
+
+func validIntegerLexeme(text string) bool {
+	if text == "" {
+		return false
+	}
+	if text[0] == '-' {
+		text = text[1:]
+	}
+	if text == "" {
+		return false
+	}
+	if len(text) > 1 && text[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if !isDigit(text[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func validFloatLexeme(text string) bool {
+	if text == "" {
+		return false
+	}
+	if text[0] == '-' {
+		text = text[1:]
+	}
+	if text == "" || strings.Contains(text, "+") {
+		// A plus is valid only as the exponent sign; handle it below.
+		for i := 0; i < len(text); i++ {
+			if text[i] == '+' && (i == 0 || (text[i-1] != 'e' && text[i-1] != 'E')) {
+				return false
+			}
+		}
+	}
+	parts := strings.SplitN(strings.ToLower(text), "e", 2)
+	mantissa := parts[0]
+	if len(parts) == 2 {
+		exp := parts[1]
+		if exp == "" || exp == "+" || exp == "-" {
+			return false
+		}
+		if exp[0] == '+' || exp[0] == '-' {
+			exp = exp[1:]
+		}
+		for i := 0; i < len(exp); i++ {
+			if !isDigit(exp[i]) {
+				return false
+			}
+		}
+	}
+	dot := strings.IndexByte(mantissa, '.')
+	if dot < 0 {
+		// Exponent form permits an integer significand without a decimal
+		// point, for example 1e3.
+		if len(mantissa) > 1 && mantissa[0] == '0' {
+			return false
+		}
+		for i := 0; i < len(mantissa); i++ {
+			if !isDigit(mantissa[i]) {
+				return false
+			}
+		}
+		return len(parts) == 2
+	}
+	if dot < 1 || dot != strings.LastIndexByte(mantissa, '.') || dot == len(mantissa)-1 {
+		return false
+	}
+	whole, frac := mantissa[:dot], mantissa[dot+1:]
+	if len(whole) > 1 && whole[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(whole); i++ {
+		if !isDigit(whole[i]) {
+			return false
+		}
+	}
+	for i := 0; i < len(frac); i++ {
+		if !isDigit(frac[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func allZeroNumeric(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] >= '1' && text[i] <= '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isNonFinite(text string) bool {
+	switch text {
+	case "NaN", "nan", "Inf", "inf", "Infinity", "infinity", "-Inf", "-inf", "-Infinity", "-infinity":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTypeName(text string) bool {
+	if text == "" {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if !((text[i] >= 'a' && text[i] <= 'z') || (text[i] >= 'A' && text[i] <= 'Z')) {
+			return false
+		}
+	}
+	return true
+}
+
+func knownAssertion(name string) bool {
+	switch name {
+	case "string", "int", "float", "bool", "number", "null", "array", "table":
+		return true
+	default:
+		return false
+	}
+}
+
+func assertionAccepts(name string, value Value) bool {
+	if name == "float" {
+		if _, ok := value.(Float); ok {
+			return true
+		}
+		if integer, ok := value.(Int); ok {
+			f := float64(integer.I)
+			return int64(f) == integer.I && !math.IsInf(f, 0)
+		}
+		return false
+	}
+	kind := value.Type()
+	switch name {
+	case "string":
+		return kind == StringType
+	case "int":
+		return kind == IntType
+	case "bool":
+		return kind == BoolType
+	case "number":
+		return kind == IntType || kind == FloatType
+	case "null":
+		return kind == NullType
+	case "array":
+		return kind == ArrayType
+	case "table":
+		return kind == TableType
+	default:
+		return false
+	}
+}
+
+func decodeCFXString(raw string, offset int, multiline bool) (string, *valueParseError) {
+	bodyOffset := offset + 1
+	if multiline {
+		if len(raw) < 6 || !strings.HasPrefix(raw, `"""`) ||
+			!hasUnescapedCFXDelimiter(raw, `"""`) {
+			return "", &valueParseError{ErrorCategoryInvalidString, offset, "unterminated multiline string"}
+		}
+		bodyOffset = offset + 3
+		raw = raw[3 : len(raw)-3]
+	} else {
+		if len(raw) < 2 || raw[0] != '"' || !hasUnescapedCFXDelimiter(raw, `"`) {
+			return "", &valueParseError{ErrorCategoryInvalidString, offset, "unterminated string"}
+		}
+		raw = raw[1 : len(raw)-1]
+	}
+	var b strings.Builder
+	for pos := 0; pos < len(raw); {
+		ch := raw[pos]
+		if ch == '\\' {
+			escapeOffset := bodyOffset + pos
+			pos++
+			if pos >= len(raw) {
+				return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, "trailing escape"}
+			}
+			esc := raw[pos]
+			switch esc {
+			case '\\', '"':
+				b.WriteByte(esc)
+				pos++
+			case 'b':
+				b.WriteByte('\b')
+				pos++
+			case 'f':
+				b.WriteByte('\f')
+				pos++
+			case 'n':
+				b.WriteByte('\n')
+				pos++
+			case 'r':
+				b.WriteByte('\r')
+				pos++
+			case 't':
+				b.WriteByte('\t')
+				pos++
+			case 'u':
+				if pos+4 >= len(raw) {
+					return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, "incomplete unicode escape"}
+				}
+				unit, err := strconv.ParseUint(raw[pos+1:pos+5], 16, 32)
+				if err != nil || unit > 0x10ffff || (unit >= 0xd800 && unit <= 0xdfff) {
+					return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, "invalid unicode escape"}
+				}
+				b.WriteRune(rune(unit))
+				pos += 5
+			case 'U':
+				if pos+8 >= len(raw) {
+					return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, "incomplete unicode escape"}
+				}
+				unit, err := strconv.ParseUint(raw[pos+1:pos+9], 16, 32)
+				if err != nil || unit > 0x10ffff || (unit >= 0xd800 && unit <= 0xdfff) {
+					return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, "invalid unicode escape"}
+				}
+				b.WriteRune(rune(unit))
+				pos += 9
+			default:
+				return "", &valueParseError{ErrorCategoryInvalidEscape, escapeOffset, fmt.Sprintf("invalid escape \\%c", esc)}
+			}
+			continue
+		}
+		if ch == '\n' || ch == '\r' {
+			if !multiline {
+				return "", &valueParseError{ErrorCategoryInvalidString, bodyOffset + pos, "line ending in basic string"}
+			}
+			if ch == '\r' {
+				if pos+1 >= len(raw) || raw[pos+1] != '\n' {
+					return "", &valueParseError{ErrorCategoryInvalidString, bodyOffset + pos, "bare carriage return in multiline string"}
+				}
+				b.WriteByte('\n')
+				pos += 2
+			} else {
+				b.WriteByte('\n')
+				pos++
+			}
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(raw[pos:])
+		if r == utf8.RuneError && size == 1 {
+			return "", &valueParseError{ErrorCategoryInvalidUTF8, bodyOffset + pos, "invalid UTF-8 encoding"}
+		}
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			if !(multiline && r == '\t') {
+				return "", &valueParseError{ErrorCategoryInvalidString, bodyOffset + pos, "control character in string"}
+			}
+		}
+		if ch == '"' {
+			// The scanner would have terminated at this byte for a basic
+			// string. In a multiline body a single quote is literal.
+			if !multiline {
+				return "", &valueParseError{ErrorCategoryInvalidString, bodyOffset + pos, "unescaped quote in string"}
+			}
+		}
+		b.WriteString(raw[pos : pos+size])
+		pos += size
+	}
+	return b.String(), nil
+}
+
+func hasUnescapedCFXDelimiter(raw, delimiter string) bool {
+	if !strings.HasSuffix(raw, delimiter) {
+		return false
+	}
+	start := len(raw) - len(delimiter)
+	backslashes := 0
+	for start > 0 && raw[start-1] == '\\' {
+		start--
+		backslashes++
+	}
+	return backslashes%2 == 0
+}
+
+func containsControl(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *CST) validateCFXComment(start, end int) error {
+	for pos := start; pos < end; {
+		if d.source[pos] == '\r' && pos+1 < end && d.source[pos+1] == '\n' {
+			pos += 2
+			continue
+		}
+		if d.source[pos] == '\n' {
+			pos++
+			continue
+		}
+		if d.source[pos] == '\t' {
+			pos++
+			continue
+		}
+		r, size := utf8.DecodeRune(d.source[pos:end])
+		if r == utf8.RuneError && size == 1 {
+			return d.errAt(ErrorCategoryInvalidUTF8, pos, "invalid UTF-8 encoding")
+		}
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return d.errAt(ErrorCategoryUnexpectedToken, pos, "control character in comment")
+		}
+		pos += size
+	}
+	return nil
+}
+
+func lineStartAt(source []byte, offset int) int {
+	if offset > len(source) {
+		offset = len(source)
+	}
+	for offset > 0 {
+		if source[offset-1] == '\n' {
+			return offset
+		}
+		offset--
+	}
+	if hasBOM(source) {
+		return 3
+	}
+	return 0
+}
+
+func lastPath(path []string) string {
+	if len(path) == 0 {
+		return ""
+	}
+	return path[len(path)-1]
+}
+
+// CONF and INI parsers -----------------------------------------------------
+
+type physicalLine struct {
+	start       int
+	contentEnd  int
+	end         int
+	newlineSize int
+}
+
+func linesOf(source []byte) []physicalLine {
+	start := 0
+	if hasBOM(source) {
+		start = 3
+	}
+	var result []physicalLine
+	for start < len(source) {
+		pos := start
+		for pos < len(source) && source[pos] != '\n' && source[pos] != '\r' {
+			pos++
+		}
+		contentEnd := pos
+		newlineSize := 0
+		if pos < len(source) {
+			if source[pos] == '\r' && pos+1 < len(source) && source[pos+1] == '\n' {
+				newlineSize = 2
+			} else {
+				// validateLineEndings reports bare CR before this function is
+				// called; keep the fallback total so ranges remain safe.
+				newlineSize = 1
+			}
+		}
+		result = append(result, physicalLine{start: start, contentEnd: contentEnd,
+			end: contentEnd + newlineSize, newlineSize: newlineSize})
+		start = contentEnd + newlineSize
+	}
+	return result
+}
+
+func (d *CST) initState() {
+	d.state = documentState{
+		nodes:       make(map[CSTNodeID]*nodeData),
+		assignments: make(map[string]*nodeData),
+		sections:    make(map[string][]*nodeData),
+		values:      make(map[string]*nodeData),
+	}
+	d.decls = make(map[string]*statement)
+	root := d.newNode(CSTNodeDocument, 0, len(d.source), "", "", nil)
+	d.state.rootNode = root
+	if hasBOM(d.source) {
+		bom := d.newNode(CSTNodeBOM, 0, 3, "", "", nil)
+		root.children = append(root.children, bom)
+		d.state.topLevel = append(d.state.topLevel, bom)
+	}
+}
+
+func (d *CST) appendTopLevel(node *nodeData) {
+	if node == nil {
+		return
+	}
+	d.state.topLevel = append(d.state.topLevel, node)
+	if d.state.rootNode != nil {
+		d.state.rootNode.children = append(d.state.rootNode.children, node)
+	}
+}
+
+func (d *CST) newNode(kind CSTNodeKind, start, end int, path, key string, value Value) *nodeData {
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		end = start
+	}
+	if end > len(d.source) {
+		end = len(d.source)
+	}
+	n := &nodeData{id: d.nextID, kind: kind, start: start, end: end,
+		path: path, key: key, value: value}
+	d.nextID++
+	d.state.nodes[n.id] = n
+	return n
+}
+
+// parseLineSyntax contains the shared physical-line loop for the CONF and INI
+// grammars. The individual value rules are selected by d.mode below.
+func (d *CST) parseLineSyntax() error {
+	if d.semantic == nil {
+		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+	}
+	currentSection := []string(nil)
+	for _, line := range linesOf(d.source) {
+		if err := d.parseLine(line, &currentSection); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *CST) parseLine(line physicalLine, currentSection *[]string) error {
+	source := d.source
+	start := line.start
+	end := line.contentEnd
+	first := start
+	for first < end && isHSpace(source[first]) {
+		first++
+	}
+	if first == end {
+		n := d.newNode(CSTNodeBlankLine, start, line.end, "", "", nil)
+		d.appendTopLevel(n)
+		return nil
+	}
+	if isLineCommentStart(source, first, d.mode) {
+		d.comments = append(d.comments, sourceRange{start: first, end: end})
+		if err := d.validateCommentBytes(first, end); err != nil {
+			return err
+		}
+		comment := d.newNode(CSTNodeComment, first, line.end, "", "", nil)
+		n := d.newNode(CSTNodeTrivia, start, line.end, "", "", nil)
+		n.children = append(n.children, comment)
+		d.appendTopLevel(n)
+		return nil
+	}
+	if source[first] == '[' {
+		return d.parseLineSection(line, first, currentSection)
+	}
+	return d.parseLineAssignment(line, first, currentSection)
+}
+
+func (d *CST) parseLineSection(line physicalLine, start int, currentSection *[]string) error {
+	source := d.source
+	end := line.contentEnd
+	pos := start + 1
+	for pos < end && isHSpace(source[pos]) {
+		pos++
+	}
+	keyStart := pos
+	if pos >= end || !isBareStart(source[pos]) {
+		return d.errAt(ErrorCategoryInvalidKey, pos, "section name must be a bare key")
+	}
+	for pos < end && isBareChar(source[pos]) {
+		pos++
+	}
+	keyEnd := pos
+	key := string(source[keyStart:keyEnd])
+	for pos < end && isHSpace(source[pos]) {
+		pos++
+	}
+	if pos < end && source[pos] == '.' {
+		return d.errAt(ErrorCategoryInvalidKey, pos, "dotted sections are not valid in this language")
+	}
+	if pos >= end || source[pos] != ']' {
+		return d.errAt(ErrorCategoryUnexpectedToken, pos, "expected ']' to close section")
+	}
+	closeEnd := pos + 1
+	pos = closeEnd
+	for pos < end && isHSpace(source[pos]) {
+		pos++
+	}
+	if pos < end {
+		if !isInlineCommentStart(source, pos, d.mode) || pos == closeEnd || !isHSpace(source[pos-1]) {
+			return d.errAt(ErrorCategoryUnexpectedToken, pos, "unexpected content after section header")
+		}
+		if err := d.validateCommentBytes(pos, end); err != nil {
+			return err
+		}
+		d.comments = append(d.comments, sourceRange{start: pos, end: end})
+		// Keep the comment as a child of the section declaration.
+	}
+
+	path := []string{key}
+	pathText := displayPath(path)
+	if prior := d.decls[pathKey(path)]; prior != nil {
+		if prior.node.value != nil {
+			return d.conflictError(ErrorCategoryScalarTableConflict, keyStart,
+				fmt.Sprintf("section %q conflicts with an assignment", key), prior)
+		}
+	}
+	if err := d.accountKey(key, keyStart); err != nil {
+		return err
+	}
+	if err := d.installLineSection(path, keyStart); err != nil {
+		return err
+	}
+	// A section declaration is an open table. It may be reopened, so it is
+	// tracked separately from assignment declarations.
+	sectionNode := d.newNode(CSTNodeSection, line.start, line.end, pathText, key, nil)
+	keyNode := d.newNode(CSTNodeKey, keyStart, keyEnd, pathText, key, nil)
+	sectionNode.children = append(sectionNode.children, keyNode)
+	if pos < end {
+		comment := d.newNode(CSTNodeComment, pos, line.end, pathText, "", nil)
+		sectionNode.children = append(sectionNode.children, comment)
+	}
+	d.appendTopLevel(sectionNode)
+	d.state.sections[pathKey(path)] = append(d.state.sections[pathKey(path)], sectionNode)
+	if _, ok := d.state.values[pathKey(path)]; !ok {
+		d.state.values[pathKey(path)] = sectionNode
+	}
+	sectionStatement := &statement{node: sectionNode, path: path, section: true,
+		lineStart: line.start, lineEnd: line.end, removeStart: line.start, keyStart: keyStart, keyEnd: keyEnd,
+		sectionPath: path}
+	if prior := d.decls[pathKey(path)]; prior == nil {
+		d.decls[pathKey(path)] = sectionStatement
+	}
+	d.state.statements = append(d.state.statements, sectionStatement)
+	*currentSection = path
+	return nil
+}
+
+func (d *CST) parseLineAssignment(line physicalLine, start int, currentSection *[]string) error {
+	source := d.source
+	end := line.contentEnd
+	if !isBareStart(source[start]) {
+		return d.errAt(ErrorCategoryInvalidKey, start, "assignment key must be a bare key")
+	}
+	pos := start + 1
+	for pos < end && isBareChar(source[pos]) {
+		pos++
+	}
+	keyEnd := pos
+	key := string(source[start:keyEnd])
+	for pos < end && isHSpace(source[pos]) {
+		pos++
+	}
+	if pos >= end || source[pos] != '=' {
+		if pos < end && source[pos] == ':' && d.mode == ModeIni {
+			return d.errAt(ErrorCategoryUnexpectedToken, pos, "INI assignments use '='")
+		}
+		if d.mode == ModeIni && start > line.start {
+			return d.errAt(ErrorCategoryUnexpectedToken, start, "continuation lines are not supported")
+		}
+		return d.errAt(ErrorCategoryUnexpectedToken, pos, "expected '=' after assignment key")
+	}
+	eq := pos
+	valueBase := eq + 1
+	fullPath := append(append([]string(nil), (*currentSection)...), key)
+	pathText := displayPath(fullPath)
+	pathID := pathKey(fullPath)
+
+	var value Value
+	var valueStart, valueEnd int
+	var commentStart = -1
+	var err error
+	if d.mode == ModeConf {
+		value, valueStart, valueEnd, commentStart, err = d.parseConfValue(valueBase, end)
+	} else {
+		value, valueStart, valueEnd, commentStart, err = d.parseINIValue(valueBase, end)
+	}
+	if err != nil {
+		return err
+	}
+	if prior := d.decls[pathID]; prior != nil {
+		if prior.node.value == nil {
+			return d.conflictError(ErrorCategoryScalarTableConflict, start,
+				fmt.Sprintf("assignment %q conflicts with a section", key), prior)
+		}
+		return d.conflictError(ErrorCategoryDuplicateKey, start,
+			fmt.Sprintf("duplicate assignment key %q", key), prior)
+	}
+	if existing, ok := d.lookupLineSemantic(fullPath); ok {
+		if _, table := existing.(TableValue); table {
+			return d.errAtWithFirst(ErrorCategoryScalarTableConflict, start,
+				fmt.Sprintf("assignment %q conflicts with a section", key), d.positionOf(existingPathStatement(fullPath, d.decls)))
+		}
+	}
+	if err := d.accountKey(key, start); err != nil {
+		return err
+	}
+	if err := d.accountString(value, valueStart); err != nil {
+		return err
+	}
+	if err := d.accountValue(start); err != nil {
+		return err
+	}
+	if err := d.installLineSemantic(fullPath, value); err != nil {
+		return err
+	}
+
+	assignment := d.newNode(CSTNodeAssignment, line.start, line.end, pathText, key, value)
+	keyNode := d.newNode(CSTNodeKey, start, keyEnd, pathText, key, nil)
+	valueNode := d.newNode(valueNodeKind(value), valueStart, valueEnd, pathText, key, value)
+	assignment.children = append(assignment.children, keyNode, valueNode)
+	if commentStart >= 0 {
+		if err := d.validateCommentBytes(commentStart, end); err != nil {
+			return err
+		}
+		d.comments = append(d.comments, sourceRange{start: commentStart, end: end})
+		comment := d.newNode(CSTNodeComment, commentStart, line.end, pathText, "", nil)
+		assignment.children = append(assignment.children, comment)
+	}
+	st := &statement{node: assignment, path: fullPath, lineStart: line.start, lineEnd: line.end,
+		removeStart: line.start, keyStart: start, keyEnd: keyEnd, valueStart: valueStart, valueEnd: valueEnd,
+		valueNode: valueNode, sectionPath: append([]string(nil), (*currentSection)...)}
+	d.appendTopLevel(assignment)
+	d.state.assignments[pathID] = assignment
+	d.state.values[pathID] = valueNode
+	d.decls[pathID] = st
+	d.state.statements = append(d.state.statements, st)
+	return nil
+}
+
+// parseConfValue finds the raw value/comment boundary using the original
+// source, then applies only the semantic edge trimming specified by CONF.
+func (d *CST) parseConfValue(start, end int) (Value, int, int, int, error) {
+	source := d.source
+	comment := -1
+	for pos := start; pos < end; pos++ {
+		if source[pos] == '#' && pos > start && isHSpace(source[pos-1]) {
+			comment = pos
+			break
+		}
+	}
+	rawEnd := end
+	if comment >= 0 {
+		rawEnd = comment
+	}
+	valueStart, valueEnd := trimHSpaceRange(source, start, rawEnd)
+	if err := validateRawRange(source, valueStart, valueEnd, d, false); err != nil {
+		return nil, 0, 0, comment, err
+	}
+	return String{S: string(source[valueStart:valueEnd])}, valueStart, valueEnd, comment, nil
+}
+
+func (d *CST) parseINIValue(start, end int) (Value, int, int, int, error) {
+	source := d.source
+	first := start
+	for first < end && isHSpace(source[first]) {
+		first++
+	}
+	if first == end {
+		return String{S: ""}, first, first, -1, nil
+	}
+	if source[first] == '"' {
+		value, closeEnd, err := decodeINIQuoted(source, first, end)
+		if err != nil {
+			return nil, 0, 0, -1, d.errAt(err.category, err.offset, err.message)
+		}
+		pos := closeEnd
+		for pos < end && isHSpace(source[pos]) {
+			pos++
+		}
+		comment := -1
+		if pos < end {
+			if !isInlineCommentStart(source, pos, d.mode) || pos == closeEnd || !isHSpace(source[pos-1]) {
+				return nil, 0, 0, -1, d.errAt(ErrorCategoryInvalidString, pos, "unexpected content after quoted value")
+			}
+			comment = pos
+		}
+		return String{S: value}, first, closeEnd, comment, nil
+	}
+	comment := -1
+	for pos := first; pos < end; pos++ {
+		if isInlineCommentStart(source, pos, d.mode) && pos > start && isHSpace(source[pos-1]) {
+			comment = pos
+			break
+		}
+	}
+	rawEnd := end
+	if comment >= 0 {
+		rawEnd = comment
+	}
+	valueStart, valueEnd := trimHSpaceRange(source, start, rawEnd)
+	if err := validateRawRange(source, valueStart, valueEnd, d, true); err != nil {
+		return nil, 0, 0, comment, err
+	}
+	return String{S: string(source[valueStart:valueEnd])}, valueStart, valueEnd, comment, nil
+}
+
+type quotedError struct {
+	category ErrorCategory
+	offset   int
+	message  string
+}
+
+func decodeINIQuoted(source []byte, start, end int) (string, int, *quotedError) {
+	var b strings.Builder
+	for pos := start + 1; pos < end; {
+		ch := source[pos]
+		switch {
+		case ch == '"':
+			return b.String(), pos + 1, nil
+		case ch == '\\':
+			escapeAt := pos
+			pos++
+			if pos >= end {
+				return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "trailing escape in quoted value"}
+			}
+			esc := source[pos]
+			switch esc {
+			case '\\', '"':
+				b.WriteByte(esc)
+				pos++
+			case 'n':
+				b.WriteByte('\n')
+				pos++
+			case 'r':
+				b.WriteByte('\r')
+				pos++
+			case 't':
+				b.WriteByte('\t')
+				pos++
+			case 'u':
+				if pos+4 >= end {
+					return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "incomplete unicode escape"}
+				}
+				hex := string(source[pos+1 : pos+5])
+				unit, err := strconv.ParseUint(hex, 16, 16)
+				if err != nil {
+					return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "invalid unicode escape"}
+				}
+				pos += 5
+				if unit >= 0xd800 && unit <= 0xdbff {
+					// INI permits a UTF-16 pair. Require the second escape
+					// immediately, with no intervening source bytes.
+					if pos+5 >= end || source[pos] != '\\' || source[pos+1] != 'u' {
+						return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "lone high surrogate"}
+					}
+					lowHex := string(source[pos+2 : pos+6])
+					low, lowErr := strconv.ParseUint(lowHex, 16, 16)
+					if lowErr != nil || low < 0xdc00 || low > 0xdfff {
+						return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "invalid surrogate pair"}
+					}
+					code := 0x10000 + ((unit-0xd800)<<10 | (low - 0xdc00))
+					b.WriteRune(rune(code))
+					pos += 6
+				} else if unit >= 0xdc00 && unit <= 0xdfff {
+					return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, "lone low surrogate"}
+				} else {
+					b.WriteRune(rune(unit))
+				}
+			default:
+				return "", 0, &quotedError{ErrorCategoryInvalidEscape, escapeAt, fmt.Sprintf("invalid escape \\%c", esc)}
+			}
+			continue
+		case ch == '\n' || ch == '\r':
+			return "", 0, &quotedError{ErrorCategoryInvalidString, pos, "line ending in quoted value"}
+		case ch < 0x20 || (ch >= 0x7f && ch <= 0x9f):
+			return "", 0, &quotedError{ErrorCategoryInvalidString, pos, "control character in quoted value"}
+		default:
+			r, size := utf8.DecodeRune(source[pos:end])
+			if r == utf8.RuneError && size == 1 {
+				return "", 0, &quotedError{ErrorCategoryInvalidUTF8, pos, "invalid UTF-8 encoding"}
+			}
+			b.Write(source[pos : pos+size])
+			pos += size
+		}
+	}
+	return "", 0, &quotedError{ErrorCategoryInvalidString, start, "unterminated quoted value"}
+}
+
+func trimHSpaceRange(source []byte, start, end int) (int, int) {
+	for start < end && isHSpace(source[start]) {
+		start++
+	}
+	for end > start && isHSpace(source[end-1]) {
+		end--
+	}
+	return start, end
+}
+
+func validateRawRange(source []byte, start, end int, d *CST, allowHash bool) error {
+	_ = allowHash
+	for pos := start; pos < end; {
+		r, size := utf8.DecodeRune(source[pos:end])
+		if r == utf8.RuneError && size == 1 {
+			return d.errAt(ErrorCategoryInvalidUTF8, pos, "invalid UTF-8 encoding")
+		}
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return d.errAt(ErrorCategoryUnexpectedToken, pos, "control character in raw value")
+		}
+		pos += size
+	}
+	return nil
+}
+
+func (d *CST) validateCommentBytes(start, end int) error {
+	for pos := start; pos < end; {
+		r, size := utf8.DecodeRune(d.source[pos:end])
+		if r == utf8.RuneError && size == 1 {
+			return d.errAt(ErrorCategoryInvalidUTF8, pos, "invalid UTF-8 encoding")
+		}
+		if r != '\t' && (r < 0x20 || (r >= 0x7f && r <= 0x9f)) {
+			return d.errAt(ErrorCategoryUnexpectedToken, pos, "control character in comment")
+		}
+		pos += size
+	}
+	return nil
+}
+
+func (d *CST) errAt(category ErrorCategory, offset int, message string) error {
+	if offset < 0 {
+		offset = len(d.source)
+	}
+	p := makePosition(d.source, offset)
+	return positionedError(category, nil, p.Offset, p.Line, p.Column, d.filename, message)
+}
+
+func (d *CST) errAtWithFirst(category ErrorCategory, offset int, message string, first *Position) error {
+	p := makePosition(d.source, offset)
+	return positionedError(category, first, p.Offset, p.Line, p.Column, d.filename, message)
+}
+
+func (d *CST) conflictError(category ErrorCategory, offset int, message string, prior *statement) error {
+	var first *Position
+	if prior != nil {
+		p := makePosition(d.source, prior.keyStart)
+		first = &p
+	}
+	return d.errAtWithFirst(category, offset, message, first)
+}
+
+func (d *CST) positionOf(st *statement) *Position {
+	if st == nil {
+		return nil
+	}
+	p := makePosition(d.source, st.keyStart)
+	return &p
+}
+
+func existingPathStatement(path []string, decls map[string]*statement) *statement {
+	for i := len(path); i > 0; i-- {
+		if st := decls[pathKey(path[:i])]; st != nil {
+			return st
+		}
+	}
+	return nil
+}
+
+func valueNodeKind(v Value) CSTNodeKind {
+	switch v.(type) {
+	case String:
+		return CSTNodeString
+	case Int:
+		return CSTNodeInteger
+	case Float:
+		return CSTNodeFloat
+	case Bool:
+		return CSTNodeBoolean
+	case Null:
+		return CSTNodeNull
+	case Array:
+		return CSTNodeArray
+	case TableValue:
+		return CSTNodeInlineTable
+	default:
+		return CSTNodeValue
+	}
+}
+
+func isHSpace(b byte) bool { return b == ' ' || b == '\t' }
+
+func isLineCommentStart(source []byte, pos int, mode Mode) bool {
+	return pos < len(source) && (source[pos] == '#' || (mode == ModeIni && source[pos] == ';'))
+}
+
+func isInlineCommentStart(source []byte, pos int, mode Mode) bool {
+	return isLineCommentStart(source, pos, mode)
+}
+
+func (d *CST) accountKey(key string, offset int) error {
+	d.usage.keyBytes += int64(len([]byte(key)))
+	if d.usage.keyBytes > d.limits.keyBytes {
+		return d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("decoded key bytes exceed limit of %d", d.limits.keyBytes))
+	}
+	return nil
+}
+
+func (d *CST) accountString(value Value, offset int) error {
+	s, ok := value.(String)
+	if !ok {
+		return nil
+	}
+	d.usage.stringBytes += int64(len([]byte(s.S)))
+	if d.usage.stringBytes > d.limits.stringBytes {
+		return d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("decoded string bytes exceed limit of %d", d.limits.stringBytes))
+	}
+	return nil
+}
+
+func (d *CST) accountEntry(offset int) error {
+	d.usage.tableEntries++
+	if d.usage.tableEntries > d.limits.tableEntries {
+		return d.errAt(ErrorCategoryResourceLimit, offset,
+			"table entries exceed configured limit")
+	}
+	return nil
+}
+
+func (d *CST) accountValue(offset int) error {
+	d.usage.totalValues++
+	if d.usage.totalValues > d.limits.totalValues {
+		return d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("total values exceed limit of %d", d.limits.totalValues))
+	}
+	d.usage.tableEntries++
+	if d.usage.tableEntries > d.limits.tableEntries {
+		return d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("table entries exceed limit of %d", d.limits.tableEntries))
+	}
+	return nil
+}
+
+func (d *CST) lookupLineSemantic(path []string) (Value, bool) {
+	if d.semantic == nil {
+		return nil, false
+	}
+	return tablePath(d.semantic.Root, path)
+}
+
+func (d *CST) installLineSection(path []string, offset int) error {
+	if len(path) != 1 {
+		return d.errAt(ErrorCategoryInvalidKey, offset, "line-oriented sections cannot be nested")
+	}
+	if d.semantic == nil {
+		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+	}
+	key := path[0]
+	if existing, ok := d.semantic.Root[key]; ok {
+		if _, isTable := existing.(TableValue); !isTable {
+			return d.errAt(ErrorCategoryScalarTableConflict, offset,
+				fmt.Sprintf("section %q conflicts with a scalar", key))
+		}
+		return nil
+	}
+	if err := d.accountEntry(offset); err != nil {
+		return err
+	}
+	d.semantic.Root[key] = TableValue{T: make(Table)}
+	return nil
+}
+
+func (d *CST) installLineSemantic(path []string, value Value) error {
+	if len(path) == 0 {
+		return d.errAt(ErrorCategoryInvalidEditOperation, 0, "empty assignment path")
+	}
+	if d.semantic == nil {
+		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+	}
+	parent := d.semantic.Root
+	for _, part := range path[:len(path)-1] {
+		v, ok := parent[part]
+		if !ok {
+			t := make(Table)
+			parent[part] = TableValue{T: t}
+			parent = t
+			continue
+		}
+		tv, ok := v.(TableValue)
+		if !ok {
+			return d.errAt(ErrorCategoryScalarTableConflict, 0,
+				fmt.Sprintf("path component %q is a scalar", part))
+		}
+		parent = tv.T
+	}
+	leaf := path[len(path)-1]
+	if _, exists := parent[leaf]; exists {
+		return d.errAt(ErrorCategoryDuplicateKey, 0, fmt.Sprintf("duplicate assignment key %q", leaf))
+	}
+	parent[leaf] = value
+	return nil
+}
+
+func tablePath(root Table, parts []string) (Value, bool) {
+	if len(parts) == 0 {
+		return TableValue{T: root}, true
+	}
+	var current = root
+	for i, part := range parts {
+		value, ok := current[part]
+		if !ok {
+			return nil, false
+		}
+		if i == len(parts)-1 {
+			return value, true
+		}
+		table, ok := value.(TableValue)
+		if !ok {
+			return nil, false
+		}
+		current = table.T
+	}
+	return nil, false
+}
+
+func splitPublicPath(path string) []string {
+	if path == "" {
+		return nil
+	}
+	parts := strings.Split(path, ".")
+	for _, part := range parts {
+		if part == "" {
+			return nil
+		}
+	}
+	return parts
+}
+
+func pathKey(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, part := range parts {
+		fmt.Fprintf(&b, "%d:", len([]byte(part)))
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+func displayPath(parts []string) string { return strings.Join(parts, ".") }

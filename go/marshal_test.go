@@ -1,0 +1,267 @@
+package cfx
+
+import (
+	"bytes"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestMarshalConfCanonicalDocument(t *testing.T) {
+	input := map[string]any{
+		"z": "last",
+		"a": "first",
+		"server": map[string]any{
+			"host": "localhost",
+			"port": "8080",
+		},
+	}
+	got, err := Marshal(input, Options{Mode: ModeConf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "a = first\nz = last\n\n[server]\nhost = localhost\nport = 8080\n"
+	if string(got) != want {
+		t.Fatalf("CONF output = %q, want %q", got, want)
+	}
+}
+
+func TestMarshalIniQuotesUnsafeStrings(t *testing.T) {
+	input := map[string]any{
+		"plain":   "value",
+		"comment": "#start",
+		"unsafe":  "a ; b",
+	}
+	got, err := Marshal(input, Options{Mode: ModeIni})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "comment = \"#start\"\nplain = value\nunsafe = \"a ; b\"\n"
+	if string(got) != want {
+		t.Fatalf("INI output = %q, want %q", got, want)
+	}
+}
+
+func TestMarshalCfxCanonicalValues(t *testing.T) {
+	input := map[string]any{
+		"name":    "app",
+		"port":    8080,
+		"enabled": true,
+		"nothing": nil,
+		"items": []any{
+			1,
+			map[string]any{"level": "verbose", "debug": true},
+		},
+		"server": map[string]any{
+			"host": "localhost",
+		},
+	}
+	got, err := Marshal(input, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "enabled = true\nitems = [1, { debug = true, level = \"verbose\" }]\nname = \"app\"\nnothing = null\nport = 8080\n\n[server]\nhost = \"localhost\"\n"
+	if string(got) != want {
+		t.Fatalf("CFX output = %q, want %q", got, want)
+	}
+	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatalf("canonical output did not parse: %v", err)
+	}
+	if doc.Values().Root["name"] != (String{S: "app"}) {
+		t.Fatalf("round-trip name = %#v", doc.Values().Root["name"])
+	}
+}
+
+func TestMarshalFloatFormattingAndNonFiniteRejection(t *testing.T) {
+	cases := []struct {
+		value float64
+		want  string
+	}{
+		{value: 1, want: "1.0"},
+		{value: 100, want: "100.0"},
+		{value: -0.5, want: "-0.5"},
+		{value: 1e21, want: "1e21"},
+	}
+	for _, tc := range cases {
+		got, err := Marshal(map[string]any{"value": tc.value}, Options{Mode: ModeCfx})
+		if err != nil {
+			t.Fatalf("%v: %v", tc.value, err)
+		}
+		want := "value = " + tc.want + "\n"
+		if string(got) != want {
+			t.Errorf("float %v = %q, want %q", tc.value, got, want)
+		}
+	}
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := Marshal(map[string]any{"value": value}, Options{Mode: ModeCfx}); err == nil {
+			t.Errorf("non-finite value %v was accepted", value)
+		}
+	}
+}
+
+func TestMarshalStructTagsAndParsedAssertions(t *testing.T) {
+	type Config struct {
+		Host    string `cfx:"host"`
+		Port    int    `cfx:"port"`
+		Default string
+		hidden  string
+	}
+	got, err := Marshal(Config{Host: "localhost", Port: 8080, Default: "x", hidden: "y"}, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "default = \"x\"\nhost = \"localhost\"\nport = 8080\n"
+	if string(got) != want {
+		t.Fatalf("struct output = %q, want %q", got, want)
+	}
+	got, err = Marshal(&Config{Host: "localhost", Port: 8080, Default: "x"}, Options{Mode: ModeCfx})
+	if err != nil || string(got) != want {
+		t.Fatalf("pointer struct output = %q, err=%v", got, err)
+	}
+
+	doc, err := ParseCST([]byte("value: INT = 1\n"), Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = Marshal(doc.Values(), Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "value:int = 1\n" {
+		t.Fatalf("assertion output = %q", got)
+	}
+}
+
+func TestMarshalRoundTripAndDeterminism(t *testing.T) {
+	source := []byte("[server]\nhost = \"localhost\"\nport = 8080\nitems = [1, 2]\n")
+	doc, err := ParseCST(source, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := Marshal(doc.Values(), Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Marshal(doc.Values(), Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("marshal output was not deterministic: %q vs %q", first, second)
+	}
+	roundTrip, err := ParseCST(first, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !DocumentEqual(doc.Values(), roundTrip.Values()) {
+		t.Fatalf("round-trip values differ: %#v vs %#v", doc.Values(), roundTrip.Values())
+	}
+}
+
+func TestMarshalRejectsInvalidRepresentations(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+		mode  Mode
+	}{
+		{name: "auto mode", value: map[string]any{"a": 1}, mode: ModeAuto},
+		{name: "invalid mode", value: map[string]any{"a": 1}, mode: Mode(99)},
+		{name: "nil root", value: nil, mode: ModeCfx},
+		{name: "non-string map key", value: map[int]any{1: "x"}, mode: ModeCfx},
+		{name: "unsupported type", value: map[string]any{"c": make(chan int)}, mode: ModeCfx},
+		{name: "unsigned overflow", value: map[string]any{"u": uint64(1 << 63)}, mode: ModeCfx},
+		{name: "CONF typed value", value: map[string]any{"a": 1}, mode: ModeConf},
+		{name: "nested CONF section", value: map[string]any{"a": map[string]any{"b": map[string]any{"c": "x"}}}, mode: ModeConf},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Marshal(tc.value, Options{Mode: tc.mode}); err == nil {
+				t.Fatal("expected representation error")
+			}
+		})
+	}
+	if _, err := Marshal(map[string]any{"bad\x00key": 1}, Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("expected controlled-key error")
+	}
+	if _, err := Marshal(TableValue{T: Table{"value": nil}}, Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("expected nil semantic value error")
+	}
+}
+
+func TestMarshalSupportsUintptr(t *testing.T) {
+	got, err := Marshal(map[string]any{"address": uintptr(42)}, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "address = 42\n"; string(got) != want {
+		t.Fatalf("uintptr output = %q, want %q", got, want)
+	}
+}
+
+func TestMarshalRejectsCyclesAndLimits(t *testing.T) {
+	mapCycle := make(map[string]any)
+	mapCycle["self"] = mapCycle
+	if _, err := Marshal(mapCycle, Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("expected map cycle error")
+	}
+	type node struct {
+		Child *node `cfx:"child"`
+	}
+	pointerCycle := &node{}
+	pointerCycle.Child = pointerCycle
+	if _, err := Marshal(pointerCycle, Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("expected pointer cycle error")
+	}
+	if _, err := Marshal(map[string]any{"value": "long"}, Options{Mode: ModeCfx, MaxOutputBytes: 1}); err == nil {
+		t.Fatal("expected output-limit error")
+	} else {
+		var structured *Error
+		if !errors.As(err, &structured) || structured.Category != ErrorCategoryResourceLimit {
+			t.Fatalf("output-limit error = %#v", err)
+		}
+	}
+}
+
+func TestMarshalFileResolvesModes(t *testing.T) {
+	dir := t.TempDir()
+	confPath := filepath.Join(dir, "app.conf")
+	if err := MarshalFile(confPath, map[string]any{"name": "demo"}, Options{Mode: ModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := ParseCSTFile(confPath, Options{Mode: ModeAuto})
+	if err != nil || conf.Mode() != ModeConf {
+		t.Fatalf("CONF file round-trip = doc=%#v, err=%v", conf, err)
+	}
+
+	iniPath := filepath.Join(dir, "app.ini")
+	if err := MarshalFile(iniPath, map[string]any{"name": "demo"}, Options{Mode: ModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	ini, err := ParseCSTFile(iniPath, Options{Mode: ModeAuto})
+	if err != nil || ini.Mode() != ModeIni {
+		t.Fatalf("INI file round-trip = doc=%#v, err=%v", ini, err)
+	}
+
+	cfxPath := filepath.Join(dir, "app.cfx")
+	if err := MarshalFile(cfxPath, map[string]any{"port": 8080}, Options{Mode: ModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	cfxDoc, err := ParseCSTFile(cfxPath, Options{Mode: ModeAuto})
+	if err != nil || cfxDoc.Mode() != ModeCfx {
+		t.Fatalf("CFX file round-trip = doc=%#v, err=%v", cfxDoc, err)
+	}
+
+	badPath := filepath.Join(dir, "app.txt")
+	if err := MarshalFile(badPath, map[string]any{"name": "demo"}, Options{Mode: ModeAuto}); err == nil {
+		t.Fatal("expected unknown-extension error")
+	}
+	if err := MarshalFile(badPath, map[string]any{"port": 8080}, Options{Mode: ModeCfx}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(badPath); err != nil {
+		t.Fatal(err)
+	}
+}
