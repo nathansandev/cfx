@@ -1,0 +1,5 @@
+replace-scalar	/server/host	string	"example.org"
+replace-scalar	/server/port	string	"9090"
+remove-assignment	/logging/level
+create-table	/cache
+insert-assignment	/cache/size	string	"100"

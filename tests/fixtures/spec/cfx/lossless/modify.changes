@@ -1,0 +1,8 @@
+replace-scalar	/server/host	string	"example.org"
+replace-scalar	/server/port	integer	9090
+append-array	/server/tags	string	"c"
+remove-array-element	/server/tags	0
+remove-assignment	/logging/level
+create-table	/cache
+insert-assignment	/cache/size	integer	100
+set-assertion	/server/port	int

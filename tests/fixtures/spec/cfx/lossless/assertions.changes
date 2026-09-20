@@ -1,0 +1,2 @@
+set-assertion	/name	string
+remove-assertion	/count

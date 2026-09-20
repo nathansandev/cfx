@@ -20,7 +20,7 @@ read the environment, interpolate values, execute code, or resolve secrets.
 - [Specification fixtures](tests/fixtures/spec/)
 - [Fuzz fixtures](tests/fixtures/fuzz/)
 - [Development plan registry](dev/README.md)
-- [Program charter and roadmap](dev/plans/000-program-charter-and-roadmap.md)
+- [Roadmap and fixed decisions](dev/plans/000-roadmap-and-fixed-decisions.md)
 - [Specification governance](dev/archive/plans/010-specification-governance-and-standards.md)
 
 Specifications are authoritative. The current Go package lives under `go/` and remains a

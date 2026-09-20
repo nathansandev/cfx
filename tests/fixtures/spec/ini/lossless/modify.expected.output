@@ -1,0 +1,7 @@
+[server]
+host = example.org
+port = 9090
+
+[logging]
+[cache]
+size = 100

@@ -372,14 +372,19 @@ The executable fixture corpus is the five flat category directories under
 [`tests/fixtures/spec/ini/`](../tests/fixtures/spec/ini/). A source file and its artifacts are
 sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
 `<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
-lossless cases use expected output, and limits cases use `<stem>.limits` plus expected values or an
-expected error. The Go language-local conformance test scans these directories deterministically;
-there is no separate index or validator command.
+ordinary lossless cases use expected output, and limits cases use `<stem>.limits` plus expected
+values or an expected error. An optional lossless modification case also carries
+`<stem>.changes` together with post-change `<stem>.expected.values` and
+`<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
+instructions for a host configuration-modification API; it is not INI grammar. The Go
+language-local conformance test scans these directories deterministically; there is no separate
+index or validator command.
 
 The conformance corpus covers root and section assignments, quoted and unquoted strings, both comment
 markers, inline marker boundaries, escapes, repeated sections, duplicates, conflicts, rejected dialect
 features, valid and invalid UTF-8, BOM handling, canonical quoting and ordering, source-preserving
-identity, and accepted/rejected limit settings. Every source has its expected artifact beside it.
+identity, optional configuration-modification cases under lossless, and accepted/rejected limit
+settings. Every source has its expected artifact beside it.
 
 ## Explicit non-features
 

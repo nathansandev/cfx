@@ -1,0 +1,10 @@
+table	/cache	
+integer	/cache/size	100
+table	/logging	
+table	/server	
+string	/server/host	"example.org"
+integer	/server/port	9090
+assertion	/server/port	int
+array	/server/tags	
+string	/server/tags/0	"b"
+string	/server/tags/1	"c"

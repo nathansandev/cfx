@@ -1,0 +1,6 @@
+[obsolete]
+a = 1
+b = 2
+
+[keep]
+c = 3

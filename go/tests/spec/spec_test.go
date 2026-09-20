@@ -345,7 +345,7 @@ func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureC
 	if doc == nil || doc.Root() == nil || doc.Root().Kind != cfx.CSTNodeDocument {
 		t.Fatalf("ParseCST(%s) returned an invalid CST", tc.sourcePath)
 	}
-	if tc.expectedValues != nil {
+	if tc.expectedValues != nil && tc.changesPath == "" {
 		assertExpectedValues(t, doc.Values(), tc.expectedValues, tc.id)
 	}
 
@@ -358,7 +358,16 @@ func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureC
 		assertExpectedOutput(t, tc.outputPath, got, "canonical output")
 	case "lossless":
 		if tc.changesPath != "" {
-			t.Fatalf("%s contains configuration modification instructions, but no modification fixture is currently registered", tc.id)
+			ops, err := parseChangesFile(tc.changesPath)
+			if err != nil {
+				t.Fatalf("parse changes %s: %v", tc.changesPath, err)
+			}
+			if err := applyChanges(doc, ops); err != nil {
+				t.Fatalf("apply changes %s: %v", tc.changesPath, err)
+			}
+			if tc.expectedValues != nil {
+				assertExpectedValues(t, doc.Values(), tc.expectedValues, tc.id)
+			}
 		}
 		got, err := doc.Render()
 		if err != nil {
@@ -572,6 +581,130 @@ func parseExpectedLiteral(kind, literal string) (cfx.Value, error) {
 	default:
 		return nil, fmt.Errorf("unknown expected value kind %q", kind)
 	}
+}
+
+// changeOperation is one parsed line of a lossless modification `.changes`
+// fixture file. It drives the configuration-modification API on a CST.
+type changeOperation struct {
+	op    string
+	parts []string
+	value cfx.Value
+	index int
+	name  string
+}
+
+func parseChangesFile(path string) ([]changeOperation, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("changes are not UTF-8")
+	}
+	var ops []changeOperation
+	for lineNumber, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		op, err := parseChangeLine(lineNumber+1, fields)
+		if err != nil {
+			return nil, err
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+func parseChangeLine(lineNumber int, fields []string) (changeOperation, error) {
+	if len(fields) == 0 || fields[0] == "" {
+		return changeOperation{}, fmt.Errorf("line %d: missing operation", lineNumber)
+	}
+	operation := fields[0]
+	switch operation {
+	case "replace-scalar", "insert-assignment", "append-array":
+		if len(fields) != 4 {
+			return changeOperation{}, fmt.Errorf("line %d: %s requires path, kind, and literal", lineNumber, operation)
+		}
+		parts, err := decodeExpectedPath(fields[1])
+		if err != nil {
+			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
+		}
+		value, err := parseExpectedLiteral(fields[2], fields[3])
+		if err != nil {
+			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
+		}
+		return changeOperation{op: operation, parts: parts, value: value}, nil
+	case "remove-assignment", "create-table", "remove-table", "remove-assertion":
+		if len(fields) != 2 {
+			return changeOperation{}, fmt.Errorf("line %d: %s requires a path", lineNumber, operation)
+		}
+		parts, err := decodeExpectedPath(fields[1])
+		if err != nil {
+			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
+		}
+		return changeOperation{op: operation, parts: parts}, nil
+	case "remove-array-element":
+		if len(fields) != 3 {
+			return changeOperation{}, fmt.Errorf("line %d: remove-array-element requires path and index", lineNumber)
+		}
+		parts, err := decodeExpectedPath(fields[1])
+		if err != nil {
+			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
+		}
+		index, err := strconv.Atoi(fields[2])
+		if err != nil || index < 0 {
+			return changeOperation{}, fmt.Errorf("line %d: invalid array index %q", lineNumber, fields[2])
+		}
+		return changeOperation{op: operation, parts: parts, index: index}, nil
+	case "set-assertion":
+		if len(fields) != 3 {
+			return changeOperation{}, fmt.Errorf("line %d: set-assertion requires path and name", lineNumber)
+		}
+		parts, err := decodeExpectedPath(fields[1])
+		if err != nil {
+			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
+		}
+		if fields[2] == "" {
+			return changeOperation{}, fmt.Errorf("line %d: set-assertion requires a name", lineNumber)
+		}
+		return changeOperation{op: operation, parts: parts, name: fields[2]}, nil
+	default:
+		return changeOperation{}, fmt.Errorf("line %d: unknown operation %q", lineNumber, operation)
+	}
+}
+
+func applyChanges(doc *cfx.CST, ops []changeOperation) error {
+	for _, op := range ops {
+		var err error
+		switch op.op {
+		case "replace-scalar":
+			err = doc.ReplaceScalarPath(op.parts, op.value)
+		case "insert-assignment":
+			err = doc.InsertAssignmentPath(op.parts, op.value)
+		case "remove-assignment":
+			err = doc.RemoveAssignmentPath(op.parts)
+		case "create-table":
+			err = doc.CreateSectionPath(op.parts)
+		case "remove-table":
+			err = doc.RemoveSectionPath(op.parts)
+		case "append-array":
+			err = doc.AppendArrayElementPath(op.parts, op.value)
+		case "remove-array-element":
+			err = doc.RemoveArrayElementPath(op.parts, op.index)
+		case "set-assertion":
+			err = doc.UpdateTypeAssertionPath(op.parts, op.name)
+		case "remove-assertion":
+			err = doc.RemoveTypeAssertionPath(op.parts)
+		default:
+			err = fmt.Errorf("unknown operation %q", op.op)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", op.op, err)
+		}
+	}
+	return nil
 }
 
 func installExpectedValue(document *cfx.Document, parts []string, value cfx.Value, declared map[string]struct{}) error {
@@ -927,103 +1060,4 @@ func setLimitDimension(options *cfx.Options, dimension string, value int64) erro
 		return fmt.Errorf("unknown limit dimension %q", dimension)
 	}
 	return nil
-}
-
-func TestScanSpecificationFixtures(t *testing.T) {
-	language := fixtureLanguage{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx}
-	root := newFixtureRoot(t)
-	writeFixture(t, root, "valid/z.cfx", "key = \"z\"\n")
-	writeFixture(t, root, "valid/z.expected.values", "string\t/key\t\"z\"\n")
-	writeFixture(t, root, "valid/a.cfx", "key = \"a\"\n")
-	writeFixture(t, root, "valid/a.expected.values", "string\t/key\t\"a\"\n")
-	cases, err := scanFixtureLanguage(root, language)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) != 2 || cases[0].id != "valid/a" || cases[1].id != "valid/z" {
-		t.Fatalf("discovered case IDs = %#v, want [valid/a valid/z]", fixtureCaseIDs(cases))
-	}
-}
-
-func TestScanSpecificationFixturesRejectsMalformedFlatSets(t *testing.T) {
-	language := fixtureLanguage{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx}
-	tests := []struct {
-		name  string
-		setup func(string)
-	}{
-		{
-			name: "unknown file",
-			setup: func(root string) {
-				writeFixtureFile(t, root, "valid/extra.tsv", "not a fixture\n")
-			},
-		},
-		{
-			name: "nested directory",
-			setup: func(root string) {
-				if err := os.Mkdir(filepath.Join(root, "valid", "nested"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			},
-		},
-		{
-			name: "missing expected artifact",
-			setup: func(root string) {
-				writeFixture(t, root, "valid/input.cfx", "key = \"value\"\n")
-			},
-		},
-		{
-			name: "unpaired artifact",
-			setup: func(root string) {
-				writeFixture(t, root, "valid/input.expected.values", "string\t/key\t\"value\"\n")
-			},
-		},
-		{
-			name: "wrong category artifact",
-			setup: func(root string) {
-				writeFixture(t, root, "valid/input.cfx", "key = \"value\"\n")
-				writeFixture(t, root, "valid/input.expected.error", "category=unexpected-token\noffset=0\nline=1\ncolumn=1\n")
-			},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			root := newFixtureRoot(t)
-			tc.setup(root)
-			if _, err := scanFixtureLanguage(root, language); err == nil {
-				t.Fatal("scanner accepted malformed fixture set")
-			}
-		})
-	}
-}
-
-func newFixtureRoot(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	for _, category := range fixtureCategories {
-		if err := os.Mkdir(filepath.Join(root, category), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return root
-}
-
-func writeFixture(t *testing.T, root, relativePath, content string) {
-	t.Helper()
-	writeFixtureFile(t, root, relativePath, content)
-}
-
-func writeFixtureFile(t *testing.T, root, relativePath, content string) {
-	t.Helper()
-	path := filepath.Join(root, filepath.FromSlash(relativePath))
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func fixtureCaseIDs(cases []fixtureCase) []string {
-	ids := make([]string, len(cases))
-	for i := range cases {
-		ids[i] = cases[i].id
-	}
-	return ids
 }

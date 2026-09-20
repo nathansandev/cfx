@@ -1,0 +1,5 @@
+table	/cache	
+string	/cache/size	"100"
+string	/host	"example.org"
+table	/logging	
+string	/port	"9090"

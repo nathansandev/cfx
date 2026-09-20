@@ -1,0 +1,8 @@
+[server]
+host = "example.org"
+port: int = 9090
+tags = ["b", "c"]
+
+[logging]
+[cache]
+size = 100
