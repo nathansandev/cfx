@@ -2,6 +2,8 @@ package cfx
 
 import (
 	"errors"
+	"math"
+	"reflect"
 	"testing"
 )
 
@@ -11,20 +13,18 @@ func TestDecodeScalarFields(t *testing.T) {
 		Port    int     `cfx:"port"`
 		Ratio   float64 `cfx:"ratio"`
 		Enabled bool    `cfx:"enabled"`
-		Nothing string  `cfx:"nothing"`
 	}
 	table := Table{
 		"name":    String{S: "hello"},
 		"port":    Int{I: 8080},
 		"ratio":   Float{F: 3.14},
 		"enabled": Bool{B: true},
-		"nothing": Null{},
 	}
 	var config Config
 	if err := New(false).Decode(table, &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.Name != "hello" || config.Port != 8080 || config.Ratio != 3.14 || !config.Enabled || config.Nothing != "" {
+	if config.Name != "hello" || config.Port != 8080 || config.Ratio != 3.14 || !config.Enabled {
 		t.Fatalf("decoded config = %#v", config)
 	}
 }
@@ -212,5 +212,144 @@ func TestDecodeValue(t *testing.T) {
 	var numbers []int
 	if err := DecodeValue(Array{V: []Value{Int{I: 1}, Int{I: 2}}}, &numbers); err != nil || len(numbers) != 2 || numbers[1] != 2 {
 		t.Fatalf("DecodeValue array = %v, err=%v", numbers, err)
+	}
+}
+
+func TestDecodeIntegerToFloatRoundTrip(t *testing.T) {
+	type Config struct {
+		F64 float64 `cfx:"f64"`
+		F32 float32 `cfx:"f32"`
+	}
+	var config Config
+	if err := New(false).Decode(Table{
+		"f64": Int{I: 1 << 53},
+		"f32": Int{I: 1 << 24},
+	}, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.F64 != float64(1<<53) || config.F32 != float32(1<<24) {
+		t.Fatalf("round-trippable integers = %#v", config)
+	}
+}
+
+func TestDecodeLossyIntegerToFloatRejected(t *testing.T) {
+	cases := []struct {
+		name   string
+		value  int64
+		target any
+	}{
+		{name: "float64", value: (1 << 53) + 1, target: &struct {
+			Value float64 `cfx:"value"`
+		}{}},
+		{name: "float32", value: (1 << 24) + 1, target: &struct {
+			Value float32 `cfx:"value"`
+		}{}},
+		{name: "negative float64", value: -((1 << 53) + 1), target: &struct {
+			Value float64 `cfx:"value"`
+		}{}},
+		{name: "max int64", value: math.MaxInt64, target: &struct {
+			Value float64 `cfx:"value"`
+		}{}},
+	}
+	for _, tc := range cases {
+		err := New(false).Decode(Table{"value": Int{I: tc.value}}, tc.target)
+		if err == nil {
+			t.Errorf("%s: expected lossy integer %d to be rejected", tc.name, tc.value)
+		}
+	}
+}
+
+func TestDecodeNonFiniteFloatRejected(t *testing.T) {
+	for _, value := range []Float{
+		{F: math.NaN()},
+		{F: math.Inf(1)},
+		{F: math.Inf(-1)},
+	} {
+		err := New(false).Decode(Table{"value": value}, &struct {
+			Value float64 `cfx:"value"`
+		}{})
+		if err == nil {
+			t.Fatalf("non-finite float %v was accepted", value.F)
+		}
+		var structured *Error
+		if !errors.As(err, &structured) {
+			t.Fatalf("non-finite float error type = %T, want *cfx.Error", err)
+		}
+		if structured.Category != ErrorCategoryNonFiniteFloat {
+			t.Fatalf("non-finite float category = %q, want %q", structured.Category, ErrorCategoryNonFiniteFloat)
+		}
+	}
+	// Interface targets must reject non-finite floats too.
+	if err := New(false).Decode(Table{"value": Float{F: math.NaN()}}, &struct {
+		Value any `cfx:"value"`
+	}{}); err == nil {
+		t.Fatal("expected non-finite float into interface to be rejected")
+	}
+}
+
+func TestDecodeNullToNullableTargets(t *testing.T) {
+	type Config struct {
+		Ptr   *int          `cfx:"ptr"`
+		Map   map[string]int `cfx:"map"`
+		Slice []int         `cfx:"slice"`
+		Any   any           `cfx:"any"`
+	}
+	config := Config{
+		Ptr:   new(int),
+		Map:   map[string]int{"a": 1},
+		Slice: []int{1, 2},
+		Any:   "set",
+	}
+	if err := New(false).Decode(Table{
+		"ptr":   Null{},
+		"map":   Null{},
+		"slice": Null{},
+		"any":   Null{},
+	}, &config); err != nil {
+		t.Fatal(err)
+	}
+	if config.Ptr != nil || config.Map != nil || config.Slice != nil || config.Any != nil {
+		t.Fatalf("nullable targets not set to nil: %#v", config)
+	}
+}
+
+func TestDecodeNullRejectsNonNullableTargets(t *testing.T) {
+	type Inner struct {
+		X int `cfx:"x"`
+	}
+	cases := []struct {
+		name   string
+		target any
+	}{
+		{name: "string", target: &struct {
+			Value string `cfx:"value"`
+		}{Value: "set"}},
+		{name: "int", target: &struct {
+			Value int `cfx:"value"`
+		}{Value: 7}},
+		{name: "float", target: &struct {
+			Value float64 `cfx:"value"`
+		}{Value: 1.5}},
+		{name: "bool", target: &struct {
+			Value bool `cfx:"value"`
+		}{Value: true}},
+		{name: "array", target: &struct {
+			Value [1]int `cfx:"value"`
+		}{Value: [1]int{9}}},
+		{name: "struct", target: &struct {
+			Value Inner `cfx:"value"`
+		}{Value: Inner{X: 3}}},
+	}
+	for _, tc := range cases {
+		err := New(false).Decode(Table{"value": Null{}}, tc.target)
+		if err == nil {
+			t.Errorf("%s: expected null to be rejected", tc.name)
+			continue
+		}
+		// The rejected target must not be zeroed.
+		rv := reflect.ValueOf(tc.target).Elem().Field(0)
+		if rv.IsZero() {
+			t.Errorf("%s: target was zeroed instead of rejected", tc.name)
+		}
 	}
 }

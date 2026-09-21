@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -223,6 +224,278 @@ func TestMarshalRejectsCyclesAndLimits(t *testing.T) {
 			t.Fatalf("output-limit error = %#v", err)
 		}
 	}
+}
+
+func requireMarshalResourceLimit(t *testing.T, err error, wantSubstr string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected resource-limit error")
+	}
+	var structured *Error
+	if !errors.As(err, &structured) || structured.Category != ErrorCategoryResourceLimit {
+		t.Fatalf("error = %#v", err)
+	}
+	if wantSubstr != "" && !strings.Contains(structured.Message, wantSubstr) {
+		t.Fatalf("message %q does not contain %q", structured.Message, wantSubstr)
+	}
+}
+
+func TestMarshalLimitNestingDepth(t *testing.T) {
+	// depth-1 child table is allowed with MaxNestingDepth=1; depth-2 is not.
+	shallow := map[string]any{
+		"child": map[string]any{"leaf": 1},
+	}
+	if _, err := Marshal(shallow, Options{Mode: ModeCfx, MaxNestingDepth: 1}); err != nil {
+		t.Fatalf("depth-1 should succeed: %v", err)
+	}
+	deep := map[string]any{
+		"a": map[string]any{"b": map[string]any{"c": 1}},
+	}
+	_, err := Marshal(deep, Options{Mode: ModeCfx, MaxNestingDepth: 1})
+	requireMarshalResourceLimit(t, err, "nesting depth")
+
+	// Reflection path: nested slices beyond the configured depth.
+	nested := []any{[]any{[]any{1}}}
+	_, err = Marshal(map[string]any{"v": nested}, Options{Mode: ModeCfx, MaxNestingDepth: 2})
+	requireMarshalResourceLimit(t, err, "nesting depth")
+}
+
+func TestMarshalLimitTotalValues(t *testing.T) {
+	_, err := Marshal(map[string]any{"a": 1, "b": 2}, Options{Mode: ModeCfx, MaxTotalValues: 1})
+	requireMarshalResourceLimit(t, err, "total values")
+
+	// Single assignment fits.
+	got, err := Marshal(map[string]any{"a": 1}, Options{Mode: ModeCfx, MaxTotalValues: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "a = 1\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMarshalLimitTableEntries(t *testing.T) {
+	_, err := Marshal(map[string]any{"a": 1, "b": 2}, Options{Mode: ModeCfx, MaxTableEntries: 1})
+	requireMarshalResourceLimit(t, err, "table entries")
+
+	// Section child entry plus two members: parent entry (1) + first member (2) + second (3).
+	_, err = Marshal(
+		map[string]any{"root": map[string]any{"x": 1, "y": 2}},
+		Options{Mode: ModeCfx, MaxTableEntries: 2},
+	)
+	requireMarshalResourceLimit(t, err, "table entries")
+
+	// Inline table members inside an array also charge the global entry counter.
+	_, err = Marshal(
+		map[string]any{"items": []any{map[string]any{"a": 1, "b": 2}}},
+		Options{Mode: ModeCfx, MaxTableEntries: 2},
+	)
+	requireMarshalResourceLimit(t, err, "table entries")
+}
+
+func TestMarshalLimitArrayElements(t *testing.T) {
+	_, err := Marshal(
+		map[string]any{"items": []any{1, 2, 3}},
+		Options{Mode: ModeCfx, MaxArrayElements: 2},
+	)
+	requireMarshalResourceLimit(t, err, "array elements")
+
+	got, err := Marshal(
+		map[string]any{"items": []any{1, 2}},
+		Options{Mode: ModeCfx, MaxArrayElements: 2},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "items = [1, 2]\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMarshalLimitStringBytes(t *testing.T) {
+	_, err := Marshal(
+		map[string]any{"a": "xy"},
+		Options{Mode: ModeCfx, MaxStringBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded string bytes")
+
+	// Global across multiple strings.
+	_, err = Marshal(
+		map[string]any{"a": "x", "b": "y"},
+		Options{Mode: ModeCfx, MaxStringBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded string bytes")
+
+	_, err = Marshal(
+		map[string]any{"name": "ab"},
+		Options{Mode: ModeConf, MaxStringBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded string bytes")
+}
+
+func TestMarshalLimitKeyBytes(t *testing.T) {
+	_, err := Marshal(
+		map[string]any{"ab": 1},
+		Options{Mode: ModeCfx, MaxKeyBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded key bytes")
+
+	_, err = Marshal(
+		map[string]any{"a": 1, "b": 2},
+		Options{Mode: ModeCfx, MaxKeyBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded key bytes")
+
+	_, err = Marshal(
+		map[string]any{"ab": "v"},
+		Options{Mode: ModeIni, MaxKeyBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded key bytes")
+}
+
+func TestMarshalLimitOutputBytesNoSuccessfulOutput(t *testing.T) {
+	data, err := Marshal(
+		map[string]any{"value": "long"},
+		Options{Mode: ModeCfx, MaxOutputBytes: 1},
+	)
+	if data != nil {
+		t.Fatalf("limit failure must not return output, got %q", data)
+	}
+	requireMarshalResourceLimit(t, err, "output exceeds limit")
+
+	// Failure mid-document: first assignment fits in a large budget that still
+	// cannot hold the second line; Marshal must return nil data.
+	data, err = Marshal(
+		map[string]any{"a": 1, "bbbbbbbb": 2},
+		Options{Mode: ModeCfx, MaxOutputBytes: 10},
+	)
+	if data != nil {
+		t.Fatalf("partial output must not be returned, got %q", data)
+	}
+	requireMarshalResourceLimit(t, err, "output exceeds limit")
+
+	data, err = Marshal(
+		map[string]any{"name": "demo"},
+		Options{Mode: ModeConf, MaxOutputBytes: 3},
+	)
+	if data != nil {
+		t.Fatalf("CONF limit failure returned %q", data)
+	}
+	requireMarshalResourceLimit(t, err, "output exceeds limit")
+}
+
+func TestMarshalLimitPrecedence(t *testing.T) {
+	// string bytes before total values at the same assignment.
+	_, err := Marshal(
+		map[string]any{"a": "xy"},
+		Options{Mode: ModeCfx, MaxStringBytes: 1, MaxTotalValues: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded string bytes")
+
+	// total values before table entries when both are exhausted on the next member.
+	// After "a"=1: total=1, entries=1. Next "b"=2 fails total before entry.
+	_, err = Marshal(
+		map[string]any{"a": 1, "b": 2},
+		Options{Mode: ModeCfx, MaxTotalValues: 1, MaxTableEntries: 1},
+	)
+	requireMarshalResourceLimit(t, err, "total values")
+
+	// total values before array-elements when the array value itself cannot be counted.
+	_, err = Marshal(
+		map[string]any{"x": 1, "y": []any{1, 2}},
+		Options{Mode: ModeCfx, MaxTotalValues: 1, MaxArrayElements: 1},
+	)
+	requireMarshalResourceLimit(t, err, "total values")
+
+	// key bytes before string bytes on the same assignment.
+	_, err = Marshal(
+		map[string]any{"ab": "xy"},
+		Options{Mode: ModeCfx, MaxKeyBytes: 1, MaxStringBytes: 1},
+	)
+	requireMarshalResourceLimit(t, err, "decoded key bytes")
+
+	// table entries before array-elements is not a same-op pair for arrays; when an
+	// inline table is full on entries and also oversized as an array sibling, the
+	// first failed applicable check on the failing operation wins.
+	_, err = Marshal(
+		map[string]any{
+			"t": map[string]any{"a": 1, "b": 2},
+		},
+		Options{Mode: ModeCfx, MaxTableEntries: 1, MaxArrayElements: 1},
+	)
+	requireMarshalResourceLimit(t, err, "table entries")
+}
+
+func TestMarshalCanonicalIdempotenceAndRepresentability(t *testing.T) {
+	input := map[string]any{
+		"z": 2,
+		"a": 1,
+		"nested": map[string]any{
+			"flag": true,
+			"list": []any{1, "two", nil},
+		},
+	}
+	first, err := Marshal(input, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Marshal(input, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatalf("not deterministic: %q vs %q", first, second)
+	}
+	doc, err := ParseCST(first, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatalf("canonical output not parseable: %v", err)
+	}
+	again, err := Marshal(doc.Values(), Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, again) {
+		t.Fatalf("not idempotent after parse: %q vs %q", first, again)
+	}
+
+	// Tight but sufficient limits still produce the same canonical bytes.
+	limited, err := Marshal(input, Options{
+		Mode:             ModeCfx,
+		MaxNestingDepth:  8,
+		MaxTotalValues:   32,
+		MaxTableEntries:  32,
+		MaxArrayElements: 32,
+		MaxStringBytes:   1024,
+		MaxKeyBytes:      1024,
+		MaxOutputBytes:   4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, limited) {
+		t.Fatalf("limits changed canonical output: %q vs %q", first, limited)
+	}
+}
+
+func TestMarshalConfIniLimits(t *testing.T) {
+	_, err := Marshal(
+		map[string]any{"a": "1", "b": "2"},
+		Options{Mode: ModeConf, MaxTotalValues: 1},
+	)
+	requireMarshalResourceLimit(t, err, "total values")
+
+	_, err = Marshal(
+		map[string]any{"a": "1", "b": "2"},
+		Options{Mode: ModeIni, MaxTableEntries: 1},
+	)
+	requireMarshalResourceLimit(t, err, "table entries")
+
+	// Section name charges key bytes and a table entry.
+	_, err = Marshal(
+		map[string]any{"sec": map[string]any{"k": "v"}},
+		Options{Mode: ModeConf, MaxKeyBytes: 2},
+	)
+	requireMarshalResourceLimit(t, err, "decoded key bytes")
 }
 
 func TestMarshalFileResolvesModes(t *testing.T) {

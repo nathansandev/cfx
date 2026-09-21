@@ -709,13 +709,16 @@ func (p *cfxParser) parseArray(depth int) (Value, *nodeData, error) {
 		return v, n, nil
 	}
 	for {
-		if int64(len(values)) >= p.d.limits.arrayElements {
-			return nil, nil, p.d.errAt(ErrorCategoryResourceLimit, p.peek().Start,
-				fmt.Sprintf("array elements exceed limit of %d", p.d.limits.arrayElements))
-		}
+		// Parse and account the element first so string/total/table checks run
+		// before array-elements when the same element would violate both
+		// (shared limit-precedence order).
 		value, child, err := p.parseValue(depth)
 		if err != nil {
 			return nil, nil, err
+		}
+		if int64(len(values)) >= p.d.limits.arrayElements {
+			return nil, nil, p.d.errAt(ErrorCategoryResourceLimit, child.start,
+				fmt.Sprintf("array elements exceed limit of %d", p.d.limits.arrayElements))
 		}
 		values = append(values, value)
 		element := p.d.newNode(CSTNodeArrayElement, child.start, child.end, "", "", value)
@@ -796,14 +799,16 @@ func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
 			return nil, nil, p.d.errAtWithFirst(ErrorCategoryDuplicateKey, key.start,
 				fmt.Sprintf("duplicate inline-table key %q", key.text), &first)
 		}
+		// Charge the table entry before insertion so a limit failure does not
+		// leave a member in the semantic table.
+		if err := p.d.accountEntry(key.start); err != nil {
+			return nil, nil, err
+		}
 		keyOffsets[key.text] = key.start
 		table[key.text] = value
 		entry := p.d.newNode(CSTNodeTableEntry, key.start, child.end, "", key.text, value)
 		entry.children = append(entry.children, key.node, child)
 		n.children = append(n.children, entry)
-		if err := p.d.accountEntry(key.start); err != nil {
-			return nil, nil, err
-		}
 		p.skipFullTrivia(n)
 		if p.at(",") {
 			p.take()
@@ -830,23 +835,23 @@ func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
 
 func (p *cfxParser) accountValue(value Value, offset int, depth int) error {
 	_ = depth
+	// Shared precedence: string-bytes, then total-values (table-entries are
+	// charged at the insertion site before the member is stored).
 	if err := p.d.accountString(value, offset); err != nil {
 		return err
 	}
-	p.d.usage.totalValues++
-	if p.d.usage.totalValues > p.d.limits.totalValues {
+	if p.d.usage.totalValues >= p.d.limits.totalValues {
 		return p.d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("total values exceed limit of %d", p.d.limits.totalValues))
 	}
-	if tv, ok := value.(TableValue); ok {
-		_ = tv
-	}
+	p.d.usage.totalValues++
 	return nil
 }
 
 func (p *cfxParser) installAssignment(path []string, locations []keyLocation, value Value, valueNode *nodeData, offset int) error {
 	if len(path) == 0 {
-		return p.d.errAt(ErrorCategoryInvalidEditOperation, offset, "empty assignment path")
+		// Empty paths are a parser/source defect, not an edit-API misuse.
+		return p.d.errAt(ErrorCategoryInvalidKey, offset, "empty assignment path")
 	}
 	parent, err := p.ensureOpenTable(path[:len(path)-1], locations, offset)
 	if err != nil {
@@ -1026,11 +1031,11 @@ func firstValueChild(n *nodeData) *nodeData {
 }
 
 func (p *cfxParser) accountSyntheticTable(offset int) error {
-	p.d.usage.totalValues++
-	if p.d.usage.totalValues > p.d.limits.totalValues {
+	if p.d.usage.totalValues >= p.d.limits.totalValues {
 		return p.d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("total values exceed limit of %d", p.d.limits.totalValues))
 	}
+	p.d.usage.totalValues++
 	return nil
 }
 
@@ -1968,11 +1973,12 @@ func isInlineCommentStart(source []byte, pos int, mode Mode) bool {
 }
 
 func (d *CST) accountKey(key string, offset int) error {
-	d.usage.keyBytes += int64(len([]byte(key)))
-	if d.usage.keyBytes > d.limits.keyBytes {
+	n := int64(len([]byte(key)))
+	if d.usage.keyBytes+n > d.limits.keyBytes {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("decoded key bytes exceed limit of %d", d.limits.keyBytes))
 	}
+	d.usage.keyBytes += n
 	return nil
 }
 
@@ -1981,34 +1987,37 @@ func (d *CST) accountString(value Value, offset int) error {
 	if !ok {
 		return nil
 	}
-	d.usage.stringBytes += int64(len([]byte(s.S)))
-	if d.usage.stringBytes > d.limits.stringBytes {
+	n := int64(len([]byte(s.S)))
+	if d.usage.stringBytes+n > d.limits.stringBytes {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("decoded string bytes exceed limit of %d", d.limits.stringBytes))
 	}
+	d.usage.stringBytes += n
 	return nil
 }
 
 func (d *CST) accountEntry(offset int) error {
-	d.usage.tableEntries++
-	if d.usage.tableEntries > d.limits.tableEntries {
+	// Check before charging so a failed limit never pairs with a successful insert.
+	if d.usage.tableEntries >= d.limits.tableEntries {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
 			"table entries exceed configured limit")
 	}
+	d.usage.tableEntries++
 	return nil
 }
 
 func (d *CST) accountValue(offset int) error {
-	d.usage.totalValues++
-	if d.usage.totalValues > d.limits.totalValues {
+	// CONF/INI assignment: total-values then table-entries, both before insert.
+	if d.usage.totalValues >= d.limits.totalValues {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("total values exceed limit of %d", d.limits.totalValues))
 	}
-	d.usage.tableEntries++
-	if d.usage.tableEntries > d.limits.tableEntries {
+	if d.usage.tableEntries >= d.limits.tableEntries {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
 			fmt.Sprintf("table entries exceed limit of %d", d.limits.tableEntries))
 	}
+	d.usage.totalValues++
+	d.usage.tableEntries++
 	return nil
 }
 
@@ -2043,7 +2052,8 @@ func (d *CST) installLineSection(path []string, offset int) error {
 
 func (d *CST) installLineSemantic(path []string, value Value) error {
 	if len(path) == 0 {
-		return d.errAt(ErrorCategoryInvalidEditOperation, 0, "empty assignment path")
+		// Empty paths are a parser/source defect, not an edit-API misuse.
+		return d.errAt(ErrorCategoryInvalidKey, 0, "empty assignment path")
 	}
 	if d.semantic == nil {
 		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}

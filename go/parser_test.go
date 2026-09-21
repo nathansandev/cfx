@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -211,6 +212,145 @@ func TestParseReaderErrorPreservesCause(t *testing.T) {
 	_, err := ParseCSTReader(errorReader{err: want}, Options{Mode: ModeCfx})
 	if !errors.Is(err, want) {
 		t.Fatalf("ParseCSTReader error = %v, does not wrap %v", err, want)
+	}
+}
+
+func TestParseInlineTableEntryLimit(t *testing.T) {
+	// The inline table value itself is one total-value; each member is one
+	// table-entry charged before insertion. With MaxTableEntries=1 the second
+	// member must fail without accepting the document.
+	_, err := ParseCST([]byte("t = { a = 1, b = 2 }\n"), Options{
+		Mode:            ModeCfx,
+		MaxTableEntries: 1,
+	})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !strings.Contains(structured.Message, "table entries") {
+		t.Fatalf("limit message = %q, want table entries", structured.Message)
+	}
+
+	// Exactly one inline member fits when the top-level assignment is the only
+	// other entry: root key "t" plus inline "a" would be two entries, so a
+	// single-entry budget rejects the root install after a successful inline.
+	_, err = ParseCST([]byte("t = { a = 1 }\n"), Options{
+		Mode:            ModeCfx,
+		MaxTableEntries: 1,
+	})
+	structured = requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !strings.Contains(structured.Message, "table entries") {
+		t.Fatalf("limit message = %q, want table entries", structured.Message)
+	}
+
+	doc, err := ParseCST([]byte("t = { a = 1 }\n"), Options{
+		Mode:            ModeCfx,
+		MaxTableEntries: 2,
+	})
+	if err != nil {
+		t.Fatalf("ParseCST within table-entry budget: %v", err)
+	}
+	table, ok := doc.Values().Root.GetTable("t")
+	if !ok || len(table) != 1 {
+		t.Fatalf("inline table = (%v, %v)", table, ok)
+	}
+}
+
+func TestParseResourceLimitPrecedenceStringTotalTableBeforeArray(t *testing.T) {
+	// Shared order: string-bytes, total-values, table-entries, then array-elements.
+	// Options treats 0 as "use default", so tests use positive ceilings. Each
+	// case makes the next array element violate an earlier dimension and the
+	// per-array budget; the earlier dimension must win.
+	cases := []struct {
+		name    string
+		source  string
+		opts    Options
+		wantMsg string
+	}{
+		{
+			name:   "string-bytes before array-elements",
+			source: "a = [\"x\", \"yy\"]\n",
+			opts: Options{
+				Mode:             ModeCfx,
+				MaxArrayElements: 1,
+				MaxStringBytes:   1,
+			},
+			wantMsg: "string bytes",
+		},
+		{
+			name:   "total-values before array-elements",
+			source: "a = [1, 2]\n",
+			opts: Options{
+				Mode:             ModeCfx,
+				MaxArrayElements: 1,
+				MaxTotalValues:   2,
+			},
+			wantMsg: "total values",
+		},
+		{
+			name:   "table-entries before array-elements",
+			source: "a = [1, { k = 1, m = 2 }]\n",
+			opts: Options{
+				Mode:             ModeCfx,
+				MaxArrayElements: 1,
+				MaxTableEntries:  1,
+			},
+			wantMsg: "table entries",
+		},
+		{
+			name:   "array-elements when earlier dimensions allow",
+			source: "a = [1, 2]\n",
+			opts: Options{
+				Mode:             ModeCfx,
+				MaxArrayElements: 1,
+			},
+			wantMsg: "array elements",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseCST([]byte(tc.source), tc.opts)
+			structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+			if !strings.Contains(structured.Message, tc.wantMsg) {
+				t.Fatalf("limit message = %q, want substring %q", structured.Message, tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestParseEmptyAssignmentPathUsesInvalidKey(t *testing.T) {
+	// Defensive parser paths for an impossible empty semantic path must not
+	// borrow the edit-API category invalid-edit-operation.
+	limits, err := normalizeOptions(Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := &CST{
+		source:   []byte("key = 1\n"),
+		mode:     ModeCfx,
+		limits:   limits,
+		semantic: &Document{Root: make(Table), Assertions: make(map[string]string)},
+	}
+	requireErrorCategory(t, doc.installLineSemantic(nil, String{S: "x"}), ErrorCategoryInvalidKey)
+
+	p := &cfxParser{d: doc}
+	requireErrorCategory(t, p.installAssignment(nil, nil, String{S: "x"}, nil, 0), ErrorCategoryInvalidKey)
+}
+
+func TestParseConfIniAccountBeforeInsert(t *testing.T) {
+	_, err := ParseCST([]byte("a = 1\nb = 2\n"), Options{
+		Mode:           ModeConf,
+		MaxTotalValues: 1,
+	})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !strings.Contains(structured.Message, "total values") {
+		t.Fatalf("CONF limit message = %q, want total values", structured.Message)
+	}
+
+	_, err = ParseCST([]byte("a = 1\nb = 2\n"), Options{
+		Mode:            ModeIni,
+		MaxTableEntries: 1,
+	})
+	structured = requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !strings.Contains(structured.Message, "table entries") {
+		t.Fatalf("INI limit message = %q, want table entries", structured.Message)
 	}
 }
 

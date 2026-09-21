@@ -1,6 +1,8 @@
 package cfx
 
 import (
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -143,5 +145,146 @@ func TestEditRejectsDuplicateAndUnrepresentableOperations(t *testing.T) {
 	}
 	if err := doc.RemoveArrayElement("value", 0); err == nil {
 		t.Fatal("expected non-array removal error")
+	}
+}
+
+func TestEditFormattingHonorsConfiguredLimits(t *testing.T) {
+	const original = "a = 1\n"
+	doc, err := ParseCST([]byte(original), Options{
+		Mode:             ModeCfx,
+		MaxNestingDepth:  1,
+		MaxArrayElements: 2,
+		MaxStringBytes:   4,
+		MaxKeyBytes:      2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nested := Array{V: []Value{Array{V: []Value{Int{I: 1}}}}}
+	if err := doc.InsertAssignment("n", nested); err == nil {
+		t.Fatal("expected nesting-depth resource limit")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	}
+	if got := doc.String(); got != original {
+		t.Fatalf("nesting failure published output: %q", got)
+	}
+
+	tooMany := Array{V: []Value{Int{I: 1}, Int{I: 2}, Int{I: 3}}}
+	if err := doc.InsertAssignment("m", tooMany); err == nil {
+		t.Fatal("expected array-elements resource limit")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	}
+	if got := doc.String(); got != original {
+		t.Fatalf("array failure published output: %q", got)
+	}
+
+	if err := doc.InsertAssignment("s", String{S: "abcde"}); err == nil {
+		t.Fatal("expected string-bytes resource limit")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	}
+	if got := doc.String(); got != original {
+		t.Fatalf("string failure published output: %q", got)
+	}
+
+	if err := doc.InsertAssignment("tool", Int{I: 1}); err == nil {
+		t.Fatal("expected key-bytes resource limit")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	}
+	if got := doc.String(); got != original {
+		t.Fatalf("key failure published output: %q", got)
+	}
+
+	// A single container level remains within MaxNestingDepth=1.
+	// Key budget is 2 decoded bytes total ("a" + "b").
+	if err := doc.InsertAssignment("b", Array{V: []Value{Int{I: 1}, Int{I: 2}}}); err != nil {
+		t.Fatalf("allowed nested value: %v", err)
+	}
+	if got, want := doc.String(), "a = 1\nb = [1, 2]\n"; got != want {
+		t.Fatalf("allowed edit: got %q, want %q", got, want)
+	}
+}
+
+func TestEditOutputLimitFailsAtomically(t *testing.T) {
+	const original = "a = 1\n"
+	doc, err := ParseCST([]byte(original), Options{
+		Mode:           ModeCfx,
+		MaxOutputBytes: int64(len(original)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := doc.String()
+	if err := doc.InsertAssignment("b", Int{I: 2}); err == nil {
+		t.Fatal("expected output-bytes resource limit")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	}
+	if got := doc.String(); got != before {
+		t.Fatalf("output-limit failure published candidate: got %q, want %q", got, before)
+	}
+	if _, err := doc.Lookup("b"); err == nil {
+		t.Fatal("output-limit failure must not install the new assignment")
+	}
+	// Replace that does not grow past the limit still succeeds.
+	if err := doc.ReplaceScalar("a", Int{I: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.String(), "a = 9\n"; got != want {
+		t.Fatalf("in-limit replace: got %q, want %q", got, want)
+	}
+}
+
+func TestRemoveTypeAssertionKeepsInterstitialComments(t *testing.T) {
+	const original = "value /* before */ : /* mid */ string /* after */ = \"x\"\n"
+	doc := mustParseCST(t, original, ModeCfx)
+	if err := doc.RemoveTypeAssertion("value"); err != nil {
+		t.Fatal(err)
+	}
+	got := doc.String()
+	if strings.Contains(got, ":") {
+		t.Fatalf("assertion colon remained: %q", got)
+	}
+	if strings.Contains(got, "string") {
+		t.Fatalf("assertion name remained: %q", got)
+	}
+	if !strings.Contains(got, "/* before */") || !strings.Contains(got, "/* mid */") {
+		t.Fatalf("interstitial comments were dropped: %q", got)
+	}
+	if !strings.Contains(got, "/* after */") {
+		t.Fatalf("trailing block comment after assertion was dropped: %q", got)
+	}
+	if got, ok := doc.Value("value"); !ok || got != (String{S: "x"}) {
+		t.Fatalf("value after assertion removal: %#v (ok=%v)", got, ok)
+	}
+	// No-comment form still collapses cleanly to a single separator space.
+	plain := mustParseCST(t, "port: INT = 8080\n", ModeCfx)
+	if err := plain.RemoveTypeAssertion("port"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := plain.String(), "port = 8080\n"; got != want {
+		t.Fatalf("plain assertion removal: got %q, want %q", got, want)
+	}
+}
+
+func TestEditResourceLimitErrorIsStructured(t *testing.T) {
+	doc, err := ParseCST([]byte("a = 1\n"), Options{Mode: ModeCfx, MaxStringBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = doc.ReplaceScalar("a", String{S: "xy"})
+	var structured *Error
+	if err == nil || !errors.As(err, &structured) {
+		t.Fatalf("error = %v, want structured resource-limit", err)
+	}
+	if structured.Category != ErrorCategoryResourceLimit {
+		t.Fatalf("category = %q, want %q", structured.Category, ErrorCategoryResourceLimit)
+	}
+	if structured.Message == "" {
+		t.Fatal("resource-limit message must be non-empty")
 	}
 }

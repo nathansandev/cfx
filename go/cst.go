@@ -262,19 +262,12 @@ func ParseCSTReader(r io.Reader, opts Options) (*CST, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := readSourceLimited(r, lim.inputBytes)
+	data, exceeded, err := readSourceLimited(r, lim.inputBytes)
 	if err != nil {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Message: "reading input", Cause: err}
 	}
-	if int64(len(data)) > lim.inputBytes {
-		offset := int(lim.inputBytes)
-		if lim.inputBytes > int64(len(data)) {
-			offset = len(data)
-		}
-		p := makePosition(data, offset)
-		return nil, &Error{Category: ErrorCategoryResourceLimit,
-			Offset: p.Offset, OffsetValid: true, Line: p.Line, Column: p.Column,
-			Position: &p, Message: fmt.Sprintf("input exceeds limit of %d bytes", lim.inputBytes)}
+	if exceeded {
+		return nil, inputBytesLimitError(data, "", lim.inputBytes)
 	}
 	return parseCST(data, "", opts)
 }
@@ -295,7 +288,7 @@ func ParseCSTFile(path string, opts Options) (*CST, error) {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Filename: path, Message: "reading file", Cause: err}
 	}
 	lim, _ := normalizeOptions(opts)
-	data, readErr := readSourceLimited(file, lim.inputBytes)
+	data, exceeded, readErr := readSourceLimited(file, lim.inputBytes)
 	closeErr := file.Close()
 	if readErr != nil {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Filename: path, Message: "reading file", Cause: readErr}
@@ -303,16 +296,8 @@ func ParseCSTFile(path string, opts Options) (*CST, error) {
 	if closeErr != nil {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Filename: path, Message: "closing file", Cause: closeErr}
 	}
-	if int64(len(data)) > lim.inputBytes {
-		return nil, &Error{
-			Category: ErrorCategoryResourceLimit,
-			Filename: path,
-			Offset:   int(lim.inputBytes), OffsetValid: true,
-			Line:     lineAt(data, int(lim.inputBytes)),
-			Column:   columnAt(data, int(lim.inputBytes)),
-			Position: &Position{Offset: int(lim.inputBytes), Line: lineAt(data, int(lim.inputBytes)), Column: columnAt(data, int(lim.inputBytes))},
-			Message:  fmt.Sprintf("input exceeds limit of %d bytes", lim.inputBytes),
-		}
+	if exceeded {
+		return nil, inputBytesLimitError(data, path, lim.inputBytes)
 	}
 	return parseCST(data, path, opts)
 }
@@ -667,14 +652,64 @@ func (n *CSTNode) IsValue() bool {
 
 // helper functions ---------------------------------------------------------
 
-func readSourceLimited(r io.Reader, limit int64) ([]byte, error) {
+// readSourceLimited buffers at most limit bytes from r.  When the stream
+// contains more than limit bytes, exceeded is true and the returned buffer
+// still contains only the accepted prefix: the first excluded byte is observed
+// for overflow detection and then discarded.  An accepted UTF-8 BOM is part of
+// the counted input prefix.
+func readSourceLimited(r io.Reader, limit int64) (data []byte, exceeded bool, err error) {
 	if limit < 0 {
-		return nil, fmt.Errorf("negative read limit")
+		return nil, false, fmt.Errorf("negative read limit")
 	}
 	if limit == math.MaxInt64 {
-		return io.ReadAll(r)
+		data, err = io.ReadAll(r)
+		return data, false, err
 	}
-	return io.ReadAll(io.LimitReader(r, limit+1))
+	data, err = io.ReadAll(io.LimitReader(r, limit))
+	if err != nil {
+		return data, false, err
+	}
+	if int64(len(data)) < limit {
+		return data, false, nil
+	}
+	// Prefix is full. Probe one more byte to detect overflow without retaining it.
+	var probe [1]byte
+	n, probeErr := r.Read(probe[:])
+	for n == 0 && probeErr == nil {
+		n, probeErr = r.Read(probe[:])
+	}
+	if n > 0 {
+		return data, true, nil
+	}
+	if probeErr == nil || probeErr == io.EOF {
+		return data, false, nil
+	}
+	return data, false, probeErr
+}
+
+// inputBytesLimitError reports the first excluded input byte.  data is the
+// retained prefix of at most limit bytes and is used only to derive line/column.
+func inputBytesLimitError(data []byte, filename string, limit int64) *Error {
+	offset := int(limit)
+	if offset < 0 {
+		offset = 0
+	}
+	// When the accepted prefix is full, offset equals len(data) and names the
+	// first excluded byte even though that byte was not retained.
+	if offset > len(data) {
+		offset = len(data)
+	}
+	p := makePosition(data, offset)
+	return &Error{
+		Category:    ErrorCategoryResourceLimit,
+		Filename:    filename,
+		Offset:      p.Offset,
+		OffsetValid: true,
+		Line:        p.Line,
+		Column:      p.Column,
+		Position:    &p,
+		Message:     fmt.Sprintf("input exceeds limit of %d bytes", limit),
+	}
 }
 
 func validateConcreteMode(mode Mode) error {

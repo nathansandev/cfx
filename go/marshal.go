@@ -1,6 +1,7 @@
 package cfx
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"os"
@@ -11,18 +12,124 @@ import (
 	"unicode/utf8"
 )
 
-// These limits mirror the parser limits so marshaled output remains readable
-// by the CFX parser.
-const (
-	marshalMaxNestingDepth  = 256
-	marshalMaxArrayElements = 100_000
-)
+// marshalState carries normalized Options limits, semantic usage counters, and
+// the canonical output buffer for one Marshal operation.
+type marshalState struct {
+	limits limits
+	usage  marshalUsage
+	buf    []byte
+}
+
+type marshalUsage struct {
+	totalValues  int64
+	tableEntries int64
+	stringBytes  int64
+	keyBytes     int64
+}
+
+func newMarshalState(lim limits) *marshalState {
+	return &marshalState{limits: lim}
+}
+
+func (s *marshalState) resourceLimit(message string) *Error {
+	return &Error{Category: ErrorCategoryResourceLimit, Message: message}
+}
+
+func (s *marshalState) checkNesting(depth int) error {
+	if int64(depth) > s.limits.nestingDepth {
+		return s.resourceLimit(fmt.Sprintf(
+			"nesting depth exceeds limit of %d",
+			s.limits.nestingDepth,
+		))
+	}
+	return nil
+}
+
+func (s *marshalState) accountKey(key string) error {
+	s.usage.keyBytes += int64(len(key))
+	if s.usage.keyBytes > s.limits.keyBytes {
+		return s.resourceLimit(fmt.Sprintf(
+			"decoded key bytes exceed limit of %d",
+			s.limits.keyBytes,
+		))
+	}
+	return nil
+}
+
+func (s *marshalState) accountString(str string) error {
+	s.usage.stringBytes += int64(len(str))
+	if s.usage.stringBytes > s.limits.stringBytes {
+		return s.resourceLimit(fmt.Sprintf(
+			"decoded string bytes exceed limit of %d",
+			s.limits.stringBytes,
+		))
+	}
+	return nil
+}
+
+func (s *marshalState) accountTotalValue() error {
+	s.usage.totalValues++
+	if s.usage.totalValues > s.limits.totalValues {
+		return s.resourceLimit(fmt.Sprintf(
+			"total values exceed limit of %d",
+			s.limits.totalValues,
+		))
+	}
+	return nil
+}
+
+func (s *marshalState) accountTableEntry() error {
+	s.usage.tableEntries++
+	if s.usage.tableEntries > s.limits.tableEntries {
+		return s.resourceLimit(fmt.Sprintf(
+			"table entries exceed limit of %d",
+			s.limits.tableEntries,
+		))
+	}
+	return nil
+}
+
+func (s *marshalState) checkArrayElements(n int) error {
+	if int64(n) > s.limits.arrayElements {
+		return s.resourceLimit(fmt.Sprintf(
+			"array elements exceed limit of %d",
+			s.limits.arrayElements,
+		))
+	}
+	return nil
+}
+
+// write appends p only after confirming the output-byte limit. A limit failure
+// leaves the buffer unchanged so Marshal never returns successful output.
+func (s *marshalState) write(p []byte) error {
+	if int64(len(s.buf))+int64(len(p)) > s.limits.outputBytes {
+		return s.resourceLimit(fmt.Sprintf(
+			"output exceeds limit of %d bytes",
+			s.limits.outputBytes,
+		))
+	}
+	s.buf = append(s.buf, p...)
+	return nil
+}
+
+func (s *marshalState) writeString(str string) error {
+	return s.write([]byte(str))
+}
+
+func (s *marshalState) writeByte(c byte) error {
+	return s.write([]byte{c})
+}
 
 // Marshal serializes v into canonical configuration text. The target v must
 // be a struct, map, Document, or pointer to one of those; values from a
 // parsed Document (such as doc.Root) are accepted as-is. opts.Mode selects
 // CONF, INI, or CFX. ModeAuto is rejected because a byte slice has no
 // filename. Output is deterministic: keys are emitted in sorted order.
+//
+// Resource limits from opts are normalized and enforced during conversion and
+// canonical emission (nesting, total values, table entries, per-array elements,
+// decoded string/key bytes, and output bytes). Output bytes are checked before
+// each append so a limit failure cannot return successful output.
 func Marshal(v any, opts Options) ([]byte, error) {
 	if err := validateMarshalMode(opts.Mode); err != nil {
 		return nil, err
@@ -31,21 +138,18 @@ func Marshal(v any, opts Options) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, assertions, err := marshalInput(v)
+	state := newMarshalState(limits)
+	root, assertions, err := marshalInput(v, state)
 	if err != nil {
 		return nil, err
 	}
-	data, err := marshalCanonical(root, assertions, opts.Mode)
-	if err != nil {
+	if err := marshalCanonical(root, assertions, opts.Mode, state); err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > limits.outputBytes {
-		return nil, &Error{
-			Category: ErrorCategoryResourceLimit,
-			Message:  fmt.Sprintf("output exceeds limit of %d bytes", limits.outputBytes),
-		}
+	if state.buf == nil {
+		return []byte{}, nil
 	}
-	return data, nil
+	return state.buf, nil
 }
 
 // MarshalFile serializes v and writes it to path. When opts.Mode is ModeAuto,
@@ -99,6 +203,7 @@ type marshalVisitKey struct {
 }
 
 type marshalReflectState struct {
+	limits limits
 	active map[marshalVisitKey]struct{}
 }
 
@@ -114,20 +219,7 @@ func enterMarshalVisit(active map[marshalVisitKey]struct{}, kind reflect.Kind, p
 	return func() { delete(active, key) }, nil
 }
 
-func checkMarshalDepth(depth int) error {
-	if depth > marshalMaxNestingDepth {
-		return &Error{
-			Category: ErrorCategoryResourceLimit,
-			Message: fmt.Sprintf(
-				"nesting exceeds maximum depth of %d",
-				marshalMaxNestingDepth,
-			),
-		}
-	}
-	return nil
-}
-
-func marshalInput(v any) (Table, map[string]string, error) {
+func marshalInput(v any, state *marshalState) (Table, map[string]string, error) {
 	switch value := v.(type) {
 	case Document:
 		return value.Root, copyAssertions(value.Assertions), nil
@@ -138,11 +230,11 @@ func marshalInput(v any) (Table, map[string]string, error) {
 		return value.Root, copyAssertions(value.Assertions), nil
 	}
 
-	value, err := marshalReflectValue(
-		reflect.ValueOf(v),
-		&marshalReflectState{active: make(map[marshalVisitKey]struct{})},
-		0,
-	)
+	reflectState := &marshalReflectState{
+		limits: state.limits,
+		active: make(map[marshalVisitKey]struct{}),
+	}
+	value, err := marshalReflectValue(reflect.ValueOf(v), reflectState, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -169,9 +261,11 @@ func copyAssertions(src map[string]string) map[string]string {
 
 // marshalReflectValue converts a reflected Go value into the root Value
 // model. Root Value implementations pass through unchanged, while ordinary
-// Go values are converted recursively.
+// Go values are converted recursively. Nesting and per-array element limits
+// from Options are enforced here; remaining dimensions are enforced during
+// canonical emission so Document inputs share the same accounting path.
 func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int) (Value, error) {
-	if err := checkMarshalDepth(depth); err != nil {
+	if err := checkReflectNesting(state.limits, depth); err != nil {
 		return nil, err
 	}
 	if !rv.IsValid() {
@@ -222,14 +316,8 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 
 	case reflect.Slice, reflect.Array:
 		n := rv.Len()
-		if n > marshalMaxArrayElements {
-			return nil, &Error{
-				Category: ErrorCategoryResourceLimit,
-				Message: fmt.Sprintf(
-					"array exceeds maximum element count of %d",
-					marshalMaxArrayElements,
-				),
-			}
+		if err := checkReflectArrayElements(state.limits, n); err != nil {
+			return nil, err
 		}
 		var leave func()
 		if rv.Kind() == reflect.Slice && n > 0 {
@@ -288,6 +376,32 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 			Message:  fmt.Sprintf("unsupported type %s", rv.Type()),
 		}
 	}
+}
+
+func checkReflectNesting(lim limits, depth int) error {
+	if int64(depth) > lim.nestingDepth {
+		return &Error{
+			Category: ErrorCategoryResourceLimit,
+			Message: fmt.Sprintf(
+				"nesting depth exceeds limit of %d",
+				lim.nestingDepth,
+			),
+		}
+	}
+	return nil
+}
+
+func checkReflectArrayElements(lim limits, n int) error {
+	if int64(n) > lim.arrayElements {
+		return &Error{
+			Category: ErrorCategoryResourceLimit,
+			Message: fmt.Sprintf(
+				"array elements exceed limit of %d",
+				lim.arrayElements,
+			),
+		}
+	}
+	return nil
 }
 
 // marshalStructToTable maps exported struct fields to table keys. Fields are
@@ -401,22 +515,22 @@ func marshalUnsupported(message string) *Error {
 }
 
 // marshalCanonical is the single language dispatch for semantic encoding.
-func marshalCanonical(root Table, assertions map[string]string, mode Mode) ([]byte, error) {
+func marshalCanonical(root Table, assertions map[string]string, mode Mode, state *marshalState) error {
 	switch mode {
 	case ModeConf:
 		if len(assertions) != 0 {
-			return nil, marshalUnsupported("CONF cannot represent CFX type assertions")
+			return marshalUnsupported("CONF cannot represent CFX type assertions")
 		}
-		return marshalCONF(root)
+		return marshalCONF(root, state)
 	case ModeIni:
 		if len(assertions) != 0 {
-			return nil, marshalUnsupported("INI cannot represent CFX type assertions")
+			return marshalUnsupported("INI cannot represent CFX type assertions")
 		}
-		return marshalINI(root)
+		return marshalINI(root, state)
 	case ModeCfx:
-		return marshalCFX(root, assertions)
+		return marshalCFX(root, assertions, state)
 	default:
-		return nil, &Error{
+		return &Error{
 			Category: ErrorCategoryInvalidMode,
 			Message:  fmt.Sprintf("invalid mode %d", mode),
 		}
@@ -425,60 +539,100 @@ func marshalCanonical(root Table, assertions map[string]string, mode Mode) ([]by
 
 type marshalLineFormatter func(Value) (string, error)
 
-func marshalCONF(root Table) ([]byte, error) {
-	return marshalLineDocument(root, formatCanonicalCONFValue, "CONF")
+func marshalCONF(root Table, state *marshalState) error {
+	return marshalLineDocument(root, formatCanonicalCONFValue, "CONF", state)
 }
 
-func marshalINI(root Table) ([]byte, error) {
-	return marshalLineDocument(root, formatCanonicalINIValue, "INI")
+func marshalINI(root Table, state *marshalState) error {
+	return marshalLineDocument(root, formatCanonicalINIValue, "INI", state)
 }
 
-func marshalLineDocument(root Table, formatValue marshalLineFormatter, language string) ([]byte, error) {
-	rootBlock, err := marshalLineBlock(root, "", formatValue, language)
+func marshalLineDocument(
+	root Table,
+	formatValue marshalLineFormatter,
+	language string,
+	state *marshalState,
+) error {
+	// Build each block as lines, account limits while formatting, then emit
+	// with output-byte checks so block separators cannot bypass the limit.
+	type block struct {
+		lines []string
+	}
+	blocks := make([]block, 0, len(root)+1)
+
+	rootLines, err := marshalLineBlockLines(root, "", formatValue, language, state)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	blocks := make([]string, 0, len(root)+1)
-	if rootBlock != "" {
-		blocks = append(blocks, rootBlock)
+	if len(rootLines) > 0 {
+		blocks = append(blocks, block{lines: rootLines})
 	}
+
 	_, sectionKeys, _, sections, err := marshalTableEntries(root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, key := range sectionKeys {
 		if err := validateLineKey(key, language); err != nil {
-			return nil, err
+			return err
 		}
-		block, err := marshalLineBlock(
+		// Section tables are structural in CONF/INI: charge the root entry and
+		// decoded section name, but not a total-value node for the table itself.
+		if err := state.accountKey(key); err != nil {
+			return err
+		}
+		if err := state.accountTableEntry(); err != nil {
+			return err
+		}
+		sectionLines, err := marshalLineBlockLines(
 			sections[key],
 			"["+key+"]",
 			formatValue,
 			language,
+			state,
 		)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		blocks = append(blocks, block)
+		blocks = append(blocks, block{lines: sectionLines})
 	}
+
 	if len(blocks) == 0 {
-		return []byte{}, nil
+		return nil
 	}
-	return []byte(strings.Join(blocks, "\n\n") + "\n"), nil
+	for i, blk := range blocks {
+		if i > 0 {
+			if err := state.writeString("\n\n"); err != nil {
+				return err
+			}
+		}
+		for j, line := range blk.lines {
+			if j > 0 {
+				if err := state.writeByte('\n'); err != nil {
+					return err
+				}
+			}
+			if err := state.writeString(line); err != nil {
+				return err
+			}
+		}
+	}
+	return state.writeByte('\n')
 }
 
-func marshalLineBlock(
+func marshalLineBlockLines(
 	tbl Table,
 	header string,
 	formatValue marshalLineFormatter,
 	language string,
-) (string, error) {
+	state *marshalState,
+) ([]string, error) {
 	scalarKeys, tableKeys, scalars, _, err := marshalTableEntries(tbl)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if header != "" && len(tableKeys) != 0 {
-		return "", marshalUnsupported(
+		return nil, marshalUnsupported(
 			fmt.Sprintf("%s does not support nested sections", language),
 		)
 	}
@@ -488,11 +642,27 @@ func marshalLineBlock(
 	}
 	for _, key := range scalarKeys {
 		if err := validateLineKey(key, language); err != nil {
-			return "", err
+			return nil, err
 		}
 		text, err := formatValue(scalars[key])
 		if err != nil {
-			return "", err
+			return nil, err
+		}
+		// First-failed-dimension order: key bytes, string bytes, total values,
+		// table entries (output checked when the assembled document is written).
+		if err := state.accountKey(key); err != nil {
+			return nil, err
+		}
+		if str, ok := mustMarshalString(scalars[key]); ok {
+			if err := state.accountString(str); err != nil {
+				return nil, err
+			}
+		}
+		if err := state.accountTotalValue(); err != nil {
+			return nil, err
+		}
+		if err := state.accountTableEntry(); err != nil {
+			return nil, err
 		}
 		if text == "" {
 			lines = append(lines, key+" =")
@@ -500,7 +670,19 @@ func marshalLineBlock(
 			lines = append(lines, key+" = "+text)
 		}
 	}
-	return strings.Join(lines, "\n"), nil
+	return lines, nil
+}
+
+func mustMarshalString(value Value) (string, bool) {
+	normalized, err := normalizeMarshalValue(value)
+	if err != nil {
+		return "", false
+	}
+	s, ok := normalized.(String)
+	if !ok {
+		return "", false
+	}
+	return s.S, true
 }
 
 func validateLineKey(key, language string) error {
@@ -604,36 +786,34 @@ func quoteCanonicalINI(s string) string {
 }
 
 type cfxMarshalWriter struct {
-	b          strings.Builder
+	state      *marshalState
 	assertions map[string]string
 	used       map[string]bool
 	active     map[marshalVisitKey]struct{}
 }
 
-func marshalCFX(root Table, assertions map[string]string) ([]byte, error) {
+func marshalCFX(root Table, assertions map[string]string, state *marshalState) error {
 	writer := &cfxMarshalWriter{
+		state:      state,
 		assertions: assertions,
 		used:       make(map[string]bool),
 		active:     make(map[marshalVisitKey]struct{}),
 	}
 	if err := writer.emitTable(root, nil); err != nil {
-		return nil, err
+		return err
 	}
 	for path := range assertions {
 		if !writer.used[path] {
-			return nil, marshalUnsupported(
+			return marshalUnsupported(
 				fmt.Sprintf("type assertion %q is not attached to an assignment", path),
 			)
 		}
 	}
-	if writer.b.Len() == 0 {
-		return []byte{}, nil
-	}
-	return []byte(writer.b.String()), nil
+	return nil
 }
 
 func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
-	if err := checkMarshalDepth(len(path)); err != nil {
+	if err := w.state.checkNesting(len(path)); err != nil {
 		return err
 	}
 	leave, err := enterMarshalVisit(
@@ -652,7 +832,9 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 	}
 	if len(path) == 0 {
 		if len(scalarKeys) > 0 {
-			w.beginBlock()
+			if err := w.beginBlock(); err != nil {
+				return err
+			}
 			for _, key := range scalarKeys {
 				if err := w.writeAssignment(nil, key, scalars[key]); err != nil {
 					return err
@@ -664,10 +846,18 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 		if err != nil {
 			return err
 		}
-		w.beginBlock()
-		w.b.WriteByte('[')
-		w.b.WriteString(header)
-		w.b.WriteString("]\n")
+		if err := w.beginBlock(); err != nil {
+			return err
+		}
+		if err := w.state.writeByte('['); err != nil {
+			return err
+		}
+		if err := w.state.writeString(header); err != nil {
+			return err
+		}
+		if err := w.state.writeString("]\n"); err != nil {
+			return err
+		}
 		for _, key := range scalarKeys {
 			if err := w.writeAssignment(path, key, scalars[key]); err != nil {
 				return err
@@ -677,6 +867,20 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 
 	for _, key := range tableKeys {
 		childPath := append(append([]string(nil), path...), key)
+		// Open/path-created child tables count as values and as parent entries.
+		// First-failed order: nesting, key bytes, total values, table entries.
+		if err := w.state.checkNesting(len(childPath)); err != nil {
+			return err
+		}
+		if err := w.state.accountKey(key); err != nil {
+			return err
+		}
+		if err := w.state.accountTotalValue(); err != nil {
+			return err
+		}
+		if err := w.state.accountTableEntry(); err != nil {
+			return err
+		}
 		if err := w.emitTable(tables[key], childPath); err != nil {
 			return err
 		}
@@ -684,10 +888,11 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 	return nil
 }
 
-func (w *cfxMarshalWriter) beginBlock() {
-	if w.b.Len() > 0 && !strings.HasSuffix(w.b.String(), "\n\n") {
-		w.b.WriteByte('\n')
+func (w *cfxMarshalWriter) beginBlock() error {
+	if len(w.state.buf) > 0 && !bytes.HasSuffix(w.state.buf, []byte("\n\n")) {
+		return w.state.writeByte('\n')
 	}
+	return nil
 }
 
 func (w *cfxMarshalWriter) formatSection(path []string) (string, error) {
@@ -720,15 +925,31 @@ func (w *cfxMarshalWriter) writeAssignment(path []string, key string, value Valu
 	if assertion != "" {
 		formattedKey += ":" + assertion
 	}
+
+	// Shared first-failed-dimension order for this assignment operation:
+	// key bytes, then value dimensions (string/total/table/array), then the
+	// table entry for this member, then output bytes on write.
+	if err := w.state.accountKey(key); err != nil {
+		return err
+	}
 	text, err := w.formatValue(normalized, len(path))
 	if err != nil {
 		return err
 	}
-	w.b.WriteString(formattedKey)
-	w.b.WriteString(" = ")
-	w.b.WriteString(text)
-	w.b.WriteByte('\n')
-	return nil
+	if err := w.state.accountTableEntry(); err != nil {
+		return err
+	}
+
+	if err := w.state.writeString(formattedKey); err != nil {
+		return err
+	}
+	if err := w.state.writeString(" = "); err != nil {
+		return err
+	}
+	if err := w.state.writeString(text); err != nil {
+		return err
+	}
+	return w.state.writeByte('\n')
 }
 
 func (w *cfxMarshalWriter) takeAssertion(path string, value Value) (string, error) {
@@ -753,7 +974,7 @@ func (w *cfxMarshalWriter) takeAssertion(path string, value Value) (string, erro
 }
 
 func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
-	if err := checkMarshalDepth(depth); err != nil {
+	if err := w.state.checkNesting(depth); err != nil {
 		return "", err
 	}
 	normalized, err := normalizeMarshalValue(value)
@@ -765,39 +986,56 @@ func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
 		if !utf8.ValidString(v.S) {
 			return "", marshalUnsupported("CFX string contains invalid UTF-8")
 		}
+		// string bytes before total values
+		if err := w.state.accountString(v.S); err != nil {
+			return "", err
+		}
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
 		if strings.ContainsRune(v.S, '\n') {
 			return quoteCanonicalCFXMultiline(v.S), nil
 		}
 		return quoteCanonicalCFXBasic(v.S), nil
 
 	case Int:
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
 		return strconv.FormatInt(v.I, 10), nil
 
 	case Float:
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
 		return formatCanonicalFloat(v.F)
 
 	case Bool:
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
 		if v.B {
 			return "true", nil
 		}
 		return "false", nil
 
 	case Null:
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
 		return "null", nil
 
 	case Array:
 		nextDepth := depth + 1
-		if err := checkMarshalDepth(nextDepth); err != nil {
+		if err := w.state.checkNesting(nextDepth); err != nil {
 			return "", err
 		}
-		if len(v.V) > marshalMaxArrayElements {
-			return "", &Error{
-				Category: ErrorCategoryResourceLimit,
-				Message: fmt.Sprintf(
-					"array exceeds maximum element count of %d",
-					marshalMaxArrayElements,
-				),
-			}
+		// total values before array-elements
+		if err := w.state.accountTotalValue(); err != nil {
+			return "", err
+		}
+		if err := w.state.checkArrayElements(len(v.V)); err != nil {
+			return "", err
 		}
 		if len(v.V) > 0 {
 			leave, err := enterMarshalVisit(
@@ -821,7 +1059,10 @@ func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
 
 	case TableValue:
 		nextDepth := depth + 1
-		if err := checkMarshalDepth(nextDepth); err != nil {
+		if err := w.state.checkNesting(nextDepth); err != nil {
+			return "", err
+		}
+		if err := w.state.accountTotalValue(); err != nil {
 			return "", err
 		}
 		if len(v.T) == 0 {
@@ -843,8 +1084,15 @@ func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			// inline member: key, value dimensions, table entry
+			if err := w.state.accountKey(key); err != nil {
+				return "", err
+			}
 			child, err := w.formatValue(v.T[key], nextDepth)
 			if err != nil {
+				return "", err
+			}
+			if err := w.state.accountTableEntry(); err != nil {
 				return "", err
 			}
 			parts = append(parts, formattedKey+" = "+child)

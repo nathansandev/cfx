@@ -2,6 +2,7 @@ package cfx
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 )
@@ -133,6 +134,23 @@ func (d *Decoder) decodeTableToMap(tbl Table, dst reflect.Value, depth int) erro
 
 // decodeValue decodes a single CFX value into a reflect.Value.
 func (d *Decoder) decodeValue(val Value, dst reflect.Value, depth int) error {
+	// Null decodes only into nullable targets: pointers, interfaces, maps, and
+	// slices are set to nil; any other target is rejected. This runs before
+	// the interface shortcut so an interface target receives nil rather than a
+	// Null{} value, and before the pointer branch so a pointer is not allocated.
+	if _, ok := val.(Null); ok {
+		return d.decodeNull(dst)
+	}
+
+	// Reject manually constructed non-finite floats before the interface
+	// shortcut so that interface targets fail too.
+	if fv, ok := val.(Float); ok && (math.IsNaN(fv.F) || math.IsInf(fv.F, 0)) {
+		return &Error{
+			Category: ErrorCategoryNonFiniteFloat,
+			Message:  fmt.Sprintf("decode: non-finite float %g cannot be decoded", fv.F),
+		}
+	}
+
 	// Handle interface{} targets.
 	if dst.Kind() == reflect.Interface {
 		return setAssignable(dst, val)
@@ -155,8 +173,6 @@ func (d *Decoder) decodeValue(val Value, dst reflect.Value, depth int) error {
 		return d.decodeFloat(v.F, dst)
 	case Bool:
 		return d.decodeBool(v.B, dst)
-	case Null:
-		return d.decodeNull(dst)
 	case Array:
 		return d.decodeArray(v.V, dst, depth+1)
 	case TableValue:
@@ -196,10 +212,22 @@ func (d *Decoder) decodeInt(n int64, dst reflect.Value) error {
 		}
 		dst.SetUint(uint64(n))
 	case reflect.Float32, reflect.Float64:
-		if dst.OverflowFloat(float64(n)) {
+		f := float64(n)
+		if dst.OverflowFloat(f) {
 			return decodeErrorf("decode: integer %d overflows %s", n, dst.Type())
 		}
-		dst.SetFloat(float64(n))
+		// The stored value is narrowed to the target's precision, so the
+		// round-trip check uses the value that will actually be stored.
+		if dst.Kind() == reflect.Float32 {
+			f = float64(float32(n))
+		}
+		// Accept only when the stored float is finite and exactly
+		// round-trippable to the original integer. The range guard avoids
+		// implementation-dependent float-to-int conversion at the int64 edge.
+		if f >= math.MaxInt64 || f < math.MinInt64 || int64(f) != n {
+			return decodeErrorf("decode: integer %d is not exactly representable as %s", n, dst.Type())
+		}
+		dst.SetFloat(f)
 	case reflect.Interface:
 		return setAssignable(dst, n)
 	default:
@@ -209,7 +237,14 @@ func (d *Decoder) decodeInt(n int64, dst reflect.Value) error {
 }
 
 // decodeFloat decodes a float value into a target field with overflow checks.
+// Non-finite floats are rejected even when constructed manually.
 func (d *Decoder) decodeFloat(f float64, dst reflect.Value) error {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return &Error{
+			Category: ErrorCategoryNonFiniteFloat,
+			Message:  fmt.Sprintf("decode: non-finite float %g cannot be decoded", f),
+		}
+	}
 	switch dst.Kind() {
 	case reflect.Float32, reflect.Float64:
 		if dst.OverflowFloat(f) {
@@ -237,21 +272,12 @@ func (d *Decoder) decodeBool(b bool, dst reflect.Value) error {
 	return nil
 }
 
-// decodeNull sets the target to its zero value or nil.
+// decodeNull sets nullable targets (pointer, interface, map, slice) to nil.
+// Non-nullable targets are rejected; null is never filled with a scalar zero.
 func (d *Decoder) decodeNull(dst reflect.Value) error {
 	switch dst.Kind() {
 	case reflect.Ptr, reflect.Interface, reflect.Map, reflect.Slice:
 		dst.Set(reflect.Zero(dst.Type()))
-	case reflect.String:
-		dst.SetString("")
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		dst.SetInt(0)
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		dst.SetUint(0)
-	case reflect.Float32, reflect.Float64:
-		dst.SetFloat(0)
-	case reflect.Bool:
-		dst.SetBool(false)
 	default:
 		return decodeErrorf("decode: cannot decode null into %s", dst.Kind())
 	}

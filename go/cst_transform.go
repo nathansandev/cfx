@@ -1,6 +1,7 @@
 package cfx
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -49,10 +50,10 @@ func (d *CST) ReplaceScalarPath(parts []string, value any) error {
 		d.mu.RUnlock()
 		return nil
 	}
-	text, err := formatReplacementValue(d.mode, d.source[st.valueStart:st.valueEnd], v)
+	text, err := formatReplacementValue(d.mode, d.source[st.valueStart:st.valueEnd], v, d.limits)
 	if err != nil {
 		d.mu.RUnlock()
-		return d.invalidEditCause("scalar is not representable in this language", err)
+		return d.formatEditError("scalar is not representable in this language", err)
 	}
 	start, end := st.valueStart, st.valueEnd
 	if d.mode == ModeConf && strings.HasPrefix(text, "#") {
@@ -104,10 +105,10 @@ func (d *CST) InsertAssignmentPath(parts []string, value any) error {
 			return d.invalidEdit(fmt.Sprintf("section %q does not exist", parts[0]))
 		}
 	}
-	text, err := formatEditValue(d.mode, v)
+	text, err := formatEditValue(d.mode, v, d.limits)
 	if err != nil {
 		d.mu.RUnlock()
-		return d.invalidEditCause("assignment value is not representable", err)
+		return d.formatEditError("assignment value is not representable", err)
 	}
 	sectionPath := []string(nil)
 	assignmentPath := append([]string(nil), parts...)
@@ -126,10 +127,10 @@ func (d *CST) InsertAssignmentPath(parts []string, value any) error {
 		d.mu.RUnlock()
 		return d.invalidEdit("assignment path has no leaf")
 	}
-	lhs, err := formatAssignmentPath(d.mode, assignmentPath)
+	lhs, err := formatAssignmentPath(d.mode, assignmentPath, d.limits)
 	if err != nil {
 		d.mu.RUnlock()
-		return d.invalidEditCause("assignment key is not representable", err)
+		return d.formatEditError("assignment key is not representable", err)
 	}
 	position := d.insertionPoint(sectionPath)
 	indent := d.insertionIndent(sectionPath)
@@ -206,10 +207,10 @@ func (d *CST) CreateSectionPath(parts []string) error {
 			return d.invalidEdit("section targets a closed inline table")
 		}
 	}
-	name, err := formatSectionPath(d.mode, parts)
+	name, err := formatSectionPath(d.mode, parts, d.limits)
 	if err != nil {
 		d.mu.RUnlock()
-		return d.invalidEditCause("section name is not representable", err)
+		return d.formatEditError("section name is not representable", err)
 	}
 	position := len(d.source)
 	newline := d.newlineLocked()
@@ -295,10 +296,10 @@ func (d *CST) AppendArrayElementPath(parts []string, value any) error {
 		d.mu.RUnlock()
 		return d.invalidEdit("selected value is not an array")
 	}
-	text, err := formatEditValue(d.mode, v)
+	text, err := formatEditValue(d.mode, v, d.limits)
 	if err != nil {
 		d.mu.RUnlock()
-		return d.invalidEditCause("array element is not representable", err)
+		return d.formatEditError("array element is not representable", err)
 	}
 	closeStart := arrayNode.end - 1
 	if closeStart < arrayNode.start || closeStart >= len(d.source) {
@@ -508,8 +509,72 @@ func (d *CST) RemoveTypeAssertionPath(parts []string) error {
 		start = st.assertionNameStart
 	}
 	end := st.assertionEnd
+	if end < start {
+		end = st.assertionNameEnd
+	}
+	// Drop only assertion syntax (':' and the type name). Unrelated
+	// interstitial block comments and their surrounding whitespace stay.
+	text := assertionRemovalKeepText(d.source, d.tokens, start, end, st.assertionNameStart, st.assertionNameEnd)
 	d.mu.RUnlock()
-	return d.applyEditAt(revision, sourceReplacement{start: start, end: end})
+	return d.applyEditAt(revision, sourceReplacement{start: start, end: end, text: text})
+}
+
+// assertionRemovalKeepText returns the slice of [start,end) with assertion
+// syntax removed. Block comments inside the span are retained; the colon and
+// assertion name are not.
+func assertionRemovalKeepText(source []byte, tokens []CSTToken, start, end, nameStart, nameEnd int) string {
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		end = start
+	}
+	if end > len(source) {
+		end = len(source)
+	}
+	if start == end {
+		return ""
+	}
+	var b strings.Builder
+	cursor := start
+	for i := range tokens {
+		tok := &tokens[i]
+		if tok.End <= start || tok.Start >= end {
+			continue
+		}
+		if tok.Start < start || tok.End > end {
+			continue
+		}
+		switch {
+		case tok.Kind == CSTTokenComment:
+			if cursor < tok.End {
+				b.Write(source[cursor:tok.End])
+			}
+			cursor = tok.End
+		case isAssertionSyntaxToken(tok, nameStart, nameEnd):
+			// Omit the token and any deferred whitespace before it.
+			cursor = tok.End
+		case tok.Kind == CSTTokenWhitespace:
+			// Whitespace is kept only when a later retained comment writes
+			// through it from cursor.
+		default:
+			if cursor < tok.End {
+				b.Write(source[cursor:tok.End])
+			}
+			cursor = tok.End
+		}
+	}
+	return b.String()
+}
+
+func isAssertionSyntaxToken(tok *CSTToken, nameStart, nameEnd int) bool {
+	if tok == nil {
+		return false
+	}
+	if tok.Kind == CSTTokenPunctuation && tok.Text == ":" {
+		return true
+	}
+	return nameStart >= 0 && tok.Start == nameStart && tok.End == nameEnd
 }
 
 func (d *CST) invalidEdit(message string) error {
@@ -518,6 +583,25 @@ func (d *CST) invalidEdit(message string) error {
 
 func (d *CST) invalidEditCause(message string, cause error) error {
 	return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.Filename(), Message: message, Cause: cause}
+}
+
+// formatEditError maps formatter failures. Resource-limit errors stay in the
+// resource-limit category so callers can distinguish them from representability
+// problems; other failures remain invalid-edit-operation.
+func (d *CST) formatEditError(message string, cause error) error {
+	var structured *Error
+	if errors.As(cause, &structured) && structured.Category == ErrorCategoryResourceLimit {
+		out := *structured
+		if out.Filename == "" && d != nil {
+			out.Filename = d.Filename()
+		}
+		return &out
+	}
+	return d.invalidEditCause(message, cause)
+}
+
+func resourceLimitError(message string) error {
+	return &Error{Category: ErrorCategoryResourceLimit, Message: message}
 }
 
 func declarationRemovalEnd(d *CST, st *statement) int {
@@ -589,8 +673,23 @@ func (d *CST) applyEditLocked(replacements ...sourceReplacement) error {
 	if sourceBytesEqual(result, d.source) {
 		return nil
 	}
+	// Fail resource limits on the candidate before parse adoption publishes
+	// any new source. Output is checked first so a too-large candidate never
+	// becomes visible through a successful edit.
+	if int64(len(result)) > d.limits.outputBytes {
+		return &Error{Category: ErrorCategoryResourceLimit, Filename: d.filename,
+			Message: fmt.Sprintf("edited output exceeds limit of %d bytes", d.limits.outputBytes)}
+	}
 	candidate, err := parseCST(result, d.filename, d.opts)
 	if err != nil {
+		var structured *Error
+		if errors.As(err, &structured) && structured.Category == ErrorCategoryResourceLimit {
+			out := *structured
+			if out.Filename == "" {
+				out.Filename = d.filename
+			}
+			return &out
+		}
 		// A deliberate operation has its own stable category.  Retain the
 		// parser failure as Cause so callers can inspect its exact position.
 		return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.filename,
@@ -916,39 +1015,62 @@ func isScalarValue(value Value) bool {
 	}
 }
 
-func formatEditValue(mode Mode, value Value) (string, error) {
+func formatEditValue(mode Mode, value Value, lim limits) (string, error) {
 	switch mode {
 	case ModeConf:
-		return formatConfValue(value)
+		return formatConfValue(value, lim)
 	case ModeIni:
-		return formatINIValue(value)
+		return formatINIValue(value, lim)
 	case ModeCfx:
-		return formatCFXValue(value, 0, make(map[sourceVisitKey]bool))
+		return formatCFXValue(value, 0, make(map[sourceVisitKey]bool), lim)
 	default:
 		return "", fmt.Errorf("invalid syntax mode")
 	}
 }
 
-func formatReplacementValue(mode Mode, oldSource []byte, value Value) (string, error) {
+func formatReplacementValue(mode Mode, oldSource []byte, value Value, lim limits) (string, error) {
 	if mode == ModeIni {
-		if _, ok := value.(String); ok && len(oldSource) > 0 && oldSource[0] == '"' {
-			return quoteINI(value.(String).S), nil
+		if stringValue, ok := value.(String); ok && len(oldSource) > 0 && oldSource[0] == '"' {
+			if err := checkEditStringBytes(stringValue.S, lim); err != nil {
+				return "", err
+			}
+			return quoteINI(stringValue.S), nil
 		}
 	}
 	if mode == ModeCfx {
 		if stringValue, ok := value.(String); ok {
 			if strings.HasPrefix(string(oldSource), `"""`) {
+				if err := checkEditStringBytes(stringValue.S, lim); err != nil {
+					return "", err
+				}
 				return quoteCFXMultiline(stringValue.S), nil
 			}
 		}
 	}
-	return formatEditValue(mode, value)
+	return formatEditValue(mode, value, lim)
 }
 
-func formatConfValue(value Value) (string, error) {
+func checkEditStringBytes(s string, lim limits) error {
+	if int64(len(s)) > lim.stringBytes {
+		return resourceLimitError(fmt.Sprintf("decoded string bytes exceed limit of %d", lim.stringBytes))
+	}
+	return nil
+}
+
+func checkEditKeyBytes(key string, lim limits) error {
+	if int64(len(key)) > lim.keyBytes {
+		return resourceLimitError(fmt.Sprintf("decoded key bytes exceed limit of %d", lim.keyBytes))
+	}
+	return nil
+}
+
+func formatConfValue(value Value, lim limits) (string, error) {
 	s, ok := value.(String)
 	if !ok {
 		return "", fmt.Errorf("CONF assignments must be strings")
+	}
+	if err := checkEditStringBytes(s.S, lim); err != nil {
+		return "", err
 	}
 	if strings.Trim(s.S, " \t") != s.S || strings.ContainsAny(s.S, "\r\n") || containsControl(s.S) {
 		return "", fmt.Errorf("CONF raw value cannot preserve edge whitespace, line endings, or controls")
@@ -964,10 +1086,13 @@ func formatConfValue(value Value) (string, error) {
 	return s.S, nil
 }
 
-func formatINIValue(value Value) (string, error) {
+func formatINIValue(value Value, lim limits) (string, error) {
 	s, ok := value.(String)
 	if !ok {
 		return "", fmt.Errorf("INI assignments must be strings")
+	}
+	if err := checkEditStringBytes(s.S, lim); err != nil {
+		return "", err
 	}
 	if s.S == "" {
 		return "", nil
@@ -1015,12 +1140,12 @@ func quoteINI(s string) string {
 	return b.String()
 }
 
-func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool) (string, error) {
-	if depth > 256 {
-		return "", fmt.Errorf("CFX value nesting exceeds 256")
-	}
+func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool, lim limits) (string, error) {
 	switch v := value.(type) {
 	case String:
+		if err := checkEditStringBytes(v.S, lim); err != nil {
+			return "", err
+		}
 		if strings.ContainsAny(v.S, "\r\n") {
 			return quoteCFXMultiline(v.S), nil
 		}
@@ -1044,6 +1169,13 @@ func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool) (str
 	case Null:
 		return "null", nil
 	case Array:
+		nest := depth + 1
+		if int64(nest) > lim.nestingDepth {
+			return "", resourceLimitError(fmt.Sprintf("nesting depth exceeds limit of %d", lim.nestingDepth))
+		}
+		if int64(len(v.V)) > lim.arrayElements {
+			return "", resourceLimitError(fmt.Sprintf("array elements exceed limit of %d", lim.arrayElements))
+		}
 		key := sourceVisitKey{kind: reflect.Slice, ptr: reflect.ValueOf(v.V).Pointer()}
 		if key.ptr != 0 {
 			if active[key] {
@@ -1054,7 +1186,7 @@ func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool) (str
 		}
 		parts := make([]string, len(v.V))
 		for i, child := range v.V {
-			text, err := formatCFXValue(child, depth+1, active)
+			text, err := formatCFXValue(child, nest, active, lim)
 			if err != nil {
 				return "", err
 			}
@@ -1062,6 +1194,10 @@ func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool) (str
 		}
 		return "[" + strings.Join(parts, ", ") + "]", nil
 	case TableValue:
+		nest := depth + 1
+		if int64(nest) > lim.nestingDepth {
+			return "", resourceLimitError(fmt.Sprintf("nesting depth exceeds limit of %d", lim.nestingDepth))
+		}
 		key := sourceVisitKey{kind: reflect.Map, ptr: reflect.ValueOf(v.T).Pointer()}
 		if key.ptr != 0 {
 			if active[key] {
@@ -1077,11 +1213,11 @@ func formatCFXValue(value Value, depth int, active map[sourceVisitKey]bool) (str
 		sort.Strings(keys)
 		parts := make([]string, 0, len(keys))
 		for _, k := range keys {
-			keyText, err := formatCFXKey(k)
+			keyText, err := formatCFXKey(k, lim)
 			if err != nil {
 				return "", err
 			}
-			valueText, err := formatCFXValue(v.T[k], depth+1, active)
+			valueText, err := formatCFXValue(v.T[k], nest, active, lim)
 			if err != nil {
 				return "", err
 			}
@@ -1152,7 +1288,10 @@ func quoteCFXMultiline(s string) string {
 	return b.String()
 }
 
-func formatCFXKey(key string) (string, error) {
+func formatCFXKey(key string, lim limits) (string, error) {
+	if err := checkEditKeyBytes(key, lim); err != nil {
+		return "", err
+	}
 	if validBareKey(key) {
 		return key, nil
 	}
@@ -1162,15 +1301,18 @@ func formatCFXKey(key string) (string, error) {
 	return quoteCFXBasic(key), nil
 }
 
-func formatAssignmentPath(mode Mode, parts []string) (string, error) {
+func formatAssignmentPath(mode Mode, parts []string, lim limits) (string, error) {
 	if len(parts) == 0 {
 		return "", fmt.Errorf("empty path")
 	}
 	result := make([]string, len(parts))
 	for i, part := range parts {
+		if err := checkEditKeyBytes(part, lim); err != nil {
+			return "", err
+		}
 		if mode == ModeCfx {
 			var err error
-			result[i], err = formatCFXKey(part)
+			result[i], err = formatCFXKey(part, lim)
 			if err != nil {
 				return "", err
 			}
@@ -1184,11 +1326,11 @@ func formatAssignmentPath(mode Mode, parts []string) (string, error) {
 	return strings.Join(result, "."), nil
 }
 
-func formatSectionPath(mode Mode, parts []string) (string, error) {
+func formatSectionPath(mode Mode, parts []string, lim limits) (string, error) {
 	if mode != ModeCfx && len(parts) != 1 {
 		return "", fmt.Errorf("section path has too many components")
 	}
-	return formatAssignmentPath(mode, parts)
+	return formatAssignmentPath(mode, parts, lim)
 }
 
 func validBareKey(key string) bool {

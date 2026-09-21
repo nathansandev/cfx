@@ -251,3 +251,243 @@ func TestParseCSTReportsValidationPosition(t *testing.T) {
 		t.Fatalf("positioned error = %#v", structured)
 	}
 }
+
+// limitProbeReader delivers src while counting bytes read.  It fails if the
+// implementation pulls more than maxRead bytes (limit + one overflow probe).
+type limitProbeReader struct {
+	data    []byte
+	offset  int
+	readN   int
+	maxRead int
+}
+
+func (r *limitProbeReader) Read(p []byte) (int, error) {
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.offset:])
+	if r.maxRead > 0 && r.readN+n > r.maxRead {
+		allowed := r.maxRead - r.readN
+		if allowed < 0 {
+			allowed = 0
+		}
+		n = allowed
+		r.offset += n
+		r.readN += n
+		return n, errors.New("over-read beyond overflow probe")
+	}
+	r.offset += n
+	r.readN += n
+	if r.offset >= len(r.data) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func TestReadSourceLimitedDoesNotRetainOverflowByte(t *testing.T) {
+	const limit = 4
+	src := []byte("abcdefgh")
+	probe := &limitProbeReader{data: src, maxRead: limit + 1}
+	data, exceeded, err := readSourceLimited(probe, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exceeded {
+		t.Fatal("expected overflow detection")
+	}
+	if len(data) != limit || string(data) != "abcd" {
+		t.Fatalf("retained prefix = %q (len %d), want exactly %d accepted bytes", data, len(data), limit)
+	}
+	// Overflow byte must not appear in the buffered source.
+	if bytes.Contains(data, []byte("e")) {
+		t.Fatalf("overflow byte retained in buffer: %q", data)
+	}
+	if probe.readN != limit+1 {
+		t.Fatalf("bytes read = %d, want %d (accepted prefix + one discarded probe)", probe.readN, limit+1)
+	}
+}
+
+func TestReadSourceLimitedExactLimitNoOverflow(t *testing.T) {
+	src := []byte("abcd")
+	probe := &limitProbeReader{data: src, maxRead: 4}
+	data, exceeded, err := readSourceLimited(probe, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exceeded {
+		t.Fatal("exact-sized input must not report overflow")
+	}
+	if string(data) != "abcd" {
+		t.Fatalf("data = %q", data)
+	}
+	if probe.readN != 4 {
+		t.Fatalf("bytes read = %d, want 4", probe.readN)
+	}
+}
+
+func TestReadSourceLimitedEmptyAndShort(t *testing.T) {
+	data, exceeded, err := readSourceLimited(bytes.NewReader(nil), 8)
+	if err != nil || exceeded || len(data) != 0 {
+		t.Fatalf("empty: data=%q exceeded=%v err=%v", data, exceeded, err)
+	}
+	data, exceeded, err = readSourceLimited(bytes.NewReader([]byte("ab")), 8)
+	if err != nil || exceeded || string(data) != "ab" {
+		t.Fatalf("short: data=%q exceeded=%v err=%v", data, exceeded, err)
+	}
+}
+
+func TestReadSourceLimitedProbeReadError(t *testing.T) {
+	want := errors.New("probe failed")
+	r := io.MultiReader(bytes.NewReader([]byte("abcd")), errorReader{err: want})
+	data, exceeded, err := readSourceLimited(r, 4)
+	if !errors.Is(err, want) {
+		t.Fatalf("err = %v, want %v", err, want)
+	}
+	if exceeded {
+		t.Fatal("probe I/O failure must not be reported as overflow")
+	}
+	if string(data) != "abcd" {
+		t.Fatalf("prefix = %q", data)
+	}
+}
+
+func TestParseCSTReaderInputLimitPositionAndRetention(t *testing.T) {
+	src := []byte("key = 1\n")
+	probe := &limitProbeReader{data: src, maxRead: 2}
+	_, err := ParseCSTReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 1})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !structured.OffsetValid || structured.Offset != 1 || structured.Line != 1 || structured.Column != 2 {
+		t.Fatalf("limit error = %#v", structured)
+	}
+	if structured.Position == nil || structured.Position.Offset != 1 {
+		t.Fatalf("Position = %#v", structured.Position)
+	}
+	if probe.readN != 2 {
+		t.Fatalf("bytes read = %d, want 2", probe.readN)
+	}
+}
+
+func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
+	bom := []byte{0xef, 0xbb, 0xbf}
+	// BOM alone fits a 3-byte limit.
+	doc, err := ParseCSTReader(bytes.NewReader(bom), Options{Mode: ModeCfx, MaxInputBytes: 3})
+	if err != nil {
+		t.Fatalf("BOM-only within limit: %v", err)
+	}
+	if got := doc.Source(); !bytes.Equal(got, bom) {
+		t.Fatalf("source = %v", got)
+	}
+
+	// BOM counts: three BOM bytes fill the limit, so the next scalar is excluded at offset 3.
+	withScalar := append(append([]byte(nil), bom...), 'k', 'e', 'y', ' ', '=', ' ', '1', '\n'...)
+	probe := &limitProbeReader{data: withScalar, maxRead: 4}
+	_, err = ParseCSTReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 3})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !structured.OffsetValid || structured.Offset != 3 || structured.Line != 1 || structured.Column != 1 {
+		t.Fatalf("BOM boundary limit error = %#v", structured)
+	}
+	if probe.readN != 4 {
+		t.Fatalf("BOM boundary bytes read = %d, want 4", probe.readN)
+	}
+
+	// Limit inside the BOM rejects at the first excluded BOM byte.  An incomplete
+	// BOM prefix is not treated as an accepted BOM for column accounting.
+	_, err = ParseCSTReader(bytes.NewReader(withScalar), Options{Mode: ModeCfx, MaxInputBytes: 2})
+	structured = requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !structured.OffsetValid || structured.Offset != 2 || structured.Line != 1 || structured.Column != 3 {
+		t.Fatalf("mid-BOM limit error = %#v", structured)
+	}
+
+	// BOM plus body succeeds when the limit includes every input byte.
+	okInput := append(append([]byte(nil), bom...), []byte("x = 1\n")...)
+	doc, err = ParseCSTReader(bytes.NewReader(okInput), Options{Mode: ModeCfx, MaxInputBytes: int64(len(okInput))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(doc.Source(), okInput) {
+		t.Fatalf("BOM+body source = %v", doc.Source())
+	}
+}
+
+func TestParseCSTFileInputLimitDoesNotRetainOverflow(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "too-large.cfx")
+	content := []byte("key = \"value\"\n")
+	if err := os.WriteFile(path, content, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ParseCSTFile(path, Options{Mode: ModeAuto, MaxInputBytes: 1})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if structured.Filename != path {
+		t.Fatalf("filename = %q, want %q", structured.Filename, path)
+	}
+	if !structured.OffsetValid || structured.Offset != 1 || structured.Line != 1 || structured.Column != 2 {
+		t.Fatalf("file limit error = %#v", structured)
+	}
+
+	// Exact file size succeeds.
+	exact := filepath.Join(dir, "exact.cfx")
+	body := []byte("a = 1\n")
+	if err := os.WriteFile(exact, body, 0644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := ParseCSTFile(exact, Options{Mode: ModeCfx, MaxInputBytes: int64(len(body))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(doc.Source(), body) {
+		t.Fatalf("exact file source = %q", doc.Source())
+	}
+}
+
+func TestParseCSTReaderNilAndChunkedIO(t *testing.T) {
+	if _, err := ParseCSTReader(nil, Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("expected nil reader failure")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryIOFailure)
+	}
+
+	// Chunked delivery still enforces the limit without retaining overflow.
+	chunked := &chunkedReader{data: []byte("name = demo\n"), chunk: 3}
+	_, err := ParseCSTReader(chunked, Options{Mode: ModeConf, MaxInputBytes: 5})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if structured.Offset != 5 {
+		t.Fatalf("chunked limit offset = %d, want 5", structured.Offset)
+	}
+
+	doc, err := ParseCSTReader(&chunkedReader{data: []byte("name = demo\n"), chunk: 2}, Options{Mode: ModeConf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(doc.Source()) != "name = demo\n" {
+		t.Fatalf("chunked source = %q", doc.Source())
+	}
+}
+
+type chunkedReader struct {
+	data   []byte
+	offset int
+	chunk  int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if r.offset >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := r.chunk
+	if n <= 0 {
+		n = 1
+	}
+	if n > len(p) {
+		n = len(p)
+	}
+	if r.offset+n > len(r.data) {
+		n = len(r.data) - r.offset
+	}
+	copy(p, r.data[r.offset:r.offset+n])
+	r.offset += n
+	if r.offset >= len(r.data) {
+		return n, io.EOF
+	}
+	return n, nil
+}
