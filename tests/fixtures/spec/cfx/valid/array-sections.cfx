@@ -1,0 +1,10 @@
+[[products]]
+name: STRING = "Hammer"
+price = 10
+[products.details]
+sku = "HAM"
+---
+name = "Nail"
+price = 5
+[products.details]
+sku = "NAIL"

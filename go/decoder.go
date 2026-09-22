@@ -1,6 +1,7 @@
 package cfx
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -342,7 +343,12 @@ func decodeErrorf(format string, args ...any) *Error {
 }
 
 func wrapDecodeError(cause error, format string, args ...any) *Error {
-	return &Error{Message: fmt.Sprintf(format, args...), Cause: cause}
+	wrapped := &Error{Message: fmt.Sprintf(format, args...), Cause: cause}
+	var structured *Error
+	if errors.As(cause, &structured) {
+		wrapped.Category = structured.Category
+	}
+	return wrapped
 }
 
 func setAssignable(dst reflect.Value, src any) error {

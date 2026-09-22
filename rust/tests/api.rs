@@ -101,3 +101,19 @@ fn borrowed_values_cannot_be_detached_from_their_owner_typewise() {
     let name = borrowed_name(&document);
     assert_eq!(name, "owned");
 }
+
+#[test]
+fn cfx_array_sections_use_indexed_lookup_and_canonical_blocks() {
+    let document = parse_cfx(
+        b"[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        document.lookup("products[1].name").unwrap().as_str(),
+        Some("Nail")
+    );
+    assert_eq!(
+        document.canonical().unwrap(),
+        b"[[products]]\nname = \"Hammer\"\n\n---\nname = \"Nail\"\n"
+    );
+}

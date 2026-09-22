@@ -14,6 +14,8 @@ func FuzzLexer(f *testing.F) {
 	f.Add([]byte("# comment\nvalue = { nested = true }\n"))
 	f.Add([]byte("\xef\xbb\xbfvalue = [1, 2,]\r\n"))
 	f.Add([]byte("text = \"line\\nvalue\"\n"))
+	f.Add([]byte("[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n"))
+	f.Add([]byte("--- = 5\n---- = 5\n---abc = 5\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		doc, err := cfx.ParseCST(data, cfx.Options{Mode: cfx.ModeCfx})
@@ -50,6 +52,7 @@ func FuzzParser(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("name = value\n[server]\nport = 8080\n"))
 	f.Add([]byte("name = \"value\"\nitems = [1, { enabled = true }]\n"))
+	f.Add([]byte("[[servers]]\nname: STRING = \"one\"\n[servers.tls]\ncert = \"a\"\n---\nname = \"two\"\n"))
 	f.Add([]byte("; comment\nname = \"value\"\n"))
 	f.Add([]byte("[server.tls\n"))
 
@@ -80,6 +83,7 @@ func FuzzMarshalRoundTrip(f *testing.F) {
 	f.Add([]byte("[server]\nport = 8080\nitems = [1, 2, true]\n"))
 	f.Add([]byte("value: INT = 1\n"))
 	f.Add([]byte(""))
+	f.Add([]byte("[[products]]\nname: STRING = \"Hammer\"\n---\nname = \"Nail\"\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		doc, err := cfx.ParseCST(data, cfx.Options{Mode: cfx.ModeCfx})

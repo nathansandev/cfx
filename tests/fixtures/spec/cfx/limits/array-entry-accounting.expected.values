@@ -1,0 +1,5 @@
+array	/products	
+table	/products/0	
+string	/products/0/name	"Hammer"
+table	/products/1	
+string	/products/1/name	"Nail"

@@ -115,6 +115,25 @@ func TestLexCFXCommentsAndNumbers(t *testing.T) {
 	}
 }
 
+func TestLexCFXArraySeparatorUsesExactBareScan(t *testing.T) {
+	tokens := nonTriviaTokens(lexCFX([]byte("---\n---- = 1\n---abc = 2\n"), "test.cfx"))
+	if tokens[0].Kind != CSTTokenPunctuation || tokens[0].Text != "---" {
+		t.Fatalf("separator token = %#v", tokens[0])
+	}
+	for _, token := range tokens {
+		if token.Text == "----" || token.Text == "---abc" {
+			if token.Kind != CSTTokenBareKey {
+				t.Fatalf("hyphen key token %q = %s", token.Text, token.Kind)
+			}
+		}
+	}
+	conf := nonTriviaTokens(lexLineSyntax([]byte("--- = value\n"), ModeConf, "test.conf"))
+	ini := nonTriviaTokens(lexLineSyntax([]byte("--- = value\n"), ModeIni, "test.ini"))
+	if len(conf) == 0 || len(ini) == 0 || conf[0].Kind != CSTTokenPunctuation || ini[0].Kind != CSTTokenPunctuation {
+		t.Fatalf("line-language hyphen punctuation changed: CONF=%#v INI=%#v", conf, ini)
+	}
+}
+
 func TestLexPositionsAndBOM(t *testing.T) {
 	source := append([]byte{0xef, 0xbb, 0xbf}, []byte("é = 1\r\nb = 2")...)
 	tokens := lexCFX(source, "test.cfx")

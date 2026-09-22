@@ -132,5 +132,62 @@ int main() {
   auto asserted_out = asserted.value().render();
   assert(asserted_out);
   assert(asserted_out.value() == "count = 3\nname: string = \"x\"\n");
+
+  const char* array_source =
+      "[[products]]\n"
+      "name: STRING = \"Hammer\"\n"
+      "price = 10\n"
+      "[products.details]\n"
+      "sku = \"HAM\"\n"
+      "---\n"
+      "name = \"Nail\"\n"
+      "price = 5\n";
+  auto arrays = parse_syntax(array_source, cfx_options);
+  assert(arrays);
+  auto products = arrays.value().values().lookup("products");
+  assert(products.valid() && products.kind() == value_kind::array && products.size() == 2);
+  assert(arrays.value().values().lookup("products[0].name").string_value() == "Hammer");
+  assert(arrays.value().values().lookup("products[1].name").string_value() == "Nail");
+  assert(arrays.value().values().assertion("products[0].name") == "string");
+  assert(arrays.value().lookup("products[0].name").valid());
+
+  auto nested_arrays = parse_document("values = [[1], [2]]\n", cfx_options);
+  assert(nested_arrays);
+  assert(nested_arrays.value().lookup("values[0][0]").as_int64().value() == 1);
+  auto hyphen_keys = parse_document("---- = 5\n---abc = 6\n", cfx_options);
+  assert(hyphen_keys);
+  assert(hyphen_keys.value().lookup("----").as_int64().value() == 5);
+  auto quoted_separator_key = parse_document("\"---\" = 5\n", cfx_options);
+  assert(quoted_separator_key);
+  auto quoted_separator_output = encode(quoted_separator_key.value(), cfx_options);
+  assert(quoted_separator_output && quoted_separator_output.value() == "\"---\" = 5\n");
+  auto misplaced_separator = parse_document("---\n", cfx_options);
+  assert(!misplaced_separator &&
+         misplaced_separator.error_value().category == error_category::unexpected_token);
+
+  auto canonical_arrays = parse_document(
+      "z = 1\n[[products]]\nprice = 10\nname = \"Hammer\"\n---\nname = \"Nail\"\nprice = 5\n",
+      cfx_options);
+  assert(canonical_arrays);
+  auto canonical_array_output = encode(canonical_arrays.value(), cfx_options);
+  assert(canonical_array_output);
+  assert(canonical_array_output.value() ==
+         "z = 1\n\n[[products]]\nname = \"Hammer\"\nprice = 10\n\n---\nname = \"Nail\"\nprice = 5\n");
+
+  auto array_edits = parse_syntax(
+      "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n",
+      cfx_options);
+  assert(array_edits);
+  assert(array_edits.value().append_array_entry("products", value::table({})));
+  assert(array_edits.value().remove_array_entry("products", 1));
+  auto array_edit_output = array_edits.value().render();
+  assert(array_edit_output);
+  assert(array_edit_output.value() == "[[products]]\nname = \"Hammer\"\n---\n");
+
+  options array_limit = cfx_options;
+  array_limit.max_array_elements = 1;
+  auto limited_entries = parse_document(
+      "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", array_limit);
+  assert(!limited_entries && limited_entries.error_value().category == error_category::resource_limit);
   return 0;
 }

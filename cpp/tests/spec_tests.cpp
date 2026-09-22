@@ -2,7 +2,6 @@
 #include "cfx/parser.hpp"
 
 #include <algorithm>
-#include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -63,6 +62,20 @@ bool parse_size(std::string_view text, std::size_t& output) {
     output = output * 10 + static_cast<std::size_t>(c - '0');
   }
   return true;
+}
+
+std::string dotted_path(const std::vector<std::string>& parts) {
+  std::string result;
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    std::size_t index{};
+    if (i > 0 && parse_size(parts[i], index)) {
+      result += "[" + std::to_string(index) + "]";
+    } else {
+      if (!result.empty()) result.push_back('.');
+      result += parts[i];
+    }
+  }
+  return result;
 }
 
 result<value> fixture_literal(std::string_view kind, std::string_view literal) {
@@ -141,12 +154,7 @@ result<document> expected_values(const fs::path& path) {
     std::getline(fields, literal);
     const auto components = split_pointer(pointer);
     if (kind == "assertion") {
-      std::string assertion_path;
-      for (const auto& component : components) {
-        if (!assertion_path.empty()) assertion_path += '.';
-        assertion_path += component;
-      }
-      expected.set_assertion(std::move(assertion_path), literal);
+      expected.set_assertion(dotted_path(components), literal);
       continue;
     }
     auto item = fixture_literal(kind, literal);
@@ -181,7 +189,7 @@ bool matches_error(const error& actual, const fs::path& expected_path) {
   return !first.has_value() || actual.first_position == first;
 }
 
-void apply_changes(syntax_document& document, const fs::path& path) {
+bool apply_changes(syntax_document& document, const fs::path& path) {
   std::istringstream lines(read_bytes(path));
   std::string line;
   while (std::getline(lines, line)) {
@@ -191,70 +199,92 @@ void apply_changes(syntax_document& document, const fs::path& path) {
     std::getline(fields, pointer, '\t');
     std::getline(fields, kind, '\t');
     std::getline(fields, literal, '\t');
-    const auto dotted = [&] { auto parts = split_pointer(pointer); std::string result; for (const auto& part : parts) { if (!result.empty()) result += '.'; result += part; } return result; }();
+    const auto dotted = [&] {
+      return dotted_path(split_pointer(pointer));
+    }();
     auto item = fixture_literal(kind, literal);
-    if (operation == "replace-scalar") assert(item && document.replace_scalar(dotted, item.value()));
-    else if (operation == "insert-assignment") assert(item && document.insert_assignment(dotted, item.value()));
-    else if (operation == "remove-assignment") assert(document.remove_assignment(dotted));
-    else if (operation == "create-table") assert(document.create_table(dotted));
-    else if (operation == "remove-table") assert(document.remove_table(dotted));
-    else if (operation == "append-array") assert(item && document.append_array(dotted, item.value()));
-    else if (operation == "remove-array-element") { std::size_t array_index{}; assert(parse_size(kind, array_index) && document.remove_array_element(dotted, array_index)); }
-    else if (operation == "set-assertion") assert(document.set_assertion(dotted, kind));
-    else if (operation == "remove-assertion") assert(document.remove_assertion(dotted));
+    if (operation == "replace-scalar") {
+      if (!item || !document.replace_scalar(dotted, item.value())) return false;
+    } else if (operation == "insert-assignment") {
+      if (!item || !document.insert_assignment(dotted, item.value())) return false;
+    } else if (operation == "remove-assignment") {
+      if (!document.remove_assignment(dotted)) return false;
+    } else if (operation == "create-table") {
+      if (!document.create_table(dotted)) return false;
+    } else if (operation == "remove-table") {
+      if (!document.remove_table(dotted)) return false;
+    } else if (operation == "append-array") {
+      if (!item || !document.append_array(dotted, item.value())) return false;
+    } else if (operation == "append-array-entry") {
+      if (!item || !document.append_array_entry(dotted, item.value())) return false;
+    } else if (operation == "remove-array-element") {
+      std::size_t array_index{};
+      if (!parse_size(kind, array_index) || !document.remove_array_element(dotted, array_index)) return false;
+    } else if (operation == "remove-array-entry") {
+      std::size_t array_index{};
+      if (!parse_size(kind, array_index) || !document.remove_array_entry(dotted, array_index)) return false;
+    } else if (operation == "set-assertion") {
+      if (!document.set_assertion(dotted, kind)) return false;
+    } else if (operation == "remove-assertion") {
+      if (!document.remove_assertion(dotted)) return false;
+    } else {
+      return false;
+    }
   }
+  return true;
 }
 
-void check_case(const language_info& language, const fs::path& category,
+bool check_case(const language_info& language, const fs::path& category,
                 const fs::path& source) {
   const auto stem = source.stem().string();
-  const auto base = category / stem;
-  options opts; opts.language = language.selected;
+  options opts;
+  opts.language = language.selected;
   const auto limits = category / (stem + ".limits");
   if (fs::exists(limits)) {
     std::istringstream settings(read_bytes(limits));
     std::string line;
     while (std::getline(settings, line)) {
-      const auto equal = line.find('='); if (equal == std::string::npos) continue;
-      std::size_t number{}; parse_size(line.substr(equal + 1), number);
-       const auto dimension = line.substr(0, equal);
-       if (dimension == "input-bytes") opts.max_input_bytes = static_cast<std::int64_t>(number);
-       else if (dimension == "nesting-depth") opts.max_nesting_depth = static_cast<std::int64_t>(number);
-       else if (dimension == "total-values") opts.max_total_values = static_cast<std::int64_t>(number);
-       else if (dimension == "table-entries") opts.max_table_entries = static_cast<std::int64_t>(number);
-       else if (dimension == "array-elements") opts.max_array_elements = static_cast<std::int64_t>(number);
-       else if (dimension == "string-bytes") opts.max_string_bytes = static_cast<std::int64_t>(number);
-       else if (dimension == "key-bytes") opts.max_key_bytes = static_cast<std::int64_t>(number);
-       else if (dimension == "retained-comment-bytes") opts.max_retained_comment_bytes = static_cast<std::int64_t>(number);
-       else if (dimension == "output-bytes") opts.max_output_bytes = static_cast<std::int64_t>(number);
+      const auto equal = line.find('=');
+      if (equal == std::string::npos) continue;
+      std::size_t number{};
+      parse_size(line.substr(equal + 1), number);
+      const auto dimension = line.substr(0, equal);
+      if (dimension == "input-bytes") opts.max_input_bytes = static_cast<std::int64_t>(number);
+      else if (dimension == "nesting-depth") opts.max_nesting_depth = static_cast<std::int64_t>(number);
+      else if (dimension == "total-values") opts.max_total_values = static_cast<std::int64_t>(number);
+      else if (dimension == "table-entries") opts.max_table_entries = static_cast<std::int64_t>(number);
+      else if (dimension == "array-elements") opts.max_array_elements = static_cast<std::int64_t>(number);
+      else if (dimension == "string-bytes") opts.max_string_bytes = static_cast<std::int64_t>(number);
+      else if (dimension == "key-bytes") opts.max_key_bytes = static_cast<std::int64_t>(number);
+      else if (dimension == "retained-comment-bytes") opts.max_retained_comment_bytes = static_cast<std::int64_t>(number);
+      else if (dimension == "output-bytes") opts.max_output_bytes = static_cast<std::int64_t>(number);
     }
   }
   const auto data = read_bytes(source);
   auto parsed = parse_syntax(data, opts);
   const auto expected_error_path = category / (stem + ".expected.error");
   if (fs::exists(expected_error_path)) {
-    assert(!parsed);
-    assert(matches_error(parsed.error_value(), expected_error_path));
-    return;
+    return !parsed && matches_error(parsed.error_value(), expected_error_path);
   }
-  assert(parsed);
+  if (!parsed) return false;
   auto document = std::move(parsed.value());
   const auto expected_values_path = category / (stem + ".expected.values");
   if (fs::exists(expected_values_path) && !fs::exists(category / (stem + ".changes"))) {
     auto expected = expected_values(expected_values_path);
-    assert(expected && document.values().equal(expected.value()));
+    if (!expected || !document.values().equal(expected.value())) return false;
   }
   const auto expected_output_path = category / (stem + ".expected.output");
   if (fs::exists(expected_output_path)) {
     const auto changes = category / (stem + ".changes");
-    if (fs::exists(changes)) apply_changes(document, changes);
-     auto output = category.filename() == "canonical" ? encode(document.values(), opts) : document.render();
-    assert(output && output.value() == read_bytes(expected_output_path));
+    if (fs::exists(changes) && !apply_changes(document, changes)) return false;
+    auto output = category.filename() == "canonical" ? encode(document.values(), opts) : document.render();
+    if (!output || output.value() != read_bytes(expected_output_path)) return false;
     if (fs::exists(expected_values_path)) {
       auto expected = expected_values(expected_values_path);
-      assert(expected && document.values().equal(expected.value()));
+      if (!expected || !document.values().equal(expected.value())) return false;
     }
   }
+  return true;
 }
 
 }  // namespace
@@ -264,14 +294,36 @@ int main() {
   const std::vector<language_info> languages = {{"conf", ".conf", mode::conf},
                                                 {"ini", ".ini", mode::ini},
                                                 {"cfx", ".cfx", mode::cfx}};
+  int failures = 0;
   for (const auto& language : languages) {
     for (const std::string category_name : {"valid", "invalid", "canonical", "lossless", "limits"}) {
       const auto category = root / language.name / category_name;
+      std::error_code ec;
+      if (!fs::is_directory(category, ec)) {
+        std::cerr << "CFX_DISCOVERY failed " << language.name << '/' << category_name
+                  << ": missing or unreadable category directory\n";
+        failures += 1;
+        continue;
+      }
+      std::vector<fs::path> sources;
       for (const auto& entry : fs::directory_iterator(category)) {
-        if (entry.path().extension() == language.extension) check_case(language, category, entry.path());
+        if (!entry.is_regular_file()) continue;
+        if (entry.path().extension() == language.extension) sources.push_back(entry.path());
+      }
+      std::sort(sources.begin(), sources.end());
+      for (const auto& source : sources) {
+        const auto stem = source.stem().string();
+        const auto case_id = language.name + "/" + category_name + "/" + stem;
+        const bool okay = check_case(language, category, source);
+        std::cout << "CFX_CASE " << case_id << (okay ? " passed\n" : " failed\n");
+        if (!okay) {
+          std::cerr << "CFX_CASE " << case_id << " failed\n";
+          failures += 1;
+        }
       }
     }
   }
+  if (failures != 0) return 1;
   std::cout << "cfx C++ spec tests passed\n";
   return 0;
 }

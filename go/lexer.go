@@ -203,11 +203,18 @@ func lexCFX(source []byte, filename string) []CSTToken {
 			pos = scanCFXBareToken(source, pos)
 			text := string(source[start:pos])
 			kind = CSTTokenBareKey
+			if text == "---" {
+				kind = CSTTokenPunctuation
+			}
 			switch text {
 			case "true", "false":
-				kind = CSTTokenBoolean
+				if kind == CSTTokenBareKey {
+					kind = CSTTokenBoolean
+				}
 			case "null":
-				kind = CSTTokenNull
+				if kind == CSTTokenBareKey {
+					kind = CSTTokenNull
+				}
 			}
 		case isCFXPunctuation(b):
 			pos++

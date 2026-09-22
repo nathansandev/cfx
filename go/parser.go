@@ -86,9 +86,17 @@ type cfxParser struct {
 	index  int
 
 	currentSection []string
+	openArrays     map[string]bool
+	arrayScope     *cfxArrayScope
 	// closed records semantic tables introduced by inline-table values.
 	// Tables introduced by sections and dotted assignments remain open.
 	closed map[string]bool
+}
+
+type cfxArrayScope struct {
+	base      []string
+	entryPath []string
+	index     int
 }
 
 type parsedKey struct {
@@ -106,7 +114,7 @@ type keyLocation struct {
 
 func (d *CST) parseCFX() error {
 	d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
-	p := &cfxParser{d: d, tokens: d.tokens, closed: make(map[string]bool)}
+	p := &cfxParser{d: d, tokens: d.tokens, closed: make(map[string]bool), openArrays: make(map[string]bool)}
 	if p.peek().Kind == CSTTokenBOM {
 		p.take()
 	}
@@ -121,7 +129,13 @@ func (d *CST) parseCFX() error {
 		case CSTTokenPunctuation:
 			switch tok.Text {
 			case "[":
-				err = p.parseSection()
+				if p.isArraySectionStart() {
+					err = p.parseArraySection()
+				} else {
+					err = p.parseSection()
+				}
+			case "---":
+				err = p.parseArraySeparator()
 			case ".", "+":
 				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
 			default:
@@ -227,6 +241,132 @@ func (p *cfxParser) skipInlineTrivia(parent *nodeData) error {
 	}
 }
 
+func (p *cfxParser) isArraySectionStart() bool {
+	if !p.at("[") || p.index+1 >= len(p.tokens) {
+		return false
+	}
+	next := p.tokens[p.index+1]
+	return next.Kind == CSTTokenPunctuation && next.Text == "["
+}
+
+func (p *cfxParser) parseArraySection() error {
+	first := p.take()
+	second := p.take()
+	start := lineStartAt(p.d.source, first.Start)
+	sectionNode := p.d.newNode(CSTNodeArraySection, start, second.End, "", "", nil)
+	if err := p.skipInlineTrivia(sectionNode); err != nil {
+		return err
+	}
+	path, pathNode, err := p.parsePath(nil)
+	if err != nil {
+		return err
+	}
+	locations := keyLocations(pathNode)
+	if err := p.checkPathDepth(path, locations, pathNode.start); err != nil {
+		return err
+	}
+	if err := p.accountPathKeys(pathNode); err != nil {
+		return err
+	}
+	if err := p.skipInlineTrivia(nil); err != nil {
+		return err
+	}
+	if !p.at("]") {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ']]' to close array section")
+	}
+	p.take()
+	if err := p.skipInlineTrivia(nil); err != nil {
+		return err
+	}
+	if !p.at("]") {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ']]' to close array section")
+	}
+	close := p.take()
+	base, entryPath, index, err := p.openArraySection(path, locations, pathNode.start)
+	if err != nil {
+		return err
+	}
+	sectionNode.path = displayPath(base)
+	sectionNode.key = lastPath(path)
+	sectionNode.end = close.End
+	for _, child := range sectionNode.children {
+		if child != nil && (child.kind == CSTNodeTrivia || child.kind == CSTNodeComment) {
+			child.path = sectionNode.path
+		}
+	}
+	sectionNode.children = append(sectionNode.children, pathNode)
+	if err := p.finishStatement(sectionNode, close.End); err != nil {
+		return err
+	}
+	sectionNode.end = p.statementEnd(sectionNode.start, close.End)
+	p.d.appendTopLevel(sectionNode)
+	p.d.state.arraySections[pathKey(path)] = append(p.d.state.arraySections[pathKey(path)], sectionNode)
+	p.d.state.arrayEntries[pathKey(base)] = append(p.d.state.arrayEntries[pathKey(base)], sectionNode)
+	p.d.state.sections[pathKey(entryPath)] = append(p.d.state.sections[pathKey(entryPath)], sectionNode)
+	if _, exists := p.d.state.values[pathKey(base)]; !exists {
+		p.d.state.values[pathKey(base)] = sectionNode
+	}
+	if _, exists := p.d.state.values[pathKey(entryPath)]; !exists {
+		p.d.state.values[pathKey(entryPath)] = sectionNode
+	}
+	if _, exists := p.d.state.values[pathKey(path)]; !exists {
+		p.d.state.values[pathKey(path)] = sectionNode
+	}
+	st := &statement{node: sectionNode, path: entryPath, section: true,
+		lineStart: sectionNode.start, lineEnd: sectionNode.end, removeStart: p.removalStart(first.Start),
+		keyStart: pathNode.start, keyEnd: pathNode.end, sectionPath: append([]string(nil), entryPath...),
+		arraySection: true, arrayBase: append([]string(nil), base...), arrayIndex: index,
+		arrayEntryPath: append([]string(nil), entryPath...)}
+	// Record the header under the source path, resolved array base, and entry
+	// path so later conflicts can cite the first array-section declaration.
+	for _, key := range []string{pathKey(path), pathKey(base), pathKey(entryPath)} {
+		if p.d.decls[key] == nil {
+			p.d.decls[key] = st
+		}
+	}
+	p.d.state.statements = append(p.d.state.statements, st)
+	p.currentSection = append([]string(nil), entryPath...)
+	p.arrayScope = &cfxArrayScope{base: append([]string(nil), base...), entryPath: append([]string(nil), entryPath...), index: index}
+	return nil
+}
+
+func (p *cfxParser) parseArraySeparator() error {
+	separator := p.take()
+	if p.arrayScope == nil {
+		return p.d.errAt(ErrorCategoryUnexpectedToken, separator.Start, "array entry separator is outside an array section")
+	}
+	index, entryPath, err := p.appendArrayEntry(p.arrayScope.base, separator.Start)
+	if err != nil {
+		return err
+	}
+	start := lineStartAt(p.d.source, separator.Start)
+	separatorNode := p.d.newNode(CSTNodeArraySeparator, start, separator.End,
+		displayPath(entryPath), "", nil)
+	if err := p.finishStatement(separatorNode, separator.End); err != nil {
+		return err
+	}
+	separatorNode.end = p.statementEnd(separatorNode.start, separator.End)
+	p.d.appendTopLevel(separatorNode)
+	p.d.state.arrayEntries[pathKey(p.arrayScope.base)] = append(
+		p.d.state.arrayEntries[pathKey(p.arrayScope.base)], separatorNode)
+	p.d.state.sections[pathKey(entryPath)] = append(p.d.state.sections[pathKey(entryPath)], separatorNode)
+	if _, exists := p.d.state.values[pathKey(entryPath)]; !exists {
+		p.d.state.values[pathKey(entryPath)] = separatorNode
+	}
+	st := &statement{node: separatorNode, path: entryPath, lineStart: separatorNode.start,
+		lineEnd: separatorNode.end, removeStart: p.removalStart(separator.Start), sectionPath: append([]string(nil), entryPath...),
+		arraySeparator: true, arrayBase: append([]string(nil), p.arrayScope.base...), arrayIndex: index,
+		arrayEntryPath: append([]string(nil), entryPath...)}
+	if p.d.decls[pathKey(entryPath)] == nil {
+		p.d.decls[pathKey(entryPath)] = st
+	}
+	p.d.state.statements = append(p.d.state.statements, st)
+	p.currentSection = append([]string(nil), entryPath...)
+	p.arrayScope.entryPath = append([]string(nil), entryPath...)
+	p.arrayScope.index = index
+	return nil
+}
+
 func (p *cfxParser) parseSection() error {
 	open := p.take()
 	start := lineStartAt(p.d.source, open.Start)
@@ -252,10 +392,11 @@ func (p *cfxParser) parseSection() error {
 		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start, "expected ']' to close section")
 	}
 	close := p.take()
-	if err := p.selectSection(path, locations, pathNode.start); err != nil {
+	selectedPath, throughArray, err := p.selectSection(path, locations, pathNode.start)
+	if err != nil {
 		return err
 	}
-	sectionNode.path = displayPath(path)
+	sectionNode.path = displayPath(selectedPath)
 	sectionNode.key = lastPath(path)
 	sectionNode.end = close.End
 	for _, child := range sectionNode.children {
@@ -269,22 +410,28 @@ func (p *cfxParser) parseSection() error {
 	}
 	sectionNode.end = p.statementEnd(sectionNode.start, close.End)
 	p.d.appendTopLevel(sectionNode)
-	p.d.state.sections[pathKey(path)] = append(p.d.state.sections[pathKey(path)], sectionNode)
-	if _, exists := p.d.state.values[pathKey(path)]; !exists {
-		p.d.state.values[pathKey(path)] = sectionNode
+	p.d.state.sections[pathKey(selectedPath)] = append(p.d.state.sections[pathKey(selectedPath)], sectionNode)
+	if _, exists := p.d.state.values[pathKey(selectedPath)]; !exists {
+		p.d.state.values[pathKey(selectedPath)] = sectionNode
 	}
-	st := &statement{node: sectionNode, path: path, section: true,
+	st := &statement{node: sectionNode, path: selectedPath, section: true,
 		lineStart: sectionNode.start, lineEnd: sectionNode.end, removeStart: p.removalStart(open.Start),
-		keyStart: pathNode.start, keyEnd: pathNode.end, sectionPath: path}
-	prior := p.d.decls[pathKey(path)]
+		keyStart: pathNode.start, keyEnd: pathNode.end, sectionPath: append([]string(nil), selectedPath...),
+		arrayBase: sectionArrayBase(selectedPath), arrayIndex: sectionArrayIndex(selectedPath),
+		arrayEntryPath: sectionArrayEntryPath(selectedPath)}
+	prior := p.d.decls[pathKey(selectedPath)]
 	sectionKeyStart := pathNode.start
 	if location, ok := locationAt(locations, len(locations)-1); ok {
 		sectionKeyStart = location.start
 	}
 	if prior == nil || (prior.node == nil && prior.keyStart == sectionKeyStart) {
-		p.d.decls[pathKey(path)] = st
+		p.d.decls[pathKey(selectedPath)] = st
 	}
 	p.d.state.statements = append(p.d.state.statements, st)
+	if !throughArray {
+		p.arrayScope = nil
+	}
+	p.currentSection = append([]string(nil), selectedPath...)
 	return nil
 }
 
@@ -385,7 +532,9 @@ func (p *cfxParser) parseAssignment() error {
 		keyStart:    pathNode.start, keyEnd: pathNode.end, valueStart: valueNode.start, valueEnd: valueNode.end,
 		assertionStart: assertionStart, assertionEnd: assertionEnd,
 		assertionNameStart: assertionNameStart, assertionNameEnd: assertionNameEnd, valueNode: valueNode,
-		sectionPath: append([]string(nil), p.currentSection...)}
+		sectionPath: append([]string(nil), p.currentSection...),
+		arrayBase:   sectionArrayBase(fullPath), arrayIndex: sectionArrayIndex(fullPath),
+		arrayEntryPath: sectionArrayEntryPath(fullPath)}
 	p.d.decls[pathKey(fullPath)] = st
 	p.d.state.statements = append(p.d.state.statements, st)
 	if assertion != "" {
@@ -890,10 +1039,11 @@ func (p *cfxParser) installAssignment(path []string, locations []keyLocation, va
 }
 
 func (p *cfxParser) ensureOpenTable(path []string, locations []keyLocation, offset int) (Table, error) {
-	table := p.d.semantic.Root
+	var current Value = TableValue{T: p.d.semantic.Root}
+	diagnosticOffset := pathStartOffset(path, locations, offset)
 	for i, part := range path {
 		prefix := path[:i+1]
-		partLocation, hasLocation := locationAt(locations, i)
+		partLocation, hasLocation := pathLocation(path, locations, i)
 		partOffset := offset
 		if hasLocation {
 			partOffset = partLocation.start
@@ -902,37 +1052,111 @@ func (p *cfxParser) ensureOpenTable(path []string, locations []keyLocation, offs
 			return nil, p.d.errAt(ErrorCategoryResourceLimit, partOffset,
 				fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
 		}
-		value, exists := table[part]
-		if !exists {
-			t := make(Table)
-			if err := p.accountSyntheticTable(partOffset); err != nil {
-				return nil, err
+		switch container := current.(type) {
+		case TableValue:
+			if _, isIndex := pathIndexComponent(part); isIndex {
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("array index %q does not identify an open table", part), p.d.decls[pathKey(prefix)])
 			}
-			if err := p.d.accountEntry(partOffset); err != nil {
-				return nil, err
+			value, exists := container.T[part]
+			if !exists {
+				t := make(Table)
+				if err := p.accountSyntheticTable(partOffset); err != nil {
+					return nil, err
+				}
+				if err := p.d.accountEntry(partOffset); err != nil {
+					return nil, err
+				}
+				container.T[part] = TableValue{T: t}
+				p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
+				current = TableValue{T: t}
+				continue
 			}
-			table[part] = TableValue{T: t}
-			p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
-			table = t
+			if array, ok := value.(Array); ok {
+				if !p.openArrays[pathKey(prefix)] || len(array.V) == 0 {
+					prior := p.d.decls[pathKey(prefix)]
+					return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+						fmt.Sprintf("path component %q is not an open table", part), prior)
+				}
+				if i+1 < len(path) {
+					if _, explicit := pathIndexComponent(path[i+1]); explicit {
+						current = array
+						continue
+					}
+				}
+				entry, ok := array.V[len(array.V)-1].(TableValue)
+				if !ok {
+					return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+						fmt.Sprintf("path component %q does not contain an open table", part), p.d.decls[pathKey(prefix)])
+				}
+				current = entry
+				continue
+			}
+			tv, ok := value.(TableValue)
+			if !ok {
+				prior := p.d.decls[pathKey(prefix)]
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("path component %q is not a table", part), prior)
+			}
+			if p.closed[pathKey(prefix)] {
+				prior := p.d.decls[pathKey(prefix)]
+				return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, diagnosticOffset,
+					fmt.Sprintf("path component %q targets a closed inline table", part), prior)
+			}
+			if p.d.decls[pathKey(prefix)] == nil {
+				p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
+			}
+			current = tv
+
+		case Array:
+			index, ok := pathIndexComponent(part)
+			if !ok || index < 0 || index >= len(container.V) {
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("array index %q does not identify an open table", part), p.d.decls[pathKey(prefix)])
+			}
+			entry, ok := container.V[index].(TableValue)
+			if !ok {
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("array index %q does not identify a table", part), p.d.decls[pathKey(prefix)])
+			}
+			current = entry
+
+		default:
+			return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+				fmt.Sprintf("path component %q is not a table", part), p.d.decls[pathKey(prefix)])
+		}
+	}
+	container, ok := current.(TableValue)
+	if !ok {
+		return nil, p.d.errAt(ErrorCategoryScalarTableConflict, diagnosticOffset, "array path does not identify a table")
+	}
+	return container.T, nil
+}
+
+func pathLocation(path []string, locations []keyLocation, index int) (keyLocation, bool) {
+	if len(path) == len(locations) {
+		return locationAt(locations, index)
+	}
+	rawIndex := 0
+	for i := 0; i <= index; i++ {
+		if _, isIndex := pathIndexComponent(path[i]); isIndex {
 			continue
 		}
-		tv, ok := value.(TableValue)
-		if !ok {
-			prior := p.d.decls[pathKey(prefix)]
-			return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, partOffset,
-				fmt.Sprintf("path component %q is not a table", part), prior)
+		if i == index {
+			return locationAt(locations, rawIndex)
 		}
-		if p.closed[pathKey(prefix)] {
-			prior := p.d.decls[pathKey(prefix)]
-			return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, partOffset,
-				fmt.Sprintf("path component %q targets a closed inline table", part), prior)
-		}
-		if p.d.decls[pathKey(prefix)] == nil {
-			p.registerSyntheticTable(prefix, partOffset, partLocation, hasLocation)
-		}
-		table = tv.T
+		rawIndex++
 	}
-	return table, nil
+	return keyLocation{}, false
+}
+
+func pathStartOffset(path []string, locations []keyLocation, fallback int) int {
+	for index := range path {
+		if location, ok := pathLocation(path, locations, index); ok {
+			return location.start
+		}
+	}
+	return fallback
 }
 
 func (p *cfxParser) registerSyntheticTable(path []string, offset int, location keyLocation, hasLocation bool) {
@@ -951,24 +1175,159 @@ func (p *cfxParser) registerSyntheticTable(path []string, offset int, location k
 	p.closed[key] = false
 }
 
-func (p *cfxParser) selectSection(path []string, locations []keyLocation, offset int) error {
+func (p *cfxParser) selectSection(path []string, locations []keyLocation, offset int) ([]string, bool, error) {
 	if len(path) == 0 {
-		return p.d.errAt(ErrorCategoryInvalidKey, offset, "empty section path")
+		return nil, false, p.d.errAt(ErrorCategoryInvalidKey, offset, "empty section path")
 	}
-	if _, err := p.ensureOpenTable(path, locations, offset); err != nil {
-		return err
+	selected, err := p.resolveSectionPath(path, locations, offset)
+	if err != nil {
+		return nil, false, err
 	}
-	if p.closed[pathKey(path)] {
-		prior := p.d.decls[pathKey(path)]
-		sectionOffset := offset
-		if location, ok := locationAt(locations, len(path)-1); ok {
-			sectionOffset = location.start
-		}
-		return p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, sectionOffset,
+	if p.closed[pathKey(selected)] {
+		prior := p.d.decls[pathKey(selected)]
+		sectionOffset := pathStartOffset(path, locations, offset)
+		return nil, false, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, sectionOffset,
 			"section targets a closed inline table", prior)
 	}
-	p.currentSection = append([]string(nil), path...)
-	return nil
+	keepScope := p.arrayScope != nil && pathContainsArrayScope(selected, p.arrayScope.base)
+	return selected, keepScope, nil
+}
+
+func (p *cfxParser) resolveSectionPath(path []string, locations []keyLocation, offset int) ([]string, error) {
+	table := p.d.semantic.Root
+	diagnosticOffset := pathStartOffset(path, locations, offset)
+	selected := make([]string, 0, len(path)+1)
+	for i, part := range path {
+		value, exists := table[part]
+		if !exists {
+			selected = append(selected, path[i:]...)
+			if _, err := p.ensureOpenTable(selected, locations, offset); err != nil {
+				return nil, err
+			}
+			return selected, nil
+		}
+		if tv, ok := value.(TableValue); ok {
+			prefix := append(append([]string(nil), selected...), part)
+			if p.closed[pathKey(prefix)] {
+				return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, diagnosticOffset,
+					fmt.Sprintf("path component %q targets a closed inline table", part), p.d.decls[pathKey(prefix)])
+			}
+			selected = append(selected, part)
+			table = tv.T
+			continue
+		}
+		if array, ok := value.(Array); ok {
+			prefix := append(append([]string(nil), selected...), part)
+			if !p.openArrays[pathKey(prefix)] || len(array.V) == 0 {
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("path component %q is not an open table", part), p.d.decls[pathKey(prefix)])
+			}
+			index := len(array.V) - 1
+			entry, ok := array.V[index].(TableValue)
+			if !ok {
+				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+					fmt.Sprintf("path component %q does not contain an open table", part), p.d.decls[pathKey(prefix)])
+			}
+			selected = append(selected, part, makeIndexPathPart(index))
+			table = entry.T
+			continue
+		}
+		return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
+			fmt.Sprintf("path component %q is not a table", part), p.d.decls[pathKey(append(selected, part))])
+	}
+	if _, err := p.ensureOpenTable(selected, locations, offset); err != nil {
+		return nil, err
+	}
+	return selected, nil
+}
+
+func (p *cfxParser) openArraySection(path []string, locations []keyLocation, offset int) ([]string, []string, int, error) {
+	if len(path) == 0 {
+		return nil, nil, 0, p.d.errAt(ErrorCategoryInvalidKey, offset, "empty array section path")
+	}
+	parentPath := path[:len(path)-1]
+	parentLocations := locations
+	if len(parentLocations) > 0 {
+		parentLocations = parentLocations[:len(parentLocations)-1]
+	}
+	resolvedParent := append([]string(nil), parentPath...)
+	if len(parentPath) > 0 {
+		var err error
+		resolvedParent, err = p.resolveSectionPath(parentPath, parentLocations, offset)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+	}
+	parent, err := p.ensureOpenTable(resolvedParent, nil, offset)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	leaf := path[len(path)-1]
+	base := append(append([]string(nil), resolvedParent...), leaf)
+	value, exists := parent[leaf]
+	if !exists {
+		if err := p.accountValue(Array{}, offset, len(base)-1); err != nil {
+			return nil, nil, 0, err
+		}
+		if err := p.d.accountEntry(offset); err != nil {
+			return nil, nil, 0, err
+		}
+		parent[leaf] = Array{V: make([]Value, 0)}
+		p.openArrays[pathKey(base)] = true
+	} else {
+		_, ok := value.(Array)
+		if !ok || !p.openArrays[pathKey(base)] {
+			return nil, nil, 0, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, offset,
+				fmt.Sprintf("array section %q conflicts with an existing value", displayPath(path)), p.d.decls[pathKey(base)])
+		}
+	}
+	if int64(len(base)+1) > p.d.limits.nestingDepth {
+		return nil, nil, 0, p.d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("nesting depth exceeds limit of %d", p.d.limits.nestingDepth))
+	}
+	index, entryPath, err := p.appendArrayEntry(base, offset)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	return base, entryPath, index, nil
+}
+
+func (p *cfxParser) appendArrayEntry(base []string, offset int) (int, []string, error) {
+	value, ok := lookupInternalPath(p.d.semantic.Root, base)
+	if !ok {
+		return 0, nil, p.d.errAt(ErrorCategoryScalarTableConflict, offset, "array section path was not installed")
+	}
+	array, ok := value.(Array)
+	if !ok || !p.openArrays[pathKey(base)] {
+		return 0, nil, p.d.errAt(ErrorCategoryScalarTableConflict, offset, "array section path is not open")
+	}
+	if err := p.accountValue(TableValue{T: make(Table)}, offset, len(base)); err != nil {
+		return 0, nil, err
+	}
+	if int64(len(array.V)) >= p.d.limits.arrayElements {
+		return 0, nil, p.d.errAt(ErrorCategoryResourceLimit, offset,
+			fmt.Sprintf("array elements exceed limit of %d", p.d.limits.arrayElements))
+	}
+	index := len(array.V)
+	array.V = append(array.V, TableValue{T: make(Table)})
+	if err := setInternalPath(p.d.semantic.Root, base, array); err != nil {
+		return 0, nil, p.d.errAt(ErrorCategoryScalarTableConflict, offset, err.Error())
+	}
+	entryPath := append(append([]string(nil), base...), makeIndexPathPart(index))
+	return index, entryPath, nil
+}
+
+func pathContainsArrayScope(path, base []string) bool {
+	if len(path) < len(base)+1 {
+		return false
+	}
+	for i := range base {
+		if path[i] != base[i] {
+			return false
+		}
+	}
+	_, ok := pathIndexComponent(path[len(base)])
+	return ok
 }
 
 func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeData) error {
@@ -995,9 +1354,14 @@ func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeD
 		for i, child := range v.V {
 			if i < len(elements) {
 				element := elements[i]
-				childPath := append(append([]string(nil), path...), fmt.Sprintf("[%d]", i))
+				childPath := append(append([]string(nil), path...), makeIndexPathPart(i))
 				element.path = displayPath(childPath)
-				p.registerNestedValues(childPath, child, firstValueChild(element))
+				if _, exists := p.d.state.values[pathKey(childPath)]; !exists {
+					p.d.state.values[pathKey(childPath)] = element
+				}
+				if err := p.registerNestedValues(childPath, child, firstValueChild(element)); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -1455,10 +1819,12 @@ func linesOf(source []byte) []physicalLine {
 
 func (d *CST) initState() {
 	d.state = documentState{
-		nodes:       make(map[CSTNodeID]*nodeData),
-		assignments: make(map[string]*nodeData),
-		sections:    make(map[string][]*nodeData),
-		values:      make(map[string]*nodeData),
+		nodes:         make(map[CSTNodeID]*nodeData),
+		assignments:   make(map[string]*nodeData),
+		sections:      make(map[string][]*nodeData),
+		arraySections: make(map[string][]*nodeData),
+		arrayEntries:  make(map[string][]*nodeData),
+		values:        make(map[string]*nodeData),
 	}
 	d.decls = make(map[string]*statement)
 	root := d.newNode(CSTNodeDocument, 0, len(d.source), "", "", nil)
@@ -2083,38 +2449,238 @@ func (d *CST) installLineSemantic(path []string, value Value) error {
 }
 
 func tablePath(root Table, parts []string) (Value, bool) {
+	return lookupInternalPath(root, parts)
+}
+
+func lookupInternalPath(root Table, parts []string) (Value, bool) {
+	current := Value(TableValue{T: root})
+	for _, part := range parts {
+		switch container := current.(type) {
+		case TableValue:
+			value, ok := container.T[part]
+			if !ok {
+				return nil, false
+			}
+			current = value
+		case Array:
+			index, ok := pathIndexComponent(part)
+			if !ok || index < 0 || index >= len(container.V) {
+				return nil, false
+			}
+			current = container.V[index]
+		default:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+func setInternalPath(root Table, parts []string, value Value) error {
 	if len(parts) == 0 {
-		return TableValue{T: root}, true
+		return fmt.Errorf("empty value path")
 	}
-	var current = root
-	for i, part := range parts {
-		value, ok := current[part]
-		if !ok {
-			return nil, false
-		}
-		if i == len(parts)-1 {
-			return value, true
-		}
-		table, ok := value.(TableValue)
-		if !ok {
-			return nil, false
-		}
-		current = table.T
+	return setInternalValue(TableValue{T: root}, parts, value)
+}
+
+func setInternalValue(current Value, parts []string, value Value) error {
+	if len(parts) == 0 {
+		return fmt.Errorf("empty value path")
 	}
-	return nil, false
+	switch container := current.(type) {
+	case TableValue:
+		if len(parts) == 1 {
+			container.T[parts[0]] = value
+			return nil
+		}
+		child, ok := container.T[parts[0]]
+		if !ok {
+			return fmt.Errorf("missing value path component %q", parts[0])
+		}
+		return setInternalValue(child, parts[1:], value)
+	case Array:
+		index, ok := pathIndexComponent(parts[0])
+		if !ok || index < 0 || index >= len(container.V) {
+			return fmt.Errorf("invalid array path component %q", parts[0])
+		}
+		if len(parts) == 1 {
+			container.V[index] = value
+			return nil
+		}
+		return setInternalValue(container.V[index], parts[1:], value)
+	default:
+		return fmt.Errorf("value path traverses a scalar")
+	}
+}
+
+func pathIndexComponent(part string) (int, bool) {
+	if len(part) < 2 || part[0] != '\x00' {
+		return 0, false
+	}
+	index, ok := parseDecimalIndex(part[1:])
+	if !ok {
+		return 0, false
+	}
+	return index, true
+}
+
+func makeIndexPathPart(index int) string {
+	return "\x00" + strconv.Itoa(index)
+}
+
+func publicIndexComponent(part string) (int, bool) {
+	if index, ok := pathIndexComponent(part); ok {
+		return index, true
+	}
+	if len(part) < 3 || part[0] != '[' || part[len(part)-1] != ']' {
+		return 0, false
+	}
+	return parseDecimalIndex(part[1 : len(part)-1])
+}
+
+func parseDecimalIndex(text string) (int, bool) {
+	if text == "" {
+		return 0, false
+	}
+	// Reject leading zeros so public indexes stay canonical (products[0], not
+	// products[00] or products[01]).
+	if len(text) > 1 && text[0] == '0' {
+		return 0, false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, false
+		}
+	}
+	index, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || uint64(int(index)) != index {
+		return 0, false
+	}
+	return int(index), true
+}
+
+func normalizePathParts(root Table, parts []string) []string {
+	if len(parts) == 0 {
+		return nil
+	}
+	current := Value(TableValue{T: root})
+	result := make([]string, 0, len(parts))
+	for _, raw := range parts {
+		part := raw
+		if index, ok := publicIndexComponent(raw); ok {
+			part = makeIndexPathPart(index)
+		}
+		switch container := current.(type) {
+		case TableValue:
+			// Explicit index tokens never name table keys.
+			if _, isIndex := pathIndexComponent(part); isIndex {
+				current = nil
+			} else {
+				current = container.T[part]
+			}
+		case Array:
+			index, ok := pathIndexComponent(part)
+			if !ok {
+				// Bare decimal segments address array elements in decoded
+				// component paths (for example LookupPath with "0").
+				if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 && strconv.Itoa(parsed) == raw {
+					index, ok = parsed, true
+					part = makeIndexPathPart(parsed)
+				}
+			}
+			if !ok || index < 0 || index >= len(container.V) {
+				current = nil
+			} else {
+				part = makeIndexPathPart(index)
+				current = container.V[index]
+			}
+		default:
+			current = nil
+		}
+		result = append(result, part)
+	}
+	return result
+}
+
+func sectionArrayBase(path []string) []string {
+	last, _, ok := lastArrayIndex(path)
+	if ok {
+		return append([]string(nil), path[:last]...)
+	}
+	return nil
+}
+
+func sectionArrayIndex(path []string) int {
+	_, index, ok := lastArrayIndex(path)
+	if ok {
+		return index
+	}
+	return -1
+}
+
+func sectionArrayEntryPath(path []string) []string {
+	last, _, ok := lastArrayIndex(path)
+	if ok {
+		return append([]string(nil), path[:last+1]...)
+	}
+	return nil
+}
+
+func lastArrayIndex(path []string) (position, index int, ok bool) {
+	position = -1
+	for i := len(path) - 1; i >= 0; i-- {
+		if index, ok := pathIndexComponent(path[i]); ok {
+			return i, index, true
+		}
+	}
+	return -1, 0, false
 }
 
 func splitPublicPath(path string) []string {
-	if path == "" {
+	parts, ok := parsePublicPath(path)
+	if !ok {
 		return nil
 	}
-	parts := strings.Split(path, ".")
-	for _, part := range parts {
-		if part == "" {
-			return nil
+	return parts
+}
+
+func parsePublicPath(path string) ([]string, bool) {
+	if path == "" {
+		return nil, true
+	}
+	var parts []string
+	for pos := 0; pos < len(path); {
+		start := pos
+		for pos < len(path) && path[pos] != '.' && path[pos] != '[' {
+			pos++
+		}
+		if start == pos {
+			return nil, false
+		}
+		parts = append(parts, path[start:pos])
+		for pos < len(path) && path[pos] == '[' {
+			end := strings.IndexByte(path[pos:], ']')
+			if end < 0 || end == 1 {
+				return nil, false
+			}
+			end += pos
+			index, ok := parseDecimalIndex(path[pos+1 : end])
+			if !ok {
+				return nil, false
+			}
+			parts = append(parts, makeIndexPathPart(index))
+			pos = end + 1
+		}
+		if pos < len(path) {
+			if path[pos] != '.' {
+				return nil, false
+			}
+			pos++
+			if pos == len(path) {
+				return nil, false
+			}
 		}
 	}
-	return parts
+	return parts, true
 }
 
 func pathKey(parts []string) string {
@@ -2129,4 +2695,25 @@ func pathKey(parts []string) string {
 	return b.String()
 }
 
-func displayPath(parts []string) string { return strings.Join(parts, ".") }
+func displayPath(parts []string) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, part := range parts {
+		if index, ok := pathIndexComponent(part); ok {
+			fmt.Fprintf(&b, "[%d]", index)
+			continue
+		}
+		if i > 0 {
+			b.WriteByte('.')
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+func isInternalIndexPart(part string) bool {
+	_, ok := pathIndexComponent(part)
+	return ok
+}

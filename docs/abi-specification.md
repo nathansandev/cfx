@@ -5,12 +5,23 @@ Experimental C ABI for the CFX library. Public surface is only `abi/cfx.h`
 types, no exceptions across the boundary. Input and returned text are byte
 views: never implicitly NUL-terminated.
 
-The C provider is `c/src/cfx.c`, built from `c/CMakeLists.txt` against the
-public header. Other language parsers do not use this ABI.
+## ABI ownership
+
+| Role | Owner |
+|---|---|
+| Public header | `abi/cfx.h` only; bindings and C consumers include this header alone |
+| Normative prose | this document (`docs/abi-specification.md`) |
+| Implementation / sole provider | independent C library in `c/` (`c/src/cfx.c`, `c/CMakeLists.txt`) |
+| Non-consumers | C++, Rust, and Go **native** parsers must not call or link this ABI |
+| Future bindings | secondary language wrappers (Plan 150) consume this ABI only; they must not re-parse grammar |
+
+The C implementation owns every ABI allocation path it exposes: instance
+allocators, owned handles, and release functions. Completing the current
+surface is not a stable-ABI promise. Breaks require a synchronized header,
+C provider, bindings, and tests, with `CFX_ABI_VERSION` updated.
 
 ABI version is `0.1` (`CFX_ABI_VERSION`: major in the high 16 bits, minor in
-the low 16). `cfx_abi_version()` returns the same value. Not a stable-ABI
-promise.
+the low 16). `cfx_abi_version()` returns the same value.
 
 ---
 
@@ -159,6 +170,12 @@ Floats at the ABI are finite IEEE-754 binary64 bits (`uint64_t`).
 
 ## Ownership and release order
 
+Handle ownership is part of the ABI contract. Every owned object has exactly
+one create path and one release path on the same instance (except orphan
+version-mismatch errors, which still use `cfx_error_release`). Callers must
+not free ABI memory with `free` unless they supplied the matching custom
+deallocate callback for that instance.
+
 | Object | Create | Release | Notes |
 | --- | --- | --- | --- |
 | instance | `cfx_instance_create` | `cfx_instance_release` | after all children |
@@ -187,7 +204,8 @@ for misuse checks remain until instance release.
 
 Released handles must not be reused. The C provider keeps enough internal
 state to return `ABI_MISUSE` for many stale handles until instance release;
-that does not make dangling C pointers safe.
+that does not make dangling C pointers safe. Do not mix handles across
+instances.
 
 ---
 
@@ -320,12 +338,19 @@ values, views, and iterators.
 | `cfx_document_remove_table` | section/table range |
 | `cfx_document_append_array` | CFX array path only |
 | `cfx_document_remove_array_element` | CFX array path + index |
+| `cfx_document_append_array_entry` | CFX anonymous array-of-tables path + table builder |
+| `cfx_document_remove_array_entry` | CFX anonymous array-of-tables path + entry index |
 | `cfx_document_set_assertion` | CFX assignment metadata |
 | `cfx_document_remove_assertion` | strip assertion; no-op if absent |
 
 Invalid path/kind/mode/target often → `INVALID_ARGUMENT`. Unrepresentable
 renderings → `UNSUPPORTED_REPRESENTATION`. Known parse-time assertion names:
 `string`, `int`, `float`, `bool`, `number`, `null`, `array`, `table`.
+
+Anonymous array-entry edits preserve the existing array-section and separator
+syntax. Appending requires a table builder and inserts one `---` entry boundary;
+removing an entry removes its declaration range while retaining a valid header
+when a later separator can take its place.
 
 ---
 

@@ -83,6 +83,96 @@ func TestArrayAndTypeAssertionEdits(t *testing.T) {
 	}
 }
 
+func TestArrayOfTablesEntryEditsPreserveBoundaries(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+	if err := doc.AppendArrayEntry("products", map[string]any{"name": "Nail"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.String(), "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n"; got != want {
+		t.Fatalf("append array entry: got %q, want %q", got, want)
+	}
+	if err := doc.RemoveArrayEntry("products", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.String(), "[[products]]\nname = \"Nail\"\n"; got != want {
+		t.Fatalf("remove first array entry: got %q, want %q", got, want)
+	}
+	if got, ok := doc.Value("products[0].name"); !ok || got != (String{S: "Nail"}) {
+		t.Fatalf("entry after removal = (%v, %v)", got, ok)
+	}
+}
+
+func TestNestedArrayOfTablesEntryRemovalPreservesSiblingScopes(t *testing.T) {
+	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n---\nvalue = 2\n[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
+	doc := mustParseCST(t, source, ModeCfx)
+	if err := doc.RemoveArrayEntry("groups[0].items", 0); err != nil {
+		t.Fatal(err)
+	}
+	firstRemaining := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 2\n[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
+	if got := doc.String(); got != firstRemaining {
+		t.Fatalf("nested entry removal: got %q, want %q", got, firstRemaining)
+	}
+	if err := doc.RemoveArrayEntry("groups", 0); err != nil {
+		t.Fatal(err)
+	}
+	want := "[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
+	if got := doc.String(); got != want {
+		t.Fatalf("outer entry removal: got %q, want %q", got, want)
+	}
+}
+
+func TestArrayOfTablesEntryPathsAndTrivia(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\r\nname = \"Hammer\"\r\n# keep between entries\r\n---\r\nname = \"Nail\"", ModeCfx)
+	if err := doc.InsertAssignment("products[1].price", Int{I: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.String(), "[[products]]\r\nname = \"Hammer\"\r\n# keep between entries\r\n---\r\nname = \"Nail\"\r\nprice = 5\r\n"; got != want {
+		t.Fatalf("indexed entry insertion: got %q, want %q", got, want)
+	}
+	if err := doc.RemoveArrayEntry("products", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := doc.String(), "[[products]]\r\n# keep between entries\r\nname = \"Nail\"\r\nprice = 5\r\n"; got != want {
+		t.Fatalf("entry removal with trivia: got %q, want %q", got, want)
+	}
+}
+
+func TestAppendArrayEntryAfterNestedScope(t *testing.T) {
+	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n[[groups]]\nname = \"Second\"\n"
+	doc := mustParseCST(t, source, ModeCfx)
+	if err := doc.AppendArrayEntry("groups", map[string]any{"name": "Third"}); err != nil {
+		t.Fatal(err)
+	}
+	want := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n[[groups]]\nname = \"Second\"\n---\nname = \"Third\"\n"
+	if got := doc.String(); got != want {
+		t.Fatalf("append after nested scope: got %q, want %q", got, want)
+	}
+}
+
+func TestRemoveMiddleArrayEntryKeepsNeighbors(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"A\"\n---\nname = \"B\"\n---\nname = \"C\"\n", ModeCfx)
+	if err := doc.RemoveArrayEntry("products", 1); err != nil {
+		t.Fatal(err)
+	}
+	want := "[[products]]\nname = \"A\"\n---\nname = \"C\"\n"
+	if got := doc.String(); got != want {
+		t.Fatalf("remove middle entry: got %q, want %q", got, want)
+	}
+	if got, ok := doc.Value("products[1].name"); !ok || got != (String{S: "C"}) {
+		t.Fatalf("remaining entries = (%v, %v)", got, ok)
+	}
+}
+
+func TestArrayEntryEditsRejectMalformedPaths(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+	if err := doc.AppendArrayEntry("products[]", map[string]any{"name": "Nail"}); err == nil {
+		t.Fatal("AppendArrayEntry accepted a malformed path")
+	}
+	if err := doc.RemoveArrayEntry("products[-1]", 0); err == nil {
+		t.Fatal("RemoveArrayEntry accepted a malformed path")
+	}
+}
+
 func TestSectionEditsPreserveStandaloneTrivia(t *testing.T) {
 	doc := mustParseCST(t, "root = value\n\n# keep this comment\n", ModeConf)
 	if err := doc.CreateSection("server"); err != nil {

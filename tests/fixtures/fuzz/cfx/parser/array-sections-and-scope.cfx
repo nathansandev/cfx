@@ -1,0 +1,6 @@
+[[servers]]
+name = "one"
+[servers.tls]
+cert = "a"
+---
+name = "two"

@@ -2,7 +2,6 @@ package cfx
 
 import (
 	"math"
-	"strings"
 )
 
 // Type represents the kind of a Value.
@@ -173,56 +172,28 @@ func (t Table) GetArray(key string) ([]Value, bool) {
 	return a.V, ok
 }
 
-// Path traverses a dotted path through nested tables and returns the value
-// at the leaf. Returns (nil, false) if any intermediate key is missing or
-// not a table.
+// Path traverses dotted table and zero-based array-index components and returns
+// the value at the leaf. Returns (nil, false) if an intermediate component is
+// missing or has the wrong value kind.
 func (t Table) Path(dotpath string) (Value, bool) {
 	if dotpath == "" {
 		return nil, false
 	}
-	current := t
-	parts := SplitPath(dotpath)
-	for i, part := range parts {
-		v, ok := current[part]
-		if !ok {
-			return nil, false
-		}
-		if i == len(parts)-1 {
-			return v, true
-		}
-		switch tv := v.(type) {
-		case TableValue:
-			current = tv.T
-		default:
-			return nil, false
-		}
+	parts, ok := parsePublicPath(dotpath)
+	if !ok {
+		return nil, false
 	}
-	return nil, false
+	return lookupInternalPath(t, parts)
 }
 
-// SplitPath splits a dotted path into its component keys.
+// SplitPath splits a dotted path and bracketed array indexes into components.
 func SplitPath(path string) []string {
-	if path == "" {
-		return nil
-	}
-	var parts []string
-	start := 0
-	for i := 0; i < len(path); i++ {
-		if path[i] == '.' {
-			if i > start {
-				parts = append(parts, path[start:i])
-			}
-			start = i + 1
-		}
-	}
-	if start < len(path) {
-		parts = append(parts, path[start:])
-	}
-	return parts
+	return splitPublicPath(path)
 }
 
 // Document is the top-level semantic result of parsing a CFX file.
-// Assertions contains normalized CFX assertion names keyed by dotted path.
+// Assertions contains normalized CFX assertion names keyed by dotted and
+// indexed semantic paths.
 type Document struct {
 	Root       Table
 	Assertions map[string]string
@@ -233,14 +204,14 @@ func (d *Document) Assertion(path string) (string, bool) {
 	if d == nil {
 		return "", false
 	}
+	parts, ok := parsePublicPath(path)
+	if !ok || len(parts) == 0 {
+		return "", false
+	}
 	if value, ok := d.Assertions[path]; ok {
 		return value, true
 	}
-	parts := SplitPath(path)
-	if len(parts) == 0 {
-		return "", false
-	}
-	value, ok := d.Assertions[strings.Join(parts, ".")]
+	value, ok := d.Assertions[displayPath(parts)]
 	return value, ok
 }
 

@@ -1,0 +1,13 @@
+integer	/a	2
+integer	/z	1
+table	/alpha	
+string	/alpha/value	"first"
+array	/products	
+table	/products/0	
+string	/products/0/name	"Hammer"
+integer	/products/0/price	10
+table	/products/1	
+string	/products/1/name	"Nail"
+integer	/products/1/price	5
+table	/zeta	
+string	/zeta/value	"last"

@@ -1,0 +1,3 @@
+[[groups]]
+children = [{ name = "one" }, { name = "two" }]
+name = "first"

@@ -1,0 +1,8 @@
+array	/groups	
+table	/groups/0	
+array	/groups/0/children	
+table	/groups/0/children/0	
+string	/groups/0/children/0/name	"one"
+table	/groups/0/children/1	
+string	/groups/0/children/1/name	"two"
+string	/groups/0/name	"first"

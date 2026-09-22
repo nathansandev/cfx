@@ -261,9 +261,9 @@ func copyAssertions(src map[string]string) map[string]string {
 
 // marshalReflectValue converts a reflected Go value into the root Value
 // model. Root Value implementations pass through unchanged, while ordinary
-// Go values are converted recursively. Nesting and per-array element limits
-// from Options are enforced here; remaining dimensions are enforced during
-// canonical emission so Document inputs share the same accounting path.
+// Go values are converted recursively. Nesting is checked here to bound
+// conversion recursion; remaining dimensions are enforced during canonical
+// emission so all inputs share the same accounting path.
 func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int) (Value, error) {
 	if err := checkReflectNesting(state.limits, depth); err != nil {
 		return nil, err
@@ -289,7 +289,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 			}
 			defer leave()
 		}
-		return marshalReflectValue(rv.Elem(), state, depth+1)
+		return marshalReflectValue(rv.Elem(), state, depth)
 
 	case reflect.String:
 		return String{S: rv.String()}, nil
@@ -316,9 +316,6 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 
 	case reflect.Slice, reflect.Array:
 		n := rv.Len()
-		if err := checkReflectArrayElements(state.limits, n); err != nil {
-			return nil, err
-		}
 		var leave func()
 		if rv.Kind() == reflect.Slice && n > 0 {
 			var err error
@@ -330,7 +327,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		}
 		values := make([]Value, 0, n)
 		for i := 0; i < n; i++ {
-			value, err := marshalReflectValue(rv.Index(i), state, depth+1)
+			value, err := marshalReflectValue(rv.Index(i), state, reflectValueDepth(rv.Index(i), depth))
 			if err != nil {
 				return nil, err
 			}
@@ -359,7 +356,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		table := make(Table, rv.Len())
 		iter := rv.MapRange()
 		for iter.Next() {
-			value, err := marshalReflectValue(iter.Value(), state, depth+1)
+			value, err := marshalReflectValue(iter.Value(), state, reflectValueDepth(iter.Value(), depth))
 			if err != nil {
 				return nil, err
 			}
@@ -391,17 +388,32 @@ func checkReflectNesting(lim limits, depth int) error {
 	return nil
 }
 
-func checkReflectArrayElements(lim limits, n int) error {
-	if int64(n) > lim.arrayElements {
-		return &Error{
-			Category: ErrorCategoryResourceLimit,
-			Message: fmt.Sprintf(
-				"array elements exceed limit of %d",
-				lim.arrayElements,
-			),
+func reflectValueDepth(rv reflect.Value, depth int) int {
+	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
+		if rv.IsNil() {
+			return depth
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() {
+		return depth
+	}
+	if rv.CanInterface() {
+		if value, ok := rv.Interface().(Value); ok {
+			switch value.(type) {
+			case Array, TableValue:
+				return depth + 1
+			default:
+				return depth
+			}
 		}
 	}
-	return nil
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.Struct:
+		return depth + 1
+	default:
+		return depth
+	}
 }
 
 // marshalStructToTable maps exported struct fields to table keys. Fields are
@@ -424,7 +436,7 @@ func marshalStructToTable(rv reflect.Value, state *marshalReflectState, depth in
 				Message:  fmt.Sprintf("struct field collision for key %q", key),
 			}
 		}
-		value, err := marshalReflectValue(rv.Field(i), state, depth+1)
+		value, err := marshalReflectValue(rv.Field(i), state, reflectValueDepth(rv.Field(i), depth))
 		if err != nil {
 			return nil, err
 		}
@@ -830,18 +842,20 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 	if err != nil {
 		return err
 	}
+	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.assertions)
+	sectionKeys, blockArrays := mergeSectionKeys(blockArrayKeys, tableKeys)
 	if len(path) == 0 {
-		if len(scalarKeys) > 0 {
+		if len(directKeys) > 0 {
 			if err := w.beginBlock(); err != nil {
 				return err
 			}
-			for _, key := range scalarKeys {
+			for _, key := range directKeys {
 				if err := w.writeAssignment(nil, key, scalars[key]); err != nil {
 					return err
 				}
 			}
 		}
-	} else if len(tbl) == 0 || len(scalarKeys) > 0 {
+	} else if len(tbl) == 0 || len(directKeys) > 0 {
 		header, err := w.formatSection(path)
 		if err != nil {
 			return err
@@ -858,17 +872,199 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 		if err := w.state.writeString("]\n"); err != nil {
 			return err
 		}
-		for _, key := range scalarKeys {
+		for _, key := range directKeys {
 			if err := w.writeAssignment(path, key, scalars[key]); err != nil {
 				return err
 			}
 		}
 	}
-
-	for _, key := range tableKeys {
+	for _, key := range sectionKeys {
+		if blockArrays[key] {
+			if err := w.emitBlockArray(path, key, scalars[key]); err != nil {
+				return err
+			}
+			continue
+		}
 		childPath := append(append([]string(nil), path...), key)
 		// Open/path-created child tables count as values and as parent entries.
 		// First-failed order: nesting, key bytes, total values, table entries.
+		if err := w.state.checkNesting(len(childPath)); err != nil {
+			return err
+		}
+		if err := w.state.accountKey(key); err != nil {
+			return err
+		}
+		if err := w.state.accountTotalValue(); err != nil {
+			return err
+		}
+		if err := w.state.accountTableEntry(); err != nil {
+			return err
+		}
+		if err := w.emitTable(tables[key], childPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func mergeSectionKeys(blockArrayKeys, tableKeys []string) ([]string, map[string]bool) {
+	keys := make([]string, 0, len(blockArrayKeys)+len(tableKeys))
+	keys = append(keys, blockArrayKeys...)
+	keys = append(keys, tableKeys...)
+	sort.Strings(keys)
+	blockArrays := make(map[string]bool, len(blockArrayKeys))
+	for _, key := range blockArrayKeys {
+		blockArrays[key] = true
+	}
+	return keys, blockArrays
+}
+
+func splitBlockArrayKeys(keys []string, values map[string]Value, path []string, assertions map[string]string) ([]string, []string) {
+	direct := make([]string, 0, len(keys))
+	block := make([]string, 0)
+	for _, key := range keys {
+		value, ok := values[key].(Array)
+		if ok && len(value.V) > 0 && allTableArray(value) && !pathHasArrayIndex(path) {
+			arrayPath := append(append([]string(nil), path...), key)
+			if _, asserted := assertions[displayPath(arrayPath)]; !asserted {
+				block = append(block, key)
+				continue
+			}
+		}
+		direct = append(direct, key)
+	}
+	return direct, block
+}
+
+func allTableArray(value Array) bool {
+	if len(value.V) == 0 {
+		return false
+	}
+	for _, child := range value.V {
+		if _, ok := child.(TableValue); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func pathHasArrayIndex(path []string) bool {
+	for _, part := range path {
+		if _, ok := pathIndexComponent(part); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *cfxMarshalWriter) emitBlockArray(path []string, key string, value Value) error {
+	array, ok := value.(Array)
+	if !ok || !allTableArray(array) {
+		return w.writeAssignment(path, key, value)
+	}
+	arrayPath := append(append([]string(nil), path...), key)
+	if err := w.state.checkNesting(len(arrayPath)); err != nil {
+		return err
+	}
+	if err := w.state.accountKey(key); err != nil {
+		return err
+	}
+	if err := w.state.accountTotalValue(); err != nil {
+		return err
+	}
+	if err := w.state.checkArrayElements(len(array.V)); err != nil {
+		return err
+	}
+	if err := w.state.accountTableEntry(); err != nil {
+		return err
+	}
+	return w.emitArraySection(arrayPath, array)
+}
+
+func (w *cfxMarshalWriter) emitArraySection(arrayPath []string, array Array) error {
+	leave, err := enterMarshalVisit(
+		w.active,
+		reflect.Slice,
+		reflect.ValueOf(array.V).Pointer(),
+	)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	if err := w.beginBlock(); err != nil {
+		return err
+	}
+	headerPath := sourcePathWithoutIndexes(arrayPath)
+	header, err := w.formatSection(headerPath)
+	if err != nil {
+		return err
+	}
+	for index, raw := range array.V {
+		if err := w.state.accountTotalValue(); err != nil {
+			return err
+		}
+		entry, ok := raw.(TableValue)
+		if !ok {
+			return marshalUnsupported("array-of-tables entry is not a table")
+		}
+		if index > 0 {
+			if err := w.state.writeByte('\n'); err != nil {
+				return err
+			}
+			if err := w.state.writeString("---\n"); err != nil {
+				return err
+			}
+		} else {
+			if err := w.state.writeString("[["); err != nil {
+				return err
+			}
+			if err := w.state.writeString(header); err != nil {
+				return err
+			}
+			if err := w.state.writeString("]]\n"); err != nil {
+				return err
+			}
+		}
+		entryPath := append(append([]string(nil), arrayPath...), makeIndexPathPart(index))
+		if err := w.emitArrayEntry(entry.T, entryPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *cfxMarshalWriter) emitArrayEntry(tbl Table, path []string) error {
+	if err := w.state.checkNesting(len(path)); err != nil {
+		return err
+	}
+	leave, err := enterMarshalVisit(
+		w.active,
+		reflect.Map,
+		reflect.ValueOf(tbl).Pointer(),
+	)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	scalarKeys, tableKeys, scalars, tables, err := marshalTableEntries(tbl)
+	if err != nil {
+		return err
+	}
+	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.assertions)
+	sectionKeys, blockArrays := mergeSectionKeys(blockArrayKeys, tableKeys)
+	for _, key := range directKeys {
+		if err := w.writeAssignment(path, key, scalars[key]); err != nil {
+			return err
+		}
+	}
+	for _, key := range sectionKeys {
+		if blockArrays[key] {
+			if err := w.emitBlockArray(path, key, scalars[key]); err != nil {
+				return err
+			}
+			continue
+		}
+		childPath := append(append([]string(nil), path...), key)
 		if err := w.state.checkNesting(len(childPath)); err != nil {
 			return err
 		}
@@ -896,6 +1092,7 @@ func (w *cfxMarshalWriter) beginBlock() error {
 }
 
 func (w *cfxMarshalWriter) formatSection(path []string) (string, error) {
+	path = sourcePathWithoutIndexes(path)
 	parts := make([]string, len(path))
 	for i, key := range path {
 		formatted, err := formatCanonicalCFXKey(key)
@@ -905,6 +1102,17 @@ func (w *cfxMarshalWriter) formatSection(path []string) (string, error) {
 		parts[i] = formatted
 	}
 	return strings.Join(parts, "."), nil
+}
+
+func sourcePathWithoutIndexes(path []string) []string {
+	result := make([]string, 0, len(path))
+	for _, part := range path {
+		if _, ok := pathIndexComponent(part); ok {
+			continue
+		}
+		result = append(result, part)
+	}
+	return result
 }
 
 func (w *cfxMarshalWriter) writeAssignment(path []string, key string, value Value) error {
@@ -917,7 +1125,7 @@ func (w *cfxMarshalWriter) writeAssignment(path []string, key string, value Valu
 		return err
 	}
 	fullPath := append(append([]string(nil), path...), key)
-	pathText := strings.Join(fullPath, ".")
+	pathText := displayPath(fullPath)
 	assertion, err := w.takeAssertion(pathText, normalized)
 	if err != nil {
 		return err
@@ -1108,7 +1316,7 @@ func formatCanonicalCFXKey(key string) (string, error) {
 	if !utf8.ValidString(key) || key == "" || containsMarshalControl(key) {
 		return "", marshalUnsupported(fmt.Sprintf("CFX key %q is not representable", key))
 	}
-	if validCanonicalBareKey(key) {
+	if validCanonicalBareKey(key) && key != "---" {
 		return key, nil
 	}
 	return quoteCanonicalCFXBasic(key), nil

@@ -25,6 +25,19 @@ static char *read_file(const char *path, uint64_t *size) {
 
 static int exists(const char *path) { FILE *file = fopen(path, "rb"); if (!file) return 0; fclose(file); return 1; }
 
+static char *take_change_field(char **cursor) {
+    if (!cursor || !*cursor) return NULL;
+    char *field = *cursor;
+    char *separator = strchr(field, '\t');
+    if (separator) {
+        *separator = 0;
+        *cursor = separator + 1;
+    } else {
+        *cursor = NULL;
+    }
+    return field;
+}
+
 static cfx_mode_t mode_for(const char *language) {
     if (!strcmp(language, "conf")) return CFX_MODE_CONF;
     if (!strcmp(language, "ini")) return CFX_MODE_INI;
@@ -105,6 +118,7 @@ static int make_builder(cfx_instance_t *instance, const char *kind, const char *
     else if (!strcmp(kind, "float")) value_kind = CFX_VALUE_KIND_FLOAT;
     else if (!strcmp(kind, "boolean")) value_kind = CFX_VALUE_KIND_BOOLEAN;
     else if (!strcmp(kind, "null")) value_kind = CFX_VALUE_KIND_NULL;
+    else if (!strcmp(kind, "table")) value_kind = CFX_VALUE_KIND_TABLE;
     if (cfx_value_builder_create(instance, value_kind, out, NULL) != CFX_STATUS_OK) return 0;
     if (value_kind == CFX_VALUE_KIND_STRING) {
         size_t n = strlen(literal); const char *text = literal;
@@ -243,10 +257,14 @@ static int apply_changes(cfx_instance_t *instance, cfx_document_t *document, con
     uint64_t revision = 0; char *line = text;
     while (line && *line) {
         char *end = strchr(line, '\n'); if (end) *end = 0;
-        char *op = strtok(line, "\t"), *pointer = strtok(NULL, "\t"), *kind = strtok(NULL, "\t"), *literal = strtok(NULL, "\t");
+        char *cursor = line;
+        char *op = take_change_field(&cursor);
+        char *pointer = take_change_field(&cursor);
+        char *kind = take_change_field(&cursor);
+        char *literal = take_change_field(&cursor);
         cfx_path_t *target = NULL; cfx_value_builder_t *builder = NULL; cfx_error_t *error = NULL; cfx_status_t status = CFX_STATUS_OK;
         if (!op || !pointer || !make_path(instance, pointer, &target)) { free(text); return 0; }
-        if (!strcmp(op, "replace-scalar") || !strcmp(op, "insert-assignment") || !strcmp(op, "append-array")) {
+        if (!strcmp(op, "replace-scalar") || !strcmp(op, "insert-assignment") || !strcmp(op, "append-array") || !strcmp(op, "append-array-entry")) {
             if (!kind || !literal || !make_builder(instance, kind, literal, &builder)) { cfx_path_release(target); free(text); return 0; }
         }
         if (!strcmp(op, "replace-scalar")) status = cfx_document_replace_scalar(document, target, builder, revision, &error);
@@ -256,6 +274,8 @@ static int apply_changes(cfx_instance_t *instance, cfx_document_t *document, con
         else if (!strcmp(op, "remove-table")) status = cfx_document_remove_table(document, target, revision, &error);
         else if (!strcmp(op, "append-array")) status = cfx_document_append_array(document, target, builder, revision, &error);
         else if (!strcmp(op, "remove-array-element")) status = cfx_document_remove_array_element(document, target, strtoull(kind, NULL, 10), revision, &error);
+        else if (!strcmp(op, "append-array-entry")) status = cfx_document_append_array_entry(document, target, builder, revision, &error);
+        else if (!strcmp(op, "remove-array-entry")) status = cfx_document_remove_array_entry(document, target, strtoull(kind, NULL, 10), revision, &error);
         else if (!strcmp(op, "set-assertion")) status = cfx_document_set_assertion(document, target, (const uint8_t *)kind, (uint64_t)strlen(kind), revision, &error);
         else if (!strcmp(op, "remove-assertion")) status = cfx_document_remove_assertion(document, target, revision, &error);
         else { if (error) cfx_error_release(error); if (builder) cfx_value_builder_release(builder); cfx_path_release(target); free(text); return 0; }
@@ -303,25 +323,91 @@ static int run_fixture(cfx_instance_t *instance, const char *language, const cha
     cfx_document_release(document); return 1;
 }
 
+static int compare_stems(const void *left, const void *right) {
+    return strcmp(*(const char *const *)left, *(const char *const *)right);
+}
+
+static int collect_source_stems(const char *directory, const char *extension, char ***stems_out, size_t *count_out) {
+    DIR *dir = opendir(directory);
+    if (!dir) return 0;
+    char **stems = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        const char *dot = strrchr(entry->d_name, '.');
+        if (!dot || strcmp(dot, extension) != 0) continue;
+        size_t length = (size_t)(dot - entry->d_name);
+        if (length == 0 || length >= 256) {
+            closedir(dir);
+            for (size_t i = 0; i < count; ++i) free(stems[i]);
+            free(stems);
+            return 0;
+        }
+        char *stem = (char *)malloc(length + 1);
+        if (!stem) {
+            closedir(dir);
+            for (size_t i = 0; i < count; ++i) free(stems[i]);
+            free(stems);
+            return 0;
+        }
+        memcpy(stem, entry->d_name, length);
+        stem[length] = 0;
+        if (count == capacity) {
+            size_t next = capacity ? capacity * 2 : 16;
+            char **grown = (char **)realloc(stems, next * sizeof(char *));
+            if (!grown) {
+                free(stem);
+                closedir(dir);
+                for (size_t i = 0; i < count; ++i) free(stems[i]);
+                free(stems);
+                return 0;
+            }
+            stems = grown;
+            capacity = next;
+        }
+        stems[count++] = stem;
+    }
+    closedir(dir);
+    qsort(stems, count, sizeof(char *), compare_stems);
+    *stems_out = stems;
+    *count_out = count;
+    return 1;
+}
+
 int main(void) {
     cfx_instance_t *instance = NULL;
     assert(cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL) == CFX_STATUS_OK);
     const char *languages[] = {"conf", "ini", "cfx"};
     const char *categories[] = {"valid", "invalid", "canonical", "lossless", "limits"};
-    for (size_t l = 0; l < 3; ++l) for (size_t c = 0; c < 5; ++c) {
-        char directory[512]; (void)snprintf(directory, sizeof(directory), "%s/tests/fixtures/spec/%s/%s", CFX_SOURCE_DIR, languages[l], categories[c]);
-        DIR *dir = opendir(directory); if (!dir) continue;
-        struct dirent *entry;
-        while ((entry = readdir(dir)) != NULL) {
-            const char *dot = strrchr(entry->d_name, '.'); if (!dot) continue;
+    int failures = 0;
+    for (size_t l = 0; l < 3; ++l) {
+        for (size_t c = 0; c < 5; ++c) {
+            char directory[512];
+            (void)snprintf(directory, sizeof(directory), "%s/tests/fixtures/spec/%s/%s", CFX_SOURCE_DIR, languages[l], categories[c]);
             const char *extension = !strcmp(languages[l], "conf") ? ".conf" : !strcmp(languages[l], "ini") ? ".ini" : ".cfx";
-            if (strcmp(dot, extension) != 0) continue;
-            char stem[256]; size_t length = (size_t)(dot - entry->d_name); if (length >= sizeof(stem)) continue;
-            memcpy(stem, entry->d_name, length); stem[length] = 0;
-            assert(run_fixture(instance, languages[l], categories[c], stem));
+            char **stems = NULL;
+            size_t stem_count = 0;
+            if (!collect_source_stems(directory, extension, &stems, &stem_count)) {
+                fprintf(stderr, "CFX_DISCOVERY failed %s/%s: missing or unreadable category directory\n", languages[l], categories[c]);
+                failures += 1;
+                continue;
+            }
+            for (size_t i = 0; i < stem_count; ++i) {
+                char case_id[512];
+                (void)snprintf(case_id, sizeof(case_id), "%s/%s/%s", languages[l], categories[c], stems[i]);
+                int okay = run_fixture(instance, languages[l], categories[c], stems[i]);
+                printf("CFX_CASE %s %s\n", case_id, okay ? "passed" : "failed");
+                fflush(stdout);
+                if (!okay) {
+                    fprintf(stderr, "CFX_CASE %s failed\n", case_id);
+                    failures += 1;
+                }
+                free(stems[i]);
+            }
+            free(stems);
         }
-        closedir(dir);
     }
     assert(cfx_instance_release(instance) == CFX_STATUS_OK);
-    return 0;
+    return failures ? 1 : 0;
 }

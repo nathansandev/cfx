@@ -17,6 +17,9 @@ enum class syntax_node_kind {
   trivia,
   comment,
   section,
+  array_section,
+  array_entry,
+  array_separator,
   assignment,
   value,
 };
@@ -72,6 +75,8 @@ class syntax_document {
   result<void> remove_table(std::string_view path);
   result<void> append_array(std::string_view path, const value& replacement);
   result<void> remove_array_element(std::string_view path, std::size_t index);
+  result<void> append_array_entry(std::string_view path, const value& replacement);
+  result<void> remove_array_entry(std::string_view path, std::size_t index);
   result<void> set_assertion(std::string_view path, std::string_view assertion);
   result<void> remove_assertion(std::string_view path);
 

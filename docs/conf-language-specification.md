@@ -14,7 +14,7 @@ This document defines the repository-owned CONF language. It is a conservative, 
 configuration language and does not define application-specific directive languages.
 
 The specification is **Approved** and is the complete, self-contained authority for CONF v0.1.0.
-Its executable conformance fixtures are the flat files in
+Its executable specification fixtures are the flat files in
 `tests/fixtures/spec/conf/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
 semantic changes require a separately approved version.
 
@@ -25,6 +25,8 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **CONF**.
+- CONF is a repository-owned closed configuration language for `.conf` files (v0.1.0).
+- CONF is not a profile of CFX and not an alias for any external `.conf` dialect.
 - CONF values are strings and tables only.
 - The root is a string-keyed table.
 - Sections select one level of named tables. A section may be reopened to add new assignments.
@@ -32,8 +34,10 @@ define host-language APIs or application behavior.
   or schema declarations.
 
 CONF is intentionally narrower than application-specific directive, shell, server, and registry
-configuration languages. The compatibility boundary is summarized in the compatibility section
-below. The source notes used during authoring are cached locally in `tmp/web-references/`.
+configuration languages. There is no universal `.conf` grammar and no claim of compatibility with
+Apache, NGINX, or other external families. The compatibility boundary is summarized in the
+compatibility section below. The source notes used during authoring are cached locally in
+`tmp/web-references/`.
 
 ## Implementation evidence (non-normative)
 
@@ -282,11 +286,11 @@ these categories is portable. The category names below are the exact CONF spelli
 A CONF parser MUST NOT emit any other category spelling. In particular, CONF has no quoted-string
 production, so `invalid-string` and `invalid-escape` do not apply.
 
-Error messages MUST NOT be used for conformance comparison.
+Error messages MUST NOT be used for specification comparison.
 
 ## Resource accounting
 
-Resource limits do not change CONF grammar or semantic values. An explicit conformance profile MAY
+Resource limits do not change CONF grammar or semantic values. An explicit specification profile MAY
 impose finite limits. This specification defines the logical accounting and failure positions used
 when such a profile is selected; profile defaults and configuration interfaces are not language
 rules.
@@ -323,7 +327,7 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For the other limits, it is the declaration or source range
 whose accounting would exceed the profile.
 
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
 profile to exercise the input-byte boundary.
 
 ## Canonical encoding
@@ -369,10 +373,10 @@ values or an expected error. An optional lossless modification case also carries
 `<stem>.changes` together with post-change `<stem>.expected.values` and
 `<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
 instructions for a host configuration-modification API; it is not CONF grammar. The Go
-language-local conformance test scans these directories deterministically; there is no separate
+language-local specification test scans these directories deterministically; there is no separate
 index or validator command.
 
-The conformance corpus covers root and section assignments, empty and raw values, whitespace,
+The specification corpus covers root and section assignments, empty and raw values, whitespace,
 comments, literal comment markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8,
 BOM handling, final-line handling, canonical ordering, source-preserving identity, optional
 configuration-modification cases under lossless, and accepted/rejected limit settings. Every source

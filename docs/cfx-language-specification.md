@@ -2,22 +2,20 @@
 title: "CFX Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-03
+last_updated: 2026-09-22
 author: cfx team
 language: CFX
-version: v0.1.0
 ---
 
 # CFX Language Specification
 
 This document defines CFX as an independent, deterministic, typed configuration data language.
-CFX remains an alpha language in the `v0.x.x` series and may evolve only through the
-specification-first process.
+CFX remains an alpha language and may evolve only through the specification-first process.
 
-The specification is **Approved** and is the complete, self-contained authority for CFX v0.1.0.
-Its executable conformance fixtures are the flat files in
+The specification is **Approved** and is the complete, self-contained authority for CFX. Its
+executable specification fixtures are the flat files in
 `tests/fixtures/spec/cfx/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
-semantic changes require a separately approved version.
+semantic changes require a separately approved specification change.
 
 This document contains the CFX grammar, lexical rules, semantic values and declaration rules,
 diagnostics, resource accounting, and textual encodings. It is complete for CFX. It does not
@@ -26,7 +24,10 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **CFX**, derived from **Config Extended**.
+- CFX is the evolving repository-owned configuration data language for `.cfx` files.
 - CFX is a configuration data language, not a schema language.
+- CONF and INI are separate closed languages in the same library family; CFX is not a superset
+  claim over external `.conf` or `.ini` dialects.
 - The root is a string-keyed table.
 - The execution model is data-only: parsing does not import files, read the environment,
   interpolate values, execute code, or resolve secrets.
@@ -34,7 +35,8 @@ define host-language APIs or application behavior.
 The grammar and all CFX language rules are in this document. The EBNF below defines the syntactic
 productions; the surrounding sections define lexical context, semantics, diagnostics, resource
 accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
-are outside the language definition.
+are outside the language definition. CFX includes anonymous array-of-tables sections with the
+entry-boundary rules defined below.
 
 ## Implementation evidence (non-normative)
 
@@ -72,7 +74,7 @@ The following grammar is repository EBNF v1. Terminals are Unicode scalar values
 otherwise. `end-of-input` is a zero-width marker and is not an input character.
 
 ```ebnf
-(* CFX v0.1.0 grammar. *)
+(* CFX grammar. *)
 
 unicode-scalar = ? one Unicode scalar in U+0000 through U+10FFFF, excluding U+D800 through U+DFFF ? ;
 control-scalar = ? one scalar in U+0000 through U+001F or U+007F through U+009F ? ;
@@ -130,9 +132,12 @@ array = "[", trivia, [ value, trivia, { ",", trivia, value, trivia }, [ ",", tri
 pair = key, inline-trivia, "=", trivia, value ;
 inline-table = "{", trivia, [ pair, trivia, { ",", trivia, pair, trivia }, [ ",", trivia ] ], "}" ;
 section-body = hspace, "[", inline-trivia, path, inline-trivia, "]", inline-trivia, [ line-comment ] ;
+array-section-body = hspace, "[", "[", inline-trivia, path, inline-trivia, "]", inline-trivia,
+                     "]", inline-trivia, [ line-comment ] ;
+array-separator-body = hspace, "-", "-", "-", inline-trivia, [ line-comment ] ;
 assignment-body = hspace, path, inline-trivia, [ ":", inline-trivia, type-name ], inline-trivia,
-                  "=", inline-trivia, value, inline-trivia, [ line-comment ] ;
-statement = section-body | assignment-body ;
+                   "=", inline-trivia, value, inline-trivia, [ line-comment ] ;
+statement = array-section-body | array-separator-body | section-body | assignment-body ;
 statement-separator = line-end, trivia ;
 document = [ bom ], trivia, [ statement, { statement-separator, statement } ], trivia, end-of-input ;
 
@@ -168,10 +173,13 @@ column is the next scalar position after the complete valid scalars on that line
 
 The first offending position is selected from the original source, before semantic trimming or
 escape decoding. A lexical error is positioned at the first offending byte. A syntax error is
-positioned at the first token that makes the production impossible. Duplicate declarations are
-positioned at the second key or section path, not the first; the source position of the first
-declaration is retained when one exists. A resource-profile failure is positioned before the
-allocation or append that would exceed the selected profile.
+positioned at the first token that makes the production impossible. Duplicate and conflict
+diagnostics are positioned at the start of the second declaration path, not at the first
+declaration or at the leaf or later component where the conflict is discovered. For a dotted
+assignment, the path starts at its first key component. For a section path, it starts at the first
+key component after the opening bracket. The source position of the first declaration is retained
+when one exists. A resource-profile failure is positioned before the allocation or append that
+would exceed the selected profile.
 
 ## Lexical rules
 
@@ -204,6 +212,11 @@ it does not split a path. Quoted keys are never multiline.
 A path is one or more key components separated by dots. Dots and surrounding inline trivia are
 separators only outside quoted keys. A path component may therefore contain a literal dot only
 when it is quoted.
+
+At a CFX statement position, a bare scan that consists of exactly three hyphens is the `---`
+array-entry separator punctuation. The scan is maximal before classification. Consequently
+`--- = 5` is not an assignment, while `---- = 5` and `---abc = 5` remain assignments with bare
+keys. This punctuation rule is CFX-specific; CONF and INI retain their existing lexers.
 
 ### Strings
 
@@ -344,10 +357,10 @@ non-finite-float.
 
 ### Documents and statements
 
-A document contains sections, assignments, whitespace, and comments. A top-level assignment or
-section declaration ends at LF, CRLF, or end of input. Compound values may contain line endings and
-comments internally. A second top-level statement cannot begin on the same line after a completed
-statement.
+A document contains sections, array sections, array-entry separators, assignments, whitespace, and
+comments. A top-level assignment, section declaration, array-section declaration, or array-entry
+separator ends at LF, CRLF, or end of input. Compound values may contain line endings and comments
+internally. A second top-level statement cannot begin on the same line after a completed statement.
 
 ### Assignments
 
@@ -370,12 +383,28 @@ closed table value and cannot be reopened or extended by a later section or dott
 a declaration is `duplicate-or-conflicting-section`. A scalar or array at an intermediate path
 causes `scalar-table-conflict` when a child path or section requires a table.
 
+An array section header is a path enclosed in double brackets, `[[path]]`. It creates the array at
+the path when absent, appends one open table entry, and selects that entry. Repeating the same array
+section header appends another entry. A `---` line appends one more open table entry to the active
+array section and selects it. The separator is valid only while an array-section scope is active;
+otherwise it is an `unexpected-token` error.
+
+While an array-section scope is active, assignments, comments, blank lines, and headers whose paths
+resolve through that array retain the scope. A header such as `[servers.tls]` after `[[servers]]`
+selects `tls` in the last `servers` entry. A header that moves to another table closes the scope.
+Path descent through an array-section array always selects its last entry. Arrays written as ordinary
+assignments, including inline arrays of tables, are opaque to path descent and cannot be extended by
+array-section headers.
+
 ### Arrays
 
 Arrays are ordered and may contain any CFX value, including nested arrays and tables. Elements are
 separated by commas. A final comma before the closing bracket is optional. Whitespace and all
 comment forms are allowed between the opening delimiter, elements, commas, and closing delimiter.
 An omitted element, doubled comma, or missing closing delimiter is an `unexpected-token` error.
+An array created by `[[path]]` or `---` is still the ordinary `array` value kind. Its elements are
+open tables, and an indexed semantic path uses the spelling `path[0].member`. Inline arrays remain
+ordinary values and do not acquire open-entry path semantics.
 
 ### Inline tables
 
@@ -411,6 +440,10 @@ to signed integer reproduce the original value. A known assertion applied to ano
 `unknown-type-assertion` positioned at its name. Value equality ignores assertions; semantic
 equivalence and canonical output include the normalized assertion.
 
+Assertions attached to array-section entries use indexed paths such as `products[0].name`. The
+index is zero-based and identifies the corresponding table in the array. The same indexed spelling
+is used by semantic assertion metadata and canonical emission.
+
 ## Duplicate and conflict rules
 
 - A repeated assignment to the same table and key is `duplicate-key`.
@@ -418,6 +451,10 @@ equivalence and canonical output include the normalized assertion.
 - A section or dotted assignment that targets a closed inline table is
   `duplicate-or-conflicting-section`.
 - A scalar or array used as a table path component is `scalar-table-conflict`.
+- A `---` separator without an active array-section scope is `unexpected-token`.
+- An array-section header conflicting with a scalar, table, closed inline table, or opaque array
+  uses `scalar-table-conflict` or `duplicate-or-conflicting-section` according to the conflicting
+  declaration.
 - A table and a scalar cannot occupy the same semantic leaf.
 - Duplicate keys inside an inline table are `duplicate-key`.
 - The source position of the first declaration is retained for duplicate and conflict diagnostics
@@ -441,9 +478,9 @@ these categories is portable. The category names below are the exact CFX spellin
 | `integer-overflow` | An integer is outside signed 64-bit range. | The first byte of the maximally scanned candidate. |
 | `float-underflow` | A nonzero finite float rounds to zero. | The first byte of the maximally scanned candidate. |
 | `non-finite-float` | A float conversion is non-finite or an explicit non-finite spelling is used. | The first byte of the maximally scanned candidate or spelling. |
-| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
-| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. | The second section/path name. The conflicting declaration position is required when it exists. |
-| `scalar-table-conflict` | A scalar or array conflicts with a required table path. | The second conflicting key, section name, or path component. The first declaration position is required when it exists. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The start of the second assignment path. The first declaration position is required in the diagnostic when it exists. |
+| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. | The start of the second section/path. The conflicting declaration position is required when it exists. |
+| `scalar-table-conflict` | A scalar or array conflicts with a required table path. | The start of the second assignment or section path. The first declaration position is required when it exists. |
 | `type-assertion-mismatch` | A known assertion does not accept the assigned value kind. | The assertion name. |
 | `unknown-type-assertion` | An assertion name is not supported. | The assertion name. |
 | `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, opening delimiter, declaration, token, or source range whose accounting would exceed the profile. |
@@ -453,7 +490,7 @@ A CFX parser MUST NOT emit any other category spelling.
 
 ## Resource accounting
 
-Resource limits do not change CFX grammar or semantic values. An explicit conformance profile MAY
+Resource limits do not change CFX grammar or semantic values. An explicit specification profile MAY
 impose finite limits. This specification defines the logical accounting and failure positions used
 when such a profile is selected; profile defaults and configuration interfaces are not language
 rules.
@@ -470,7 +507,8 @@ The following counters are logical counters, not host allocation sizes:
   each nested array or table transition count once.
 - **Total values** count each semantic value node once, before it is stored. The root is
   structural and every scalar, array, inline table, and path-created/open table below it
-  contributes once. CFX table members' values are counted recursively. Type assertions, comments,
+  contributes once. An array-section array and each appended open table entry contribute once.
+  CFX table members' values are counted recursively. Type assertions, comments,
   whitespace, and source delimiters do not count.
 - **Table entries** count each key/value member inserted into any semantic table once, in one
   global document counter. A path-created table member and each inline-table member count when
@@ -478,7 +516,8 @@ The following counters are logical counters, not host allocation sizes:
   member. The root table itself is not an entry.
 - **Array elements** count each element of its containing CFX array. The count is per array, not a
   replacement for any global value limit. Nested arrays each have their own element counter, and
-  an empty array has zero elements.
+  an empty array has zero elements. Each `[[path]]` or `---` entry charges one element in its
+  containing array before the entry is appended.
 - **String bytes** count UTF-8 bytes in decoded semantic string values after quote and escape
   processing. The count is global across the document; an empty string contributes zero. CFX
   assertion names and other metadata are not string values.
@@ -498,7 +537,7 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For nesting depth, it is the opening delimiter or path-created
 table transition whose inclusion would exceed the limit.
 
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
 profile to exercise the input-byte boundary; the `shallow-array` and `deep-array` profiles are
 explicit test profiles.
 
@@ -507,30 +546,40 @@ explicit test profiles.
 Canonical encoding serializes the semantic result without comments or source trivia.
 
 1. Output is valid UTF-8 with LF line endings.
-2. At every table level, direct assignments are emitted before child section tables.
-3. Direct assignments and child paths are each sorted by decoded key components using lexicographic
-   UTF-8 byte order. Section paths compare component by component.
-4. Every open child table, whether created by a section or by a dotted assignment, is emitted using
+2. At every table level, direct assignments, including inline table and inline array values, are
+   emitted before section blocks.
+3. Direct assignment keys are sorted by decoded key components using lexicographic UTF-8 byte
+   order.
+4. After direct assignments, all section blocks opened from that table level are emitted in one
+   sequence sorted by decoded child path using the same byte order. Ordinary child tables and
+   array-section blocks participate in this one ordering sequence. Section paths compare
+   component by component.
+5. Every open child table, whether created by a section or by a dotted assignment, is emitted using
    a canonical section header. Dotted assignments are therefore normalized into their path-created
    table and leaf assignment representation. Structural parent tables introduced only to reach a
    descendant are not emitted as empty sections; the descendant section header carries the full path.
    A table-valued direct assignment is emitted as an inline table; closed inline tables are never
-   converted into sections.
-5. Bare keys are used when representable; otherwise canonical basic quoted keys use minimal
+   converted into sections. A nonempty array whose direct elements are all tables is emitted at a
+   table level that has not descended through an array entry as an array-section block: the first
+   entry uses `[[path]]`, later entries use `---`, and each entry's direct members precede its child
+   sections. Empty arrays, mixed arrays, and arrays nested inside another array remain inline. If
+   retaining an array-level assertion requires an inline assignment, that assignment remains inline
+   because the array-section header has no assertion position.
+6. Bare keys are used when representable; otherwise canonical basic quoted keys use minimal
    escaping. Quoted and bare spellings of equal decoded keys therefore canonicalize identically.
    Section headers contain no interior padding (`[path]`), and path dots have no surrounding padding.
-6. Assignments use exactly one ASCII space on each side of `=`. A type assertion, when present, is
+7. Assignments use exactly one ASCII space on each side of `=`. A type assertion, when present, is
    adjacent to its path with `:` and is emitted using a lowercase assertion name.
-7. Booleans and null use lowercase spellings.
-8. Arrays use comma-space separators, no trailing comma, and no interior padding except where a
+8. Booleans and null use lowercase spellings.
+9. Arrays use comma-space separators, no trailing comma, and no interior padding except where a
    multiline value is required. Inline tables use `key = value` pairs, a single space after `{`
    and before `}` when nonempty, comma-space separators, and no trailing comma.
-9. Basic strings are used when the semantic string contains no LF. A string containing LF uses the
+10. Basic strings are used when the semantic string contains no LF. A string containing LF uses the
    canonical multiline form with LF body line endings and no indentation stripping. Basic-string
    escapes are minimal. In multiline bodies, every `"` and `\\` is escaped, control characters use
    the defined lowercase names, and Unicode escapes use uppercase hexadecimal digits. This rule is
    deterministic even when quote characters occur adjacent to the closing delimiter.
-10. Finite floats use the shortest decimal representation that round-trips to the same binary64
+11. Finite floats use the shortest decimal representation that round-trips to the same binary64
       under round-to-nearest, ties-to-even, subject first to the required notation selected below.
       The notation rule takes precedence over total character length: fixed notation is used for
       decimal exponents from -6 through 20 inclusive, and scientific notation is used otherwise.
@@ -542,10 +591,12 @@ Canonical encoding serializes the semantic result without comments or source tri
       according to the selected decimal exponent and retains `.0` when its fractional part would
       otherwise be empty. A float spelling always contains a decimal point or exponent. Negative
       zero is emitted as `-0.0`.
-11. At each document level, direct-assignment output and child-section output are separated by
-    exactly one empty LF line. Consecutive section blocks are separated by exactly one empty LF line.
-    No leading or trailing empty line is emitted.
-12. An empty document encodes as zero bytes. A non-empty document ends with exactly one LF.
+12. At each document level, direct-assignment output and section-block output are separated by
+     exactly one empty LF line. Consecutive section blocks are separated by exactly one empty LF line.
+     Array-section entries retain array order, have one empty LF line before each later `---`
+     separator, and use the same block spacing before and after the array-section block. No leading
+     or trailing empty line is emitted.
+13. An empty document encodes as zero bytes. A non-empty document ends with exactly one LF.
 
 Canonical output MUST reparse to an equivalent semantic result. It MUST fail with
 `unsupported-representation` if a value cannot be encoded without changing its semantic kind or
@@ -561,6 +612,7 @@ it, rendering an unmodified valid CFX source MUST preserve:
 - source order, key spelling, quote style, escape spelling, and numeric lexemes;
 - section versus dotted-assignment representation;
 - array and inline-table layout, comments, and trailing commas;
+- array-section headers, entry separators, entry boundaries, and the exact source spelling of paths;
 - multiline-string delimiters, body bytes, and type-assertion spelling.
 
 The semantic result retains normalized assertion metadata but does not retain source trivia. This
@@ -568,7 +620,7 @@ specification does not define source-preserving data structures or editing opera
 
 ## Executable examples and coverage
 
-The executable fixture corpus is the five flat category directories under
+The executable fixture corpus uses five flat category directories in
 [`tests/fixtures/spec/cfx/`](../tests/fixtures/spec/cfx/). A source file and its artifacts are
 sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
 `<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
@@ -576,21 +628,21 @@ ordinary lossless cases use expected output, and limits cases use `<stem>.limits
 values or an expected error. An optional lossless modification case also carries
 `<stem>.changes` together with post-change `<stem>.expected.values` and
 `<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
-instructions for a host configuration-modification API; it is not CFX grammar. The Go
-language-local conformance test scans these directories deterministically; there is no separate
-index or validator command.
+instructions for a host configuration-modification API; it is not CFX grammar. The specification
+tests scan these directories deterministically; there is no separate index or validator command.
 
-The conformance corpus covers all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots,
-dotted paths and sections, arrays, inline tables, trailing commas, all eight assertion names, positive
-and negative assertion cases, exact integer-to-float boundaries, assertion mismatches and unknown names,
-all comment forms, all defined escape families and Unicode scalar boundaries, multiline strings,
-duplicate and path conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical
-ordering, source-preserving identity, optional configuration-modification cases under lossless, and
-per-case limit settings. Every source has its expected artifact beside it.
+The specification corpus covers all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots,
+dotted paths and sections, array sections and `---` scope transitions, indexed entry assertions,
+arrays, inline tables, trailing commas, all eight assertion names, positive and negative assertion
+cases, exact integer-to-float boundaries, assertion mismatches and unknown names, all comment forms,
+all defined escape families and Unicode scalar boundaries, multiline strings, duplicate and path
+conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical ordering,
+source-preserving identity, optional configuration-modification cases under lossless, and per-case
+limit settings. Every source has its expected artifact beside it.
 
 ## Explicit non-features
 
-CFX v0.1.0 does not define:
+CFX does not define:
 
 - schemas, struct declarations, inheritance, or implicit table merging;
 - imports, includes, environment access, interpolation, or secret resolution;
@@ -601,21 +653,28 @@ CFX v0.1.0 does not define:
 - implementation-specific custom tags;
 - incremental stream parsing without a separately approved stream contract.
 
-## Versioning and evolution
+## Evolution
 
-CFX v0.1.0 is the initial evolving baseline. Future additive or intentionally breaking changes use
-a new `v0.x.0` document and describe their differences from the previous version. A clarification
-that does not change accepted semantics may use a correction release. No implementation may add
-syntax outside this specification-first process, and every new feature requires updated grammar,
-semantics, canonical and source-preserving rendering rules, diagnostics, limits, and conformance
-cases.
+CFX evolves through the specification-first process. Every accepted feature requires synchronized
+grammar, semantics, canonical and source-preserving rendering rules, diagnostics, limits, and
+specification cases. A clarification that does not change accepted semantics may correct the
+specification without changing the language. No implementation may add syntax outside this process.
+
+## Bare-key compatibility
+
+At a CFX statement position, the exact three-hyphen scan is the `---` array-entry separator. Thus
+`--- = 5` is not an assignment and must be renamed. Bare keys beginning with the same characters
+remain available when their maximal scan is different, so `---- = 5` and `---abc = 5` remain valid.
+This punctuation rule is CFX-specific; CONF and INI retain their existing lexers.
 
 ## Approval record
 
-- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 fixture cases passed.
-- Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; the float-notation contradiction and implementation-evidence gap were resolved, with no remaining findings.
-- Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 55 fixture cases, including all eight assertion names, numeric boundaries, invalid UTF-8, comment forms, canonical float notation, lossless identity, and per-case limit settings.
+- Independent specification review: resolved: final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 fixture cases passed.
+- Adversarial specification review: resolved: final repository verification by `adversarial-docs-reviewer`, 2026-08-29; the float-notation contradiction and implementation-evidence gap were resolved, with no remaining findings.
+- Project-owner decision: approved: project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
+- Conformance impact: the fixture corpus includes array-section syntax, separator scope, indexed
+  assertions, canonical block output, source-preserving edits, and array-entry resource accounting.
+- Implementation status: Go, C, C++, and Rust are exercised against the shared CFX fixture corpus.
 - Approved artifact paths: `docs/cfx-language-specification.md` and `tests/fixtures/spec/cfx/`.
-- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
+- Language-boundary correction: 2026-09-03: application integration, host binding, profile
   configuration, API error context, and editing architecture were removed from this specification.

@@ -1,0 +1,43 @@
+name: Cross-Language Verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Shared CFX corpus conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.21.x"
+          cache-dependency-path: go/go.mod
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install C and C++ build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ gcc ninja-build
+
+      - name: Run cross-language verification
+        run: ./tools/verify.sh --report build/verify/report.json
+
+      - name: Upload aggregate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-language-report
+          path: |
+            build/verify/report.json
+            build/verify/logs/
+          if-no-files-found: warn

@@ -1,4 +1,7 @@
-use crate::document::{assertion_accepts, known_assertion};
+use crate::document::{
+    array_index_component, array_index_path_component, assertion_accepts, display_path,
+    known_assertion,
+};
 use crate::error::{Error, ErrorKind, Position, Result};
 use crate::limits::{
     LimitDimension, NormalizedLimits, DEFAULT_MAX_NESTING_DEPTH, MAX_SAFE_RECURSION_DEPTH,
@@ -227,7 +230,9 @@ pub(crate) fn format_cfx_key(key: &str) -> Result<String> {
                 .skip(1)
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
     {
-        return Ok(key.to_owned());
+        if key != "---" {
+            return Ok(key.to_owned());
+        }
     }
     if key.is_empty()
         || key
@@ -373,73 +378,246 @@ fn emit_cfx_table(
         .check(LimitDimension::NestingDepth, depth, 0, None)?;
     let mut direct = Vec::new();
     let mut children = Vec::new();
+    let mut block_arrays = Vec::new();
     for (key, value) in table {
         let mut child_path = path.to_vec();
         child_path.push(key.clone());
         if matches!(value, OwnedValue::Table(_)) && context.open_tables.contains(&child_path) {
             children.push((key, value, child_path));
+        } else if should_emit_block_array(path, key, value, context.assertions) {
+            block_arrays.push((key, value));
         } else {
             direct.push((key, value));
         }
     }
     direct.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
     children.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    block_arrays.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
 
     if !direct.is_empty() {
         let mut lines = Vec::new();
         for (key, value) in direct {
-            let mut value_path = path.to_vec();
-            value_path.push(key.clone());
-            let formatted_key = format_cfx_key(key)?;
-            let assertion = context.assertions.get(&value_path.join("."));
-            let mut lhs = formatted_key;
-            if let Some(assertion) = assertion {
-                if !known_assertion(assertion) {
-                    return Err(unsupported("unknown type assertion"));
-                }
-                if !assertion_accepts(assertion, value) {
-                    return Err(unsupported("type assertion does not accept value"));
-                }
-                context.used_assertions.insert(value_path.join("."));
-                lhs.push(':');
-                lhs.push_str(&assertion.to_ascii_lowercase());
-            }
-            lines.push(format!(
-                "{lhs} = {}",
-                format_cfx_value_with_limits(value, context.limits, depth)?
-            ));
+            lines.push(format_cfx_assignment(key, value, path, context, depth)?);
         }
-        if path.is_empty() {
+        if path.is_empty() || is_array_entry_path(path) {
             context.blocks.push(lines.join("\n"));
         } else {
-            let header = path
-                .iter()
-                .map(|key| format_cfx_key(key))
-                .collect::<Result<Vec<_>>>()?
-                .join(".");
+            let header = format_cfx_path(path)?;
             let mut block = vec![format!("[{header}]")];
             block.extend(lines);
             context.blocks.push(block.join("\n"));
         }
-    } else if !path.is_empty() && context.explicit_tables.contains(path) && children.is_empty() {
-        let header = path
-            .iter()
-            .map(|key| format_cfx_key(key))
-            .collect::<Result<Vec<_>>>()?
-            .join(".");
+    } else if !path.is_empty()
+        && !is_array_entry_path(path)
+        && context.explicit_tables.contains(path)
+        && children.is_empty()
+        && block_arrays.is_empty()
+    {
+        let header = format_cfx_path(path)?;
         context.blocks.push(format!("[{header}]"));
     }
 
-    for (_, value, child_path) in children {
+    let mut sections = Vec::with_capacity(children.len() + block_arrays.len());
+    sections.extend(
+        children
+            .into_iter()
+            .map(|(key, value, path)| (key, value, path, false)),
+    );
+    sections.extend(
+        block_arrays
+            .into_iter()
+            .map(|(key, value)| (key, value, Vec::new(), true)),
+    );
+    sections.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    for (key, value, child_path, is_block_array) in sections {
+        if is_block_array {
+            emit_cfx_block_array(path, key, value, context)?;
+            continue;
+        }
         let child = match value {
             OwnedValue::Table(child) => child,
-            _ => {
-                return Err(unsupported("invalid CFX table value"));
-            }
+            _ => return Err(unsupported("invalid CFX table value")),
         };
         emit_cfx_table(child, &child_path, context, depth.saturating_add(1))?;
     }
     Ok(())
+}
+
+fn emit_cfx_array_entry(
+    table: &Table,
+    path: &[String],
+    context: &mut CfxEmitContext<'_>,
+    depth: u64,
+) -> Result<()> {
+    context
+        .limits
+        .check(LimitDimension::NestingDepth, depth, 0, None)?;
+    let mut direct = Vec::new();
+    let mut children = Vec::new();
+    let mut block_arrays = Vec::new();
+    for (key, value) in table {
+        let mut child_path = path.to_vec();
+        child_path.push(key.clone());
+        if matches!(value, OwnedValue::Table(_)) && context.open_tables.contains(&child_path) {
+            children.push((key, value, child_path));
+        } else if should_emit_block_array(path, key, value, context.assertions) {
+            block_arrays.push((key, value));
+        } else {
+            direct.push((key, value));
+        }
+    }
+    direct.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    children.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    block_arrays.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    let mut direct_lines = Vec::new();
+    for (key, value) in direct {
+        direct_lines.push(format_cfx_assignment(key, value, path, context, depth)?);
+    }
+    if !direct_lines.is_empty() {
+        context.blocks.push(direct_lines.join("\n"));
+    }
+    let mut sections = Vec::with_capacity(children.len() + block_arrays.len());
+    sections.extend(
+        children
+            .into_iter()
+            .map(|(key, value, path)| (key, value, path, false)),
+    );
+    sections.extend(
+        block_arrays
+            .into_iter()
+            .map(|(key, value)| (key, value, Vec::new(), true)),
+    );
+    sections.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    for (key, value, child_path, is_block_array) in sections {
+        if is_block_array {
+            emit_cfx_block_array(path, key, value, context)?;
+            continue;
+        }
+        let child = match value {
+            OwnedValue::Table(child) => child,
+            _ => return Err(unsupported("invalid CFX table value")),
+        };
+        emit_cfx_table(child, &child_path, context, depth.saturating_add(1))?;
+    }
+    Ok(())
+}
+
+fn format_cfx_assignment(
+    key: &str,
+    value: &OwnedValue,
+    path: &[String],
+    context: &mut CfxEmitContext<'_>,
+    depth: u64,
+) -> Result<String> {
+    let mut value_path = path.to_vec();
+    value_path.push(key.to_owned());
+    let mut lhs = format_cfx_key(key)?;
+    let assertion_path = display_path(&value_path);
+    if let Some(assertion) = context.assertions.get(&assertion_path) {
+        if !known_assertion(assertion) {
+            return Err(unsupported("unknown type assertion"));
+        }
+        if !assertion_accepts(assertion, value) {
+            return Err(unsupported("type assertion does not accept value"));
+        }
+        context.used_assertions.insert(assertion_path);
+        lhs.push(':');
+        lhs.push_str(&assertion.to_ascii_lowercase());
+    }
+    Ok(format!(
+        "{lhs} = {}",
+        format_cfx_value_with_limits(value, context.limits, depth)?
+    ))
+}
+
+fn should_emit_block_array(
+    path: &[String],
+    key: &str,
+    value: &OwnedValue,
+    assertions: &std::collections::BTreeMap<String, String>,
+) -> bool {
+    let OwnedValue::Array(values) = value else {
+        return false;
+    };
+    if values.is_empty()
+        || values.iter().any(|value| !matches!(value, OwnedValue::Table(_)))
+        || path.iter().any(|component| array_index_component(component).is_some())
+    {
+        return false;
+    }
+    let mut array_path = path.to_vec();
+    array_path.push(key.to_owned());
+    !assertions.contains_key(&display_path(&array_path))
+}
+
+fn emit_cfx_block_array(
+    path: &[String],
+    key: &str,
+    value: &OwnedValue,
+    context: &mut CfxEmitContext<'_>,
+) -> Result<()> {
+    let OwnedValue::Array(values) = value else {
+        return Err(unsupported("array-section value is not an array"));
+    };
+    if values.is_empty() || values.iter().any(|value| !matches!(value, OwnedValue::Table(_))) {
+        return Err(unsupported("array-section value is not an array of tables"));
+    }
+    let mut array_path = path.to_vec();
+    array_path.push(key.to_owned());
+    context
+        .limits
+        .check(LimitDimension::NestingDepth, array_path.len() as u64, 0, None)?;
+    context
+        .limits
+        .check(LimitDimension::ArrayElements, 0, values.len() as u64, None)?;
+    let header = format_cfx_path(&array_path)?;
+    let mut output = format!("[[{header}]]\n");
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            output.push_str("\n---\n");
+        }
+        let entry = match value {
+            OwnedValue::Table(table) => table,
+            _ => return Err(unsupported("array-section entry is not a table")),
+        };
+        let entry_path = append_index(&array_path, index);
+        let before = context.blocks.len();
+        emit_cfx_array_entry(entry, &entry_path, context, entry_path.len() as u64)?;
+        let entry_blocks = context.blocks.split_off(before);
+        if !entry_blocks.is_empty() {
+            if output.ends_with('\n')
+                && entry_blocks
+                    .first()
+                    .is_some_and(|block| block.starts_with('['))
+            {
+                output.push('\n');
+            }
+            output.push_str(&entry_blocks.join("\n\n"));
+            if !output.ends_with('\n') {
+                output.push('\n');
+            }
+        }
+    }
+    context.blocks.push(output.trim_end_matches('\n').to_owned());
+    Ok(())
+}
+
+fn format_cfx_path(path: &[String]) -> Result<String> {
+    path.iter()
+        .filter(|component| array_index_component(component).is_none())
+        .map(|key| format_cfx_key(key))
+        .collect::<Result<Vec<_>>>()
+        .map(|parts| parts.join("."))
+}
+
+fn is_array_entry_path(path: &[String]) -> bool {
+    path.last().is_some_and(|component| array_index_component(component).is_some())
+}
+
+fn append_index(path: &[String], index: usize) -> Vec<String> {
+    let mut output = path.to_vec();
+    output.push(array_index_path_component(index));
+    output
 }
 
 fn format_conf_value(value: &str) -> Result<String> {

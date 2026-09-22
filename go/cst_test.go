@@ -175,6 +175,54 @@ func TestCSTNodeAssertionMetadata(t *testing.T) {
 	}
 }
 
+func TestCSTArraySectionNodesAndIndexedLookup(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
+	var arraySection, separator bool
+	for _, node := range doc.Nodes() {
+		if node.Kind == CSTNodeArraySection {
+			arraySection = true
+		}
+		if node.Kind == CSTNodeArraySeparator {
+			separator = true
+		}
+	}
+	if !arraySection || !separator {
+		t.Fatalf("array-section nodes = section:%v separator:%v", arraySection, separator)
+	}
+	if node, err := doc.Lookup("products[0]"); err != nil || node.Kind != CSTNodeArraySection {
+		t.Fatalf("first indexed entry lookup = %#v, err=%v", node, err)
+	}
+	if node, err := doc.Lookup("products[1]"); err != nil || node.Kind != CSTNodeArraySeparator {
+		t.Fatalf("second indexed entry lookup = %#v, err=%v", node, err)
+	}
+	if node, err := doc.Lookup("products[1].name"); err != nil || node.Kind != CSTNodeAssignment {
+		t.Fatalf("indexed assignment lookup = %#v, err=%v", node, err)
+	}
+}
+
+func TestCSTRejectsMalformedIndexedPaths(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+	for _, path := range []string{"products..name", "products[]", "products[-1].name", "products[+1].name", "products[01].name"} {
+		if _, ok := doc.Value(path); ok {
+			t.Fatalf("Value(%q) accepted a malformed path", path)
+		}
+		if _, err := doc.Lookup(path); err == nil {
+			t.Fatalf("Lookup(%q) accepted a malformed path", path)
+		}
+	}
+}
+
+func TestCSTLookupPathAcceptsDecodedArrayIndexes(t *testing.T) {
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
+	node, err := doc.LookupPath([]string{"products", "1", "name"})
+	if err != nil || node.Kind != CSTNodeAssignment {
+		t.Fatalf("LookupPath with bare index = %#v, err=%v", node, err)
+	}
+	if got, ok := doc.Value("products[1].name"); !ok || got != (String{S: "Nail"}) {
+		t.Fatalf("indexed Value = (%v, %v)", got, ok)
+	}
+}
+
 func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 	dir := t.TempDir()
 	tests := []struct {
@@ -379,7 +427,7 @@ func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
 	}
 
 	// BOM counts: three BOM bytes fill the limit, so the next scalar is excluded at offset 3.
-	withScalar := append(append([]byte(nil), bom...), 'k', 'e', 'y', ' ', '=', ' ', '1', '\n'...)
+	withScalar := append(append([]byte(nil), bom...), []byte("key = 1\n")...)
 	probe := &limitProbeReader{data: withScalar, maxRead: 4}
 	_, err = ParseCSTReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 3})
 	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)

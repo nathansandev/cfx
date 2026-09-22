@@ -1,4 +1,6 @@
-use cfx::{parse_with_filename, Mode, NodeKind, Options, OwnedValue, SyntaxDocument};
+use cfx::{
+    parse_with_filename, Mode, NodeKind, Options, OwnedValue, SyntaxDocument, Table,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -104,4 +106,24 @@ fn cfx_array_edits_preserve_multiline_layout_and_comment_ranges() {
     );
     syntax.remove_array_element("values", 0).unwrap();
     assert_eq!(syntax.source(), b"values = [\n  2,\n  3,\n]\n");
+}
+
+#[test]
+fn cfx_array_table_edits_preserve_entry_headers_and_indexed_nodes() {
+    let source = b"[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n";
+    let mut syntax = SyntaxDocument::new(source, Mode::ModeCfx).unwrap();
+    assert_eq!(syntax.lookup("products[0]").unwrap().kind(), NodeKind::ArraySection);
+    assert_eq!(
+        syntax.lookup("products[1]").unwrap().kind(),
+        NodeKind::ArraySeparator
+    );
+
+    syntax
+        .append_array_entry("products", OwnedValue::table(Table::new()))
+        .unwrap();
+    syntax.remove_array_entry("products", 1).unwrap();
+    assert_eq!(
+        syntax.source(),
+        b"[[products]]\nname = \"Hammer\"\n---\n"
+    );
 }

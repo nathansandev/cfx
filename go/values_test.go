@@ -80,6 +80,22 @@ func TestTablePathAndSplitPath(t *testing.T) {
 			}
 		}
 	}
+	indexed := Table{
+		"products": Array{V: []Value{
+			TableValue{T: Table{"name": String{S: "Hammer"}}},
+		}},
+	}
+	if got, ok := indexed.Path("products[0].name"); !ok || got != (String{S: "Hammer"}) {
+		t.Fatalf("Path(products[0].name) = (%v, %v)", got, ok)
+	}
+	if got := SplitPath("products[0].name"); len(got) != 3 || got[0] != "products" || got[1] != "\x000" || got[2] != "name" {
+		t.Fatalf("indexed SplitPath = %q", got)
+	}
+	for _, path := range []string{"products..name", "products[]", "products[-1].name", "products[+1].name", "products[01].name"} {
+		if _, ok := indexed.Path(path); ok {
+			t.Fatalf("Path(%q) accepted a malformed path", path)
+		}
+	}
 }
 
 func TestValueTypesAndNames(t *testing.T) {

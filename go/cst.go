@@ -20,27 +20,30 @@ type CSTNodeID uint64
 type CSTNodeKind string
 
 const (
-	CSTNodeDocument     CSTNodeKind = "document"
-	CSTNodeBOM          CSTNodeKind = "bom"
-	CSTNodeTrivia       CSTNodeKind = "trivia"
-	CSTNodeBlankLine    CSTNodeKind = "blank-line"
-	CSTNodeComment      CSTNodeKind = "comment"
-	CSTNodeSection      CSTNodeKind = "section"
-	CSTNodeAssignment   CSTNodeKind = "assignment"
-	CSTNodePath         CSTNodeKind = "path"
-	CSTNodeKey          CSTNodeKind = "key"
-	CSTNodeAssertion    CSTNodeKind = "assertion"
-	CSTNodeValue        CSTNodeKind = "value"
-	CSTNodeString       CSTNodeKind = "string"
-	CSTNodeInteger      CSTNodeKind = "integer"
-	CSTNodeFloat        CSTNodeKind = "float"
-	CSTNodeBoolean      CSTNodeKind = "boolean"
-	CSTNodeNull         CSTNodeKind = "null"
-	CSTNodeArray        CSTNodeKind = "array"
-	CSTNodeArrayElement CSTNodeKind = "array-element"
-	CSTNodeInlineTable  CSTNodeKind = "inline-table"
-	CSTNodeTableEntry   CSTNodeKind = "table-entry"
-	CSTNodeToken        CSTNodeKind = "token"
+	CSTNodeDocument       CSTNodeKind = "document"
+	CSTNodeBOM            CSTNodeKind = "bom"
+	CSTNodeTrivia         CSTNodeKind = "trivia"
+	CSTNodeBlankLine      CSTNodeKind = "blank-line"
+	CSTNodeComment        CSTNodeKind = "comment"
+	CSTNodeSection        CSTNodeKind = "section"
+	CSTNodeArraySection   CSTNodeKind = "array-section"
+	CSTNodeArrayEntry     CSTNodeKind = "array-entry"
+	CSTNodeArraySeparator CSTNodeKind = "array-separator"
+	CSTNodeAssignment     CSTNodeKind = "assignment"
+	CSTNodePath           CSTNodeKind = "path"
+	CSTNodeKey            CSTNodeKind = "key"
+	CSTNodeAssertion      CSTNodeKind = "assertion"
+	CSTNodeValue          CSTNodeKind = "value"
+	CSTNodeString         CSTNodeKind = "string"
+	CSTNodeInteger        CSTNodeKind = "integer"
+	CSTNodeFloat          CSTNodeKind = "float"
+	CSTNodeBoolean        CSTNodeKind = "boolean"
+	CSTNodeNull           CSTNodeKind = "null"
+	CSTNodeArray          CSTNodeKind = "array"
+	CSTNodeArrayElement   CSTNodeKind = "array-element"
+	CSTNodeInlineTable    CSTNodeKind = "inline-table"
+	CSTNodeTableEntry     CSTNodeKind = "table-entry"
+	CSTNodeToken          CSTNodeKind = "token"
 )
 
 // CSTTokenKind identifies a lexical unit.  Trivia is retained rather than
@@ -200,16 +203,23 @@ type statement struct {
 	assertionNameEnd             int
 	valueNode                    *nodeData
 	sectionPath                  []string
+	arraySection                 bool
+	arraySeparator               bool
+	arrayBase                    []string
+	arrayIndex                   int
+	arrayEntryPath               []string
 }
 
 type documentState struct {
-	rootNode    *nodeData
-	topLevel    []*nodeData
-	statements  []*statement
-	nodes       map[CSTNodeID]*nodeData
-	assignments map[string]*nodeData
-	sections    map[string][]*nodeData
-	values      map[string]*nodeData
+	rootNode      *nodeData
+	topLevel      []*nodeData
+	statements    []*statement
+	nodes         map[CSTNodeID]*nodeData
+	assignments   map[string]*nodeData
+	sections      map[string][]*nodeData
+	arraySections map[string][]*nodeData
+	arrayEntries  map[string][]*nodeData
+	values        map[string]*nodeData
 }
 
 type resourceUsage struct {
@@ -492,20 +502,29 @@ func (d *CST) Values() *Document {
 	return cloneSemantic(d.semantic)
 }
 
-// Value looks up a semantic value by a dotted path and returns a copy of the
+// Value looks up a semantic value by a dotted or indexed path and returns a copy of the
 // value tree.  It is a convenience for callers that do not need a CST node.
 func (d *CST) Value(path string) (Value, bool) {
 	sem := d.Values()
 	if sem == nil {
 		return nil, false
 	}
-	return tablePath(sem.Root, splitPublicPath(path))
+	parts, ok := parsePublicPath(path)
+	if !ok {
+		return nil, false
+	}
+	return tablePath(sem.Root, parts)
 }
 
-// Lookup resolves an assignment, section, or nested value node by dotted path.
+// Lookup resolves an assignment, section, or nested value node by dotted or indexed path.
 // Quoted key components containing dots should use LookupPath instead.
 func (d *CST) Lookup(path string) (*CSTNode, error) {
-	return d.LookupPath(splitPublicPath(path))
+	parts, ok := parsePublicPath(path)
+	if !ok {
+		return nil, &Error{Category: ErrorCategoryInvalidEditOperation,
+			Message: fmt.Sprintf("invalid path %q", path)}
+	}
+	return d.LookupPath(parts)
 }
 
 // LookupPath resolves a path supplied as decoded key components.
@@ -518,6 +537,9 @@ func (d *CST) LookupPath(parts []string) (*CSTNode, error) {
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
+	if d.semantic != nil {
+		parts = normalizePathParts(d.semantic.Root, parts)
+	}
 	n := d.state.assignments[pathKey(parts)]
 	if n == nil {
 		n = d.state.values[pathKey(parts)]
@@ -528,7 +550,17 @@ func (d *CST) LookupPath(parts []string) (*CSTNode, error) {
 		}
 	}
 	if n == nil {
-		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: fmt.Sprintf("path %q was not found", strings.Join(parts, "."))}
+		if section := d.state.arraySections[pathKey(parts)]; len(section) > 0 {
+			n = section[0]
+		}
+	}
+	if n == nil {
+		if entry := d.state.arrayEntries[pathKey(parts)]; len(entry) > 0 {
+			n = entry[0]
+		}
+	}
+	if n == nil {
+		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: fmt.Sprintf("path %q was not found", displayPath(parts))}
 	}
 	return d.publicNodeLocked(n), nil
 }

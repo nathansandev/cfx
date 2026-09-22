@@ -3,9 +3,12 @@
 
 /*
  * cfx.h is the complete public CFX ABI.  It intentionally includes no
- * implementation header.  The ABI is experimental: symbols and contracts
- * may change only with a synchronized ABI version, C implementation,
- * bindings, and tests.
+ * implementation header.  Ownership: the independent C implementation in
+ * c/ is the sole provider; C++, Rust, and Go native parsers must not use
+ * this ABI.  Secondary bindings consume only this header.  The ABI is
+ * experimental: symbols and contracts may change only with a synchronized
+ * ABI version, C implementation, bindings, and tests.  Completeness is not
+ * a stable-ABI promise.  Normative prose: docs/abi-specification.md.
  */
 
 #include <stdint.h>
@@ -322,12 +325,22 @@ cfx_status_t cfx_document_append_array(cfx_document_t *document,
                                        uint64_t expected_revision,
                                        cfx_error_t **out_error);
 cfx_status_t cfx_document_remove_array_element(cfx_document_t *document,
-                                               const cfx_path_t *path,
-                                               uint64_t index,
-                                               uint64_t expected_revision,
-                                               cfx_error_t **out_error);
+                                                const cfx_path_t *path,
+                                                uint64_t index,
+                                                uint64_t expected_revision,
+                                                cfx_error_t **out_error);
+cfx_status_t cfx_document_append_array_entry(cfx_document_t *document,
+                                             const cfx_path_t *path,
+                                             const cfx_value_builder_t *table,
+                                             uint64_t expected_revision,
+                                             cfx_error_t **out_error);
+cfx_status_t cfx_document_remove_array_entry(cfx_document_t *document,
+                                             const cfx_path_t *path,
+                                             uint64_t index,
+                                             uint64_t expected_revision,
+                                             cfx_error_t **out_error);
 cfx_status_t cfx_document_set_assertion(cfx_document_t *document,
-                                        const cfx_path_t *path,
+                                         const cfx_path_t *path,
                                         const uint8_t *name,
                                         uint64_t name_size,
                                         uint64_t expected_revision,

@@ -86,9 +86,25 @@ fn languages() -> [Language; 3] {
 fn run_language(language: Language) {
     let root = fixture_root().join(language.name);
     let cases = discover_language(&root, language).unwrap();
+    let mut failures = 0usize;
     for (id, case) in cases {
-        run_case(language, &id, case);
+        let case_id = format!("{}/{}", language.name, id);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_case(language, &id, &case);
+        }));
+        match outcome {
+            Ok(()) => println!("CFX_CASE {case_id} passed"),
+            Err(_) => {
+                println!("CFX_CASE {case_id} failed");
+                failures += 1;
+            }
+        }
     }
+    assert_eq!(
+        failures, 0,
+        "{}: {failures} fixture case(s) failed",
+        language.name
+    );
 }
 
 fn fixture_root() -> PathBuf {
@@ -288,7 +304,7 @@ fn validate_artifacts(case: &FixtureCase) -> io::Result<()> {
     Ok(())
 }
 
-fn run_case(language: Language, id: &str, case: FixtureCase) {
+fn run_case(language: Language, id: &str, case: &FixtureCase) {
     let source_path = case.source.as_ref().expect("validated source");
     let source = fs::read(source_path).unwrap_or_else(|error| panic!("{id}: read source: {error}"));
     let mut options = Options {
@@ -388,6 +404,7 @@ fn parse_expected_values(text: &str) -> Result<Document, String> {
     let mut root = OwnedValue::table(Table::new());
     let mut assertions = BTreeMap::new();
     let mut declared = BTreeSet::new();
+    let mut expected_assertions = Vec::new();
     for (line_number, line) in text.lines().enumerate() {
         if line.is_empty() {
             continue;
@@ -408,16 +425,7 @@ fn parse_expected_values(text: &str) -> Result<Document, String> {
                     line_number + 1
                 ));
             }
-            let key = path.join(".");
-            if assertions
-                .insert(key, fields[2].to_ascii_lowercase())
-                .is_some()
-            {
-                return Err(format!(
-                    "line {}: duplicate assertion path",
-                    line_number + 1
-                ));
-            }
+            expected_assertions.push((path, fields[2].to_ascii_lowercase()));
             continue;
         }
         if !declared.insert(path_key(&path)) {
@@ -427,10 +435,14 @@ fn parse_expected_values(text: &str) -> Result<Document, String> {
             .map_err(|error| format!("line {}: {error}", line_number + 1))?;
         install_expected_value(&mut root, &path, value)?;
     }
-    for path in assertions.keys() {
-        let parts = path.split('.').map(str::to_owned).collect::<Vec<_>>();
-        if lookup_owned(&root, &parts).is_none() {
-            return Err(format!("assertion path {path:?} has no expected value"));
+    for (path, assertion) in expected_assertions {
+        let assertion_path = expected_assertion_path(&root, &path)
+            .ok_or_else(|| format!("assertion path {:?} has no expected value", path))?;
+        if assertions
+            .insert(assertion_path, assertion)
+            .is_some()
+        {
+            return Err(format!("duplicate assertion path {:?}", path));
         }
     }
     let root = match root {
@@ -614,6 +626,35 @@ fn lookup_owned<'value>(value: &'value OwnedValue, path: &[String]) -> Option<&'
         };
     }
     Some(current)
+}
+
+fn expected_assertion_path(root: &OwnedValue, path: &[String]) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let mut current = root;
+    let mut output = String::new();
+    for component in path {
+        match current {
+            OwnedValue::Table(table) => {
+                if !output.is_empty() {
+                    output.push('.');
+                }
+                output.push_str(component);
+                current = table.get(component)?;
+            }
+            OwnedValue::Array(values) => {
+                let index = component.parse::<usize>().ok()?;
+                if index >= values.len() {
+                    return None;
+                }
+                output.push_str(&format!("[{index}]"));
+                current = &values[index];
+            }
+            _ => return None,
+        }
+    }
+    Some(output)
 }
 
 fn decode_pointer(raw: &str) -> Result<Vec<String>, String> {
@@ -858,7 +899,9 @@ enum Change {
     CreateTable(Vec<String>),
     RemoveTable(Vec<String>),
     AppendArray(Vec<String>, OwnedValue),
+    AppendArrayEntry(Vec<String>, OwnedValue),
     RemoveArrayElement(Vec<String>, usize),
+    RemoveArrayEntry(Vec<String>, usize),
     SetAssertion(Vec<String>, String),
     RemoveAssertion(Vec<String>),
 }
@@ -873,7 +916,7 @@ fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
         let operation = fields.first().copied().unwrap_or_default();
         let error = || format!("line {}: malformed {operation} operation", line_number + 1);
         match operation {
-            "replace-scalar" | "insert-assignment" | "append-array" => {
+            "replace-scalar" | "insert-assignment" | "append-array" | "append-array-entry" => {
                 if fields.len() != 4 {
                     return Err(error());
                 }
@@ -882,7 +925,8 @@ fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
                 changes.push(match operation {
                     "replace-scalar" => Change::ReplaceScalar(path, value),
                     "insert-assignment" => Change::InsertAssignment(path, value),
-                    _ => Change::AppendArray(path, value),
+                    "append-array" => Change::AppendArray(path, value),
+                    _ => Change::AppendArrayEntry(path, value),
                 });
             }
             "remove-assignment" | "create-table" | "remove-table" | "remove-assertion" => {
@@ -897,13 +941,17 @@ fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
                     _ => Change::RemoveAssertion(path),
                 });
             }
-            "remove-array-element" => {
+            "remove-array-element" | "remove-array-entry" => {
                 if fields.len() != 3 {
                     return Err(error());
                 }
                 let path = decode_pointer(fields[1])?;
                 let index = fields[2].parse::<usize>().map_err(|_| error())?;
-                changes.push(Change::RemoveArrayElement(path, index));
+                changes.push(if operation == "remove-array-element" {
+                    Change::RemoveArrayElement(path, index)
+                } else {
+                    Change::RemoveArrayEntry(path, index)
+                });
             }
             "set-assertion" => {
                 if fields.len() != 3 || fields[2].is_empty() {
@@ -933,7 +981,9 @@ fn apply_change(document: &mut Document, change: Change) -> cfx::Result<()> {
         Change::CreateTable(path) => document.create_table_path(&path),
         Change::RemoveTable(path) => document.remove_table_path(&path),
         Change::AppendArray(path, value) => document.append_array_element_path(&path, value),
+        Change::AppendArrayEntry(path, value) => document.append_array_entry_path(&path, value),
         Change::RemoveArrayElement(path, index) => document.remove_array_element_path(&path, index),
+        Change::RemoveArrayEntry(path, index) => document.remove_array_entry_path(&path, index),
         Change::SetAssertion(path, assertion) => document.set_assertion_path(&path, &assertion),
         Change::RemoveAssertion(path) => document.remove_assertion_path(&path),
     }

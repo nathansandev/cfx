@@ -122,6 +122,106 @@ func TestParseCfxAssertionsAndConflicts(t *testing.T) {
 	requireErrorCategory(t, err, ErrorCategoryScalarTableConflict)
 }
 
+func TestParseCfxArraySectionsAndIndexedAssertions(t *testing.T) {
+	source := `[[products]]
+name: STRING = "Hammer"
+price = 10
+[products.details]
+sku = "HAM"
+---
+name = "Nail"
+price = 5
+[products.details]
+sku = "NAIL"
+`
+	doc := mustParseCST(t, source, ModeCfx)
+	products, ok := doc.Values().Root.GetArray("products")
+	if !ok || len(products) != 2 {
+		t.Fatalf("products = (%v, %v)", products, ok)
+	}
+	first, ok := products[0].(TableValue)
+	if !ok {
+		t.Fatalf("products[0] = %T", products[0])
+	}
+	if got, ok := first.T.Path("details.sku"); !ok || got != (String{S: "HAM"}) {
+		t.Fatalf("products[0].details.sku = (%v, %v)", got, ok)
+	}
+	if got, ok := doc.Values().Assertion("products[0].name"); !ok || got != "string" {
+		t.Fatalf("indexed assertion = (%q, %v)", got, ok)
+	}
+	if got, ok := doc.Value("products[1].name"); !ok || got != (String{S: "Nail"}) {
+		t.Fatalf("indexed lookup = (%v, %v)", got, ok)
+	}
+	if _, err := doc.Lookup("products[1].name"); err != nil {
+		t.Fatalf("indexed CST lookup: %v", err)
+	}
+}
+
+func TestParseCfxArrayScopeAndOpaqueInlineArrays(t *testing.T) {
+	if _, err := ParseCST([]byte("[[products]]\nname = \"Hammer\"\n[other]\n---\n"), Options{Mode: ModeCfx}); err == nil {
+		t.Fatal("separator after a position-moving header was accepted")
+	} else {
+		requireErrorCategory(t, err, ErrorCategoryUnexpectedToken)
+	}
+	_, err := ParseCST([]byte("products = [{ name = \"Hammer\" }]\n[products.details]\nsku = \"HAM\"\n"), Options{Mode: ModeCfx})
+	requireErrorCategory(t, err, ErrorCategoryScalarTableConflict)
+}
+
+func TestParseCfxArraySectionLimitAccounting(t *testing.T) {
+	_, err := ParseCST([]byte("[[products]]\nname = \"Hammer\"\n---\n"), Options{
+		Mode:             ModeCfx,
+		MaxArrayElements: 1,
+	})
+	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	if !strings.Contains(structured.Message, "array elements") {
+		t.Fatalf("limit message = %q", structured.Message)
+	}
+}
+
+func TestParseCfxOpenArrayPathDescentTargetsLastEntry(t *testing.T) {
+	// Rooted section headers resolve through the open array to the last entry.
+	// In-entry dotted assignments are relative to that entry's table.
+	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n[products.details]\nsku = \"N1\"\nmeta.color = \"red\"\n", ModeCfx)
+	if got, ok := doc.Value("products[1].details.sku"); !ok || got != (String{S: "N1"}) {
+		t.Fatalf("rooted header through open array = (%v, %v)", got, ok)
+	}
+	if got, ok := doc.Value("products[1].details.meta.color"); !ok || got != (String{S: "red"}) {
+		t.Fatalf("relative dotted assignment in last entry = (%v, %v)", got, ok)
+	}
+	if _, ok := doc.Value("products[0].details"); ok {
+		t.Fatal("open-array path descent must target only the last entry")
+	}
+}
+
+func TestParseCfxNestedArraySectionThroughParentEntry(t *testing.T) {
+	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nid = 1\n---\nid = 2\n[[groups]]\nname = \"Second\"\n"
+	doc := mustParseCST(t, source, ModeCfx)
+	if got, ok := doc.Value("groups[0].items[1].id"); !ok || got != (Int{I: 2}) {
+		t.Fatalf("nested array entry = (%v, %v)", got, ok)
+	}
+	if got, ok := doc.Value("groups[1].name"); !ok || got != (String{S: "Second"}) {
+		t.Fatalf("second parent entry = (%v, %v)", got, ok)
+	}
+	if node, err := doc.Lookup("groups[0].items[0]"); err != nil || node.Kind != CSTNodeArraySection {
+		t.Fatalf("nested array section lookup = %#v, err=%v", node, err)
+	}
+}
+
+func TestParsePublicPathIndexedForms(t *testing.T) {
+	parts, ok := parsePublicPath("products[0].name")
+	if !ok || len(parts) != 3 || parts[0] != "products" || parts[1] != "\x000" || parts[2] != "name" {
+		t.Fatalf("parsePublicPath(products[0].name) = %q ok=%v", parts, ok)
+	}
+	if got := displayPath(parts); got != "products[0].name" {
+		t.Fatalf("displayPath = %q", got)
+	}
+	for _, path := range []string{"[0]", "products[", "products[01]", "products[0]name", ".a", "a.", "a..b"} {
+		if _, ok := parsePublicPath(path); ok {
+			t.Fatalf("parsePublicPath(%q) accepted a malformed path", path)
+		}
+	}
+}
+
 func TestParseDuplicateInlineKeyReportsFirstPosition(t *testing.T) {
 	source := []byte("root = { key = 1, key = 2 }\n")
 	_, err := ParseCST(source, Options{Mode: ModeCfx})

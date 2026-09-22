@@ -289,10 +289,10 @@ func TestDecodeNonFiniteFloatRejected(t *testing.T) {
 
 func TestDecodeNullToNullableTargets(t *testing.T) {
 	type Config struct {
-		Ptr   *int          `cfx:"ptr"`
+		Ptr   *int           `cfx:"ptr"`
 		Map   map[string]int `cfx:"map"`
-		Slice []int         `cfx:"slice"`
-		Any   any           `cfx:"any"`
+		Slice []int          `cfx:"slice"`
+		Any   any            `cfx:"any"`
 	}
 	config := Config{
 		Ptr:   new(int),

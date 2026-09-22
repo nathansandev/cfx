@@ -1,0 +1,2 @@
+append-array-entry	/products	table	
+remove-array-entry	/products	0

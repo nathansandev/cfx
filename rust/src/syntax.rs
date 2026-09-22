@@ -1,4 +1,7 @@
-use crate::document::{Document, StatementKind};
+use crate::document::{
+    array_index_component, display_path, normalize_path_for_edit, normalize_path_for_lookup,
+    parse_path_text, Document, StatementKind,
+};
 use crate::error::{Error, ErrorKind, Result};
 use crate::lexer::{lex, lex_with_filename, Token, TokenKind};
 use crate::limits::Options;
@@ -23,6 +26,8 @@ pub enum NodeKind {
     BlankLine,
     Comment,
     Section,
+    ArraySection,
+    ArraySeparator,
     Assignment,
     Path,
     Key,
@@ -136,14 +141,33 @@ impl SyntaxDocument {
         for statement in semantic.statements() {
             let id = NodeId(next_id);
             next_id = next_id.saturating_add(1);
-            let path_text = statement.path.join(".");
-            let key = statement.path.last().cloned().unwrap_or_default();
+            let path_text = if statement.kind == StatementKind::ArraySection {
+                statement
+                    .path
+                    .iter()
+                    .rposition(|component| array_index_component(component).is_some())
+                    .map_or_else(
+                        || display_path(&statement.path),
+                        |index| display_path(&statement.path[..index]),
+                    )
+            } else {
+                display_path(&statement.path)
+            };
+            let key = statement
+                .path
+                .iter()
+                .rev()
+                .find(|component| array_index_component(component).is_none())
+                .cloned()
+                .unwrap_or_default();
             nodes.insert(
                 id,
                 NodeRecord {
                     kind: match statement.kind {
                         StatementKind::Assignment => NodeKind::Assignment,
                         StatementKind::Section => NodeKind::Section,
+                        StatementKind::ArraySection => NodeKind::ArraySection,
+                        StatementKind::ArraySeparator => NodeKind::ArraySeparator,
                     },
                     start: statement.source_start,
                     end: statement.full_end,
@@ -241,10 +265,7 @@ impl SyntaxDocument {
         if dotted_path.is_empty() {
             return Some(self.root());
         }
-        let components = dotted_path.split('.').collect::<Vec<_>>();
-        if components.iter().any(|component| component.is_empty()) {
-            return None;
-        }
+        let components = parse_path_text(dotted_path)?;
         self.lookup_path(&components)
     }
 
@@ -252,14 +273,15 @@ impl SyntaxDocument {
         if path.is_empty() {
             return Some(self.root());
         }
+        let normalized = normalize_path_for_lookup(self.semantic.root_owned(), path)?;
         self.nodes.iter().find_map(|(id, record)| {
             (record.active
-                && record.path.len() == path.len()
+                && record.path.len() == normalized.len()
                 && record
                     .path
                     .iter()
-                    .zip(path)
-                    .all(|(left, right)| left.as_str() == right.as_ref()))
+                    .zip(&normalized)
+                    .all(|(left, right)| left == right))
             .then_some(SyntaxNode {
                 document: self,
                 id: *id,
@@ -342,7 +364,8 @@ impl SyntaxDocument {
 
     pub fn append_array_path(&mut self, path: &[String], replacement: OwnedValue) -> Result<()> {
         let mut next = self.semantic.clone();
-        next.append_array_element_path(path, replacement)?;
+        let path = normalize_path_for_edit(next.root_owned(), path);
+        next.append_array_element_path(&path, replacement)?;
         self.commit(next)
     }
 
@@ -352,7 +375,34 @@ impl SyntaxDocument {
 
     pub fn remove_array_element_path(&mut self, path: &[String], index: usize) -> Result<()> {
         let mut next = self.semantic.clone();
-        next.remove_array_element_path(path, index)?;
+        let path = normalize_path_for_edit(next.root_owned(), path);
+        next.remove_array_element_path(&path, index)?;
+        self.commit(next)
+    }
+
+    pub fn append_array_entry(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
+        self.append_array_entry_path(&split_path(path)?, replacement)
+    }
+
+    pub fn append_array_entry_path(
+        &mut self,
+        path: &[String],
+        replacement: OwnedValue,
+    ) -> Result<()> {
+        let mut next = self.semantic.clone();
+        let path = normalize_path_for_edit(next.root_owned(), path);
+        next.append_array_entry_path(&path, replacement)?;
+        self.commit(next)
+    }
+
+    pub fn remove_array_entry(&mut self, path: &str, index: usize) -> Result<()> {
+        self.remove_array_entry_path(&split_path(path)?, index)
+    }
+
+    pub fn remove_array_entry_path(&mut self, path: &[String], index: usize) -> Result<()> {
+        let mut next = self.semantic.clone();
+        let path = normalize_path_for_edit(next.root_owned(), path);
+        next.remove_array_entry_path(&path, index)?;
         self.commit(next)
     }
 
@@ -574,17 +624,16 @@ impl<'doc> Clone for SyntaxNode<'doc> {
 impl<'doc> Copy for SyntaxNode<'doc> {}
 
 fn split_path(path: &str) -> Result<Vec<String>> {
-    if path.is_empty() {
+    let parts = parse_path_text(path).ok_or_else(|| {
+        Box::new(Error::new(
+            ErrorKind::InvalidEditOperation,
+            "path is malformed",
+        ))
+    })?;
+    if parts.is_empty() {
         return Err(Box::new(Error::new(
             ErrorKind::InvalidEditOperation,
             "path must not be empty",
-        )));
-    }
-    let parts = path.split('.').map(str::to_owned).collect::<Vec<_>>();
-    if parts.iter().any(String::is_empty) {
-        return Err(Box::new(Error::new(
-            ErrorKind::InvalidEditOperation,
-            "path contains an empty component",
         )));
     }
     Ok(parts)

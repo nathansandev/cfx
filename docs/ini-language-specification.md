@@ -14,7 +14,7 @@ This document defines the repository-owned INI language. It adopts a strict, doc
 core and does not define application-specific dialect behavior.
 
 The specification is **Approved** and is the complete, self-contained authority for INI v0.1.0.
-Its executable conformance fixtures are the flat files in
+Its executable specification fixtures are the flat files in
 `tests/fixtures/spec/ini/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
 semantic changes require a separately approved version.
 
@@ -25,6 +25,9 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **INI**.
+- INI is a repository-owned closed configuration language for `.ini` files (v0.1.0).
+- INI is not a profile of CFX and not an alias for Python `configparser`, EditorConfig, or any
+  other external INI-like dialect.
 - INI values are strings and tables only.
 - The root is a string-keyed table. Sections select one level of child tables.
 - Section names and keys are case-sensitive.
@@ -33,7 +36,8 @@ define host-language APIs or application behavior.
 - INI has no interpolation, inheritance, repeated-key arrays, continuation lines, platform
   registry semantics, executable directives, or implicit type conversion.
 
-The compatibility boundary is summarized in the compatibility section below. The source notes used
+There is no universal INI grammar and no claim of compatibility with external dialects. The
+compatibility boundary is summarized in the compatibility section below. The source notes used
 during authoring are cached locally in `tmp/web-references/`. An application-specific behavior is
 not part of INI v0.1.0 merely because it is common in one implementation.
 
@@ -288,7 +292,7 @@ Error comparison uses category and source position, not localized message text.
 
 ## Resource accounting
 
-Resource limits do not change INI grammar or semantic values. An explicit conformance profile
+Resource limits do not change INI grammar or semantic values. An explicit specification profile
 MAY impose finite limits. This specification defines the logical accounting and failure positions
 used when such a profile is selected; profile defaults and configuration interfaces are not
 language rules.
@@ -326,7 +330,7 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For the other limits, it is the declaration or source range
 whose accounting would exceed the profile.
 
-The conformance corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
+The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
 profile to exercise the input-byte boundary.
 
 ## Canonical encoding
@@ -377,10 +381,10 @@ values or an expected error. An optional lossless modification case also carries
 `<stem>.changes` together with post-change `<stem>.expected.values` and
 `<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
 instructions for a host configuration-modification API; it is not INI grammar. The Go
-language-local conformance test scans these directories deterministically; there is no separate
+language-local specification test scans these directories deterministically; there is no separate
 index or validator command.
 
-The conformance corpus covers root and section assignments, quoted and unquoted strings, both comment
+The specification corpus covers root and section assignments, quoted and unquoted strings, both comment
 markers, inline marker boundaries, escapes, repeated sections, duplicates, conflicts, rejected dialect
 features, valid and invalid UTF-8, BOM handling, canonical quoting and ordering, source-preserving
 identity, optional configuration-modification cases under lossless, and accepted/rejected limit

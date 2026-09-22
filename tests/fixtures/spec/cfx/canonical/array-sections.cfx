@@ -1,0 +1,12 @@
+a = 2
+z = 1
+[[products]]
+price = 10
+name = "Hammer"
+---
+name = "Nail"
+price = 5
+[alpha]
+value = "first"
+[zeta]
+value = "last"

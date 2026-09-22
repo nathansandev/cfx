@@ -1,0 +1,4 @@
+[[products]]
+name: STRING = "Hammer"
+---
+name = "Nail"

@@ -159,6 +159,145 @@ int main(void) {
     assert(cfx_path_release(dotted_path) == CFX_STATUS_OK);
     assert(cfx_document_release(document) == CFX_STATUS_OK);
 
+    const uint8_t array_source[] =
+        "[[products]]\n"
+        "name = \"Hammer\"\n"
+        "---\n"
+        "name = \"Nail\"\n";
+    cfx_parse_options_t *array_options = NULL;
+    assert(cfx_parse_options_create(instance, &array_options, NULL) == CFX_STATUS_OK);
+    assert(cfx_parse_options_set_layer(array_options, CFX_DOCUMENT_LAYER_LOSSLESS, NULL) == CFX_STATUS_OK);
+    cfx_document_t *array_document = NULL;
+    assert(cfx_parse_bytes(instance, CFX_MODE_CFX, array_source, sizeof(array_source) - 1,
+                           array_options, &array_document, NULL) == CFX_STATUS_OK);
+    assert(cfx_parse_options_release(array_options) == CFX_STATUS_OK);
+    const uint8_t products_name[] = "products";
+    const uint8_t products_index[] = "1";
+    const uint8_t product_name[] = "name";
+    const uint8_t *products_parts[] = {products_name};
+    const uint64_t products_sizes[] = {8};
+    cfx_path_t *products_path = path(instance, products_parts, products_sizes, 1);
+    cfx_value_t *products_value = NULL;
+    assert(cfx_document_lookup(array_document, products_path, &products_value, NULL) == CFX_STATUS_OK);
+    uint64_t product_count = 0;
+    assert(cfx_value_array_length(products_value, &product_count) == CFX_STATUS_OK && product_count == 2);
+    const uint8_t *indexed_parts[] = {products_name, products_index, product_name};
+    const uint64_t indexed_sizes[] = {8, 1, 4};
+    cfx_path_t *indexed_path = path(instance, indexed_parts, indexed_sizes, 3);
+    cfx_value_t *indexed_value = NULL;
+    assert(cfx_document_lookup(array_document, indexed_path, &indexed_value, NULL) == CFX_STATUS_OK);
+    const uint8_t *indexed_text = NULL;
+    uint64_t indexed_text_size = 0;
+    assert(cfx_value_get_string(indexed_value, &indexed_text, &indexed_text_size) == CFX_STATUS_OK);
+    assert(indexed_text_size == 4 && !memcmp(indexed_text, "Nail", 4));
+
+    cfx_value_builder_t *entry_builder = NULL;
+    cfx_value_builder_t *entry_name_builder = NULL;
+    assert(cfx_value_builder_create(instance, CFX_VALUE_KIND_TABLE, &entry_builder, NULL) == CFX_STATUS_OK);
+    assert(cfx_value_builder_create(instance, CFX_VALUE_KIND_STRING, &entry_name_builder, NULL) == CFX_STATUS_OK);
+    assert(cfx_value_builder_set_string(entry_name_builder, (const uint8_t *)"Screw", 5, NULL) == CFX_STATUS_OK);
+    assert(cfx_value_builder_table_set(entry_builder, (const uint8_t *)"name", 4,
+                                       entry_name_builder, NULL) == CFX_STATUS_OK);
+    uint64_t array_revision = 0;
+    assert(cfx_document_revision(array_document, &array_revision) == CFX_STATUS_OK);
+    assert(cfx_document_append_array_entry(array_document, products_path, entry_builder,
+                                           array_revision, NULL) == CFX_STATUS_OK);
+    assert(cfx_document_revision(array_document, &array_revision) == CFX_STATUS_OK);
+    assert(cfx_document_remove_array_entry(array_document, products_path, 1,
+                                           array_revision, NULL) == CFX_STATUS_OK);
+    cfx_buffer_t *array_buffer = NULL;
+    assert(cfx_document_to_buffer(array_document, CFX_OUTPUT_LOSSLESS, &array_buffer, NULL) == CFX_STATUS_OK);
+    const uint8_t *array_rendered = NULL;
+    uint64_t array_rendered_size = 0;
+    assert(cfx_buffer_data(array_buffer, &array_rendered, &array_rendered_size) == CFX_STATUS_OK);
+    assert(contains(array_rendered, array_rendered_size, "name = \"Screw\"\n") &&
+           !contains(array_rendered, array_rendered_size, "name = \"Nail\"\n"));
+    assert(cfx_buffer_release(array_buffer) == CFX_STATUS_OK);
+    cfx_buffer_t *canonical_array_buffer = NULL;
+    assert(cfx_document_to_buffer(array_document, CFX_OUTPUT_CANONICAL,
+                                  &canonical_array_buffer, NULL) == CFX_STATUS_OK);
+    const uint8_t *canonical_array = NULL;
+    uint64_t canonical_array_size = 0;
+    assert(cfx_buffer_data(canonical_array_buffer, &canonical_array,
+                           &canonical_array_size) == CFX_STATUS_OK);
+    const char canonical_array_text[] =
+        "[[products]]\n"
+        "name = \"Hammer\"\n"
+        "\n"
+        "---\n"
+        "name = \"Screw\"\n";
+    assert(canonical_array_size == sizeof(canonical_array_text) - 1 &&
+           !memcmp(canonical_array, canonical_array_text, sizeof(canonical_array_text) - 1));
+    assert(cfx_buffer_release(canonical_array_buffer) == CFX_STATUS_OK);
+    assert(cfx_value_builder_release(entry_name_builder) == CFX_STATUS_OK);
+    assert(cfx_value_builder_release(entry_builder) == CFX_STATUS_OK);
+    assert(cfx_path_release(indexed_path) == CFX_STATUS_OK);
+    assert(cfx_path_release(products_path) == CFX_STATUS_OK);
+    assert(cfx_document_release(array_document) == CFX_STATUS_OK);
+
+    const uint8_t nested_array_source[] = "values = [[1], [2]]\n";
+    assert(cfx_parse_bytes(instance, CFX_MODE_CFX, nested_array_source,
+                           sizeof(nested_array_source) - 1, NULL, &document, NULL) == CFX_STATUS_OK);
+    const uint8_t values_name[] = "values";
+    const uint8_t nested_index[] = "1";
+    const uint8_t nested_value_index[] = "0";
+    const uint8_t *nested_parts[] = {values_name, nested_index, nested_value_index};
+    const uint64_t nested_sizes[] = {6, 1, 1};
+    cfx_path_t *nested_path = path(instance, nested_parts, nested_sizes, 3);
+    cfx_value_t *nested_value = NULL;
+    int64_t nested_integer = 0;
+    assert(cfx_document_lookup(document, nested_path, &nested_value, NULL) == CFX_STATUS_OK);
+    assert(cfx_value_get_integer(nested_value, &nested_integer) == CFX_STATUS_OK && nested_integer == 2);
+    assert(cfx_path_release(nested_path) == CFX_STATUS_OK);
+    assert(cfx_document_release(document) == CFX_STATUS_OK);
+
+    const uint8_t hyphen_source[] = "---- = 5\n---abc = 6\n";
+    assert(cfx_parse_bytes(instance, CFX_MODE_CFX, hyphen_source,
+                           sizeof(hyphen_source) - 1, NULL, &document, NULL) == CFX_STATUS_OK);
+    const uint8_t four_hyphens[] = "----";
+    const uint8_t three_hyphens_name[] = "---abc";
+    const uint8_t *four_parts[] = {four_hyphens};
+    const uint8_t *three_parts[] = {three_hyphens_name};
+    const uint64_t four_sizes[] = {4};
+    const uint64_t three_sizes[] = {6};
+    cfx_path_t *four_path = path(instance, four_parts, four_sizes, 1);
+    cfx_path_t *three_path = path(instance, three_parts, three_sizes, 1);
+    cfx_value_t *four_value = NULL;
+    cfx_value_t *three_value = NULL;
+    int64_t four_integer = 0;
+    int64_t three_integer = 0;
+    assert(cfx_document_lookup(document, four_path, &four_value, NULL) == CFX_STATUS_OK);
+    assert(cfx_document_lookup(document, three_path, &three_value, NULL) == CFX_STATUS_OK);
+    assert(cfx_value_get_integer(four_value, &four_integer) == CFX_STATUS_OK && four_integer == 5);
+    assert(cfx_value_get_integer(three_value, &three_integer) == CFX_STATUS_OK && three_integer == 6);
+    assert(cfx_path_release(four_path) == CFX_STATUS_OK);
+    assert(cfx_path_release(three_path) == CFX_STATUS_OK);
+    assert(cfx_document_release(document) == CFX_STATUS_OK);
+
+    cfx_parse_options_t *limit_options = NULL;
+    assert(cfx_parse_options_create(instance, &limit_options, NULL) == CFX_STATUS_OK);
+    assert(cfx_parse_options_set_limit(limit_options, CFX_LIMIT_ARRAY_ELEMENTS, 1, NULL) == CFX_STATUS_OK);
+    assert(cfx_parse_bytes(instance, CFX_MODE_CFX, array_source, sizeof(array_source) - 1,
+                           limit_options, &document, &error) == CFX_STATUS_RESOURCE_LIMIT);
+    assert(document == NULL && error != NULL);
+    assert(cfx_error_code(error, &code) == CFX_STATUS_OK && code == CFX_ERROR_RESOURCE_LIMIT);
+    uint8_t limit_present = 0;
+    uint64_t limit_offset = 0;
+    uint64_t limit_line = 0;
+    uint64_t limit_column = 0;
+    assert(cfx_error_position(error, &limit_present, &limit_offset, &limit_line,
+                              &limit_column) == CFX_STATUS_OK && limit_present &&
+           limit_offset == 29 && limit_line == 3 && limit_column == 1);
+    assert(cfx_error_release(error) == CFX_STATUS_OK);
+    assert(cfx_parse_options_release(limit_options) == CFX_STATUS_OK);
+
+    const uint8_t separator_source[] = "---\n";
+    assert(cfx_parse_bytes(instance, CFX_MODE_CFX, separator_source,
+                           sizeof(separator_source) - 1, NULL, &document, &error) == CFX_STATUS_PARSE_ERROR);
+    assert(document == NULL && error != NULL);
+    assert(cfx_error_code(error, &code) == CFX_STATUS_OK && code == CFX_ERROR_UNEXPECTED_TOKEN);
+    assert(cfx_error_release(error) == CFX_STATUS_OK);
+
     assert(cfx_instance_release(instance) == CFX_STATUS_OK);
     return 0;
 }

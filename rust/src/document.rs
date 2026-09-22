@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) enum StatementKind {
     Assignment,
     Section,
+    ArraySection,
+    ArraySeparator,
 }
 
 #[derive(Clone, Debug)]
@@ -151,14 +153,12 @@ impl Document {
     }
 
     pub fn lookup_path<S: AsRef<str>>(&self, path: &[S]) -> Option<Value<'_>> {
+        let components = normalize_path_for_lookup(&self.root, path)?;
         let mut current = self.root();
-        for component in path {
-            if component.as_ref().is_empty() {
-                return None;
-            }
+        for component in components {
             current = match current.as_table() {
-                Some(table) => table.get(component.as_ref())?,
-                None => current.as_array()?.get(component.as_ref().parse().ok()?)?,
+                Some(table) => table.get(&component)?,
+                None => current.as_array()?.get(array_index_component(&component)?)?,
             };
         }
         Some(current)
@@ -168,7 +168,7 @@ impl Document {
         if dotted_path.is_empty() {
             return Some(self.root());
         }
-        let components = dotted_path.split('.').collect::<Vec<_>>();
+        let components = parse_path_text(dotted_path)?;
         self.lookup_path(&components)
     }
 
@@ -234,7 +234,14 @@ impl Document {
     }
 
     pub fn assertion(&self, path: &str) -> Option<&str> {
-        self.assertions.get(path).map(String::as_str)
+        if let Some(assertion) = self.assertions.get(path) {
+            return Some(assertion);
+        }
+        let components = parse_path_text(path)?;
+        let normalized = normalize_path_for_lookup(&self.root, &components)?;
+        self.assertions
+            .get(&display_path(&normalized))
+            .map(String::as_str)
     }
 
     pub fn set_assertion(&mut self, path: impl Into<String>, assertion: impl Into<String>) {
@@ -294,12 +301,13 @@ impl Document {
         path: &[String],
         value: OwnedValue,
     ) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() || !is_scalar(&value) {
             return Err(invalid_edit(
                 "replace scalar requires a non-empty scalar path and value",
             ));
         }
-        let statement = self.assignment_statement(path)?.clone();
+        let statement = self.assignment_statement(&path)?.clone();
         let (start, end) = statement_value_span(&statement)?;
         let source = self
             .source
@@ -315,10 +323,11 @@ impl Document {
         path: &[String],
         value: OwnedValue,
     ) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() {
             return Err(invalid_edit("assignment path must not be empty"));
         }
-        if lookup_owned(&self.root, path).is_some() {
+        if lookup_owned(&self.root, &path).is_some() {
             return Err(invalid_edit("assignment path already exists"));
         }
         let mode = self.mode;
@@ -330,9 +339,10 @@ impl Document {
         let parent = path[..path.len() - 1].to_vec();
         if matches!(mode, Mode::ModeConf | Mode::ModeIni)
             && path.len() == 2
-            && !self.statements.iter().any(|statement| {
-                statement.kind == StatementKind::Section && statement.path == parent
-            })
+            && !self
+                .statements
+                .iter()
+                .any(|statement| is_section_kind(statement.kind) && statement.path == parent)
         {
             return Err(invalid_edit("target section does not exist"));
         }
@@ -351,7 +361,7 @@ impl Document {
                     self.statements
                         .iter()
                         .rfind(|statement| {
-                            statement.kind == StatementKind::Section && statement.path == candidate
+                            is_section_kind(statement.kind) && statement.path == candidate
                         })
                         .cloned()
                         .map(|statement| (candidate, statement))
@@ -360,7 +370,7 @@ impl Document {
             self.statements
                 .iter()
                 .rfind(|statement| {
-                    statement.kind == StatementKind::Section && statement.path == parent
+                    is_section_kind(statement.kind) && statement.path == parent
                 })
                 .cloned()
                 .map(|statement| (parent.clone(), statement))
@@ -396,8 +406,7 @@ impl Document {
                 .statements
                 .iter()
                 .filter(|candidate| {
-                    candidate.kind == StatementKind::Section
-                        && candidate.source_start > section.source_start
+                    is_section_kind(candidate.kind) && candidate.source_start > section.source_start
                 })
                 .map(|candidate| candidate.source_start)
                 .next();
@@ -405,7 +414,7 @@ impl Document {
         } else {
             self.statements
                 .iter()
-                .filter(|candidate| candidate.kind == StatementKind::Section)
+                .filter(|candidate| is_section_kind(candidate.kind))
                 .map(|candidate| candidate.source_start)
                 .next()
                 .unwrap_or(source.len())
@@ -441,21 +450,23 @@ impl Document {
     }
 
     pub fn remove_assignment_path(&mut self, path: &[String]) -> crate::error::Result<()> {
-        let statement = self.assignment_statement(path)?.clone();
+        let path = normalize_path_for_edit(&self.root, path);
+        let statement = self.assignment_statement(&path)?.clone();
         self.remove_statement(&statement)
     }
 
     pub fn create_table_path(&mut self, path: &[String]) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() {
             return Err(invalid_edit("table path must not be empty"));
         }
-        if let Some(OwnedValue::Table(_)) = lookup_owned(&self.root, path) {
-            if self.open_tables.contains(path) {
+        if let Some(OwnedValue::Table(_)) = lookup_owned(&self.root, &path) {
+            if self.open_tables.contains(&path) {
                 return Ok(());
             }
             return Err(invalid_edit("table path already exists"));
         }
-        if lookup_owned(&self.root, path).is_some() {
+        if lookup_owned(&self.root, &path).is_some() {
             return Err(invalid_edit("table path already exists"));
         }
         let newline = source_newline(self.source.as_deref().unwrap_or_default());
@@ -496,16 +507,17 @@ impl Document {
     }
 
     pub fn remove_table_path(&mut self, path: &[String]) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() {
             return Err(invalid_edit("table path must not be empty"));
         }
-        let direct_table = matches!(lookup_owned(&self.root, path), Some(OwnedValue::Table(_)));
+        let direct_table = matches!(lookup_owned(&self.root, &path), Some(OwnedValue::Table(_)));
         let statements = self
             .statements
             .iter()
             .filter(|statement| {
-                is_path_prefix(path, &statement.path)
-                    && (statement.kind == StatementKind::Section
+                is_path_prefix(&path, &statement.path)
+                    && (is_section_kind(statement.kind)
                         || statement.path.len() > path.len()
                         || (direct_table && statement.path == path))
             })
@@ -529,16 +541,17 @@ impl Document {
         path: &[String],
         value: OwnedValue,
     ) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if self.mode != Mode::ModeCfx {
             return Err(invalid_edit("array edits are only available in CFX"));
         }
         if !is_representable_cfx_value(&value, 0, self.options.normalize_limits()?.nesting_depth) {
             return Err(invalid_edit("array element is not representable"));
         }
-        lookup_owned(&self.root, path)
+        lookup_owned(&self.root, &path)
             .and_then(OwnedValue::as_array)
             .ok_or_else(|| invalid_edit("append-array requires an array path"))?;
-        let statement = self.assignment_statement(path)?.clone();
+        let statement = self.assignment_statement(&path)?.clone();
         let (start, end) = statement_value_span(&statement)?;
         let source = self
             .source
@@ -598,16 +611,17 @@ impl Document {
         path: &[String],
         index: usize,
     ) -> crate::error::Result<()> {
+        let path = normalize_path_for_edit(&self.root, path);
         if self.mode != Mode::ModeCfx {
             return Err(invalid_edit("array edits are only available in CFX"));
         }
-        let current = lookup_owned(&self.root, path)
+        let current = lookup_owned(&self.root, &path)
             .and_then(OwnedValue::as_array)
             .ok_or_else(|| invalid_edit("remove-array-element requires an array path"))?;
         if index >= current.len() {
             return Err(invalid_edit("array index is out of range"));
         }
-        let statement = self.assignment_statement(path)?.clone();
+        let statement = self.assignment_statement(&path)?.clone();
         let (start, end) = statement_value_span(&statement)?;
         let source = self
             .source
@@ -631,6 +645,135 @@ impl Document {
         self.apply_source_replacement(remove_start, remove_end, Vec::new())
     }
 
+    pub fn append_array_entry_path(
+        &mut self,
+        path: &[String],
+        value: OwnedValue,
+    ) -> crate::error::Result<()> {
+        if self.mode != Mode::ModeCfx {
+            return Err(invalid_edit("array entries are only available in CFX"));
+        }
+        let path = normalize_path_for_edit(&self.root, path);
+        if path.is_empty() || !matches!(value, OwnedValue::Table(_)) {
+            return Err(invalid_edit("array entry requires a non-empty array path and table value"));
+        }
+        if !is_representable_cfx_value(&value, 0, self.options.normalize_limits()?.nesting_depth) {
+            return Err(invalid_edit("array entry is not representable"));
+        }
+        let array = lookup_owned(&self.root, &path)
+            .and_then(OwnedValue::as_array)
+            .ok_or_else(|| invalid_edit("append-array-entry requires an array path"))?;
+        if array.iter().any(|entry| !matches!(entry, OwnedValue::Table(_))) {
+            return Err(invalid_edit("array path does not identify an array of tables"));
+        }
+        if self.array_entry_statements(&path, None).is_empty() {
+            return Err(invalid_edit("array section path was not found"));
+        }
+        let source = self
+            .source
+            .as_deref()
+            .ok_or_else(|| invalid_edit("document has no source"))?;
+        let matching = self.array_entry_statements(&path, None);
+        let mut insertion_at = matching
+            .iter()
+            .map(|statement| statement.full_end)
+            .max()
+            .unwrap_or(source.len());
+        for statement in &self.statements {
+            if statement.source_start <= insertion_at
+                || self.statement_matches_array(&path, None, statement)
+            {
+                continue;
+            }
+            insertion_at = statement.source_start;
+            break;
+        }
+        let newline = source_newline(source);
+        let entry = match value {
+            OwnedValue::Table(table) => table,
+            _ => unreachable!(),
+        };
+        let mut text = String::from("---");
+        text.push_str(newline);
+        for (key, child) in &entry {
+            let key = crate::encode::format_cfx_key(key).map_err(edit_format_error)?;
+            let value = crate::encode::format_edit_value(Mode::ModeCfx, child)
+                .map_err(edit_format_error)?;
+            text.push_str(&key);
+            text.push_str(" = ");
+            text.push_str(&value);
+            text.push_str(newline);
+        }
+        if insertion_at > 0
+            && !source[..insertion_at].ends_with(newline.as_bytes())
+            && !source[..insertion_at].ends_with(crate::encode::UTF8_BOM.as_slice())
+        {
+            text.insert_str(0, newline);
+        }
+        self.apply_source_replacement(insertion_at, insertion_at, text.into_bytes())
+    }
+
+    pub fn remove_array_entry_path(
+        &mut self,
+        path: &[String],
+        index: usize,
+    ) -> crate::error::Result<()> {
+        if self.mode != Mode::ModeCfx {
+            return Err(invalid_edit("array entries are only available in CFX"));
+        }
+        let path = normalize_path_for_edit(&self.root, path);
+        if path.is_empty() {
+            return Err(invalid_edit("array entry path must not be empty"));
+        }
+        let array = lookup_owned(&self.root, &path)
+            .and_then(OwnedValue::as_array)
+            .ok_or_else(|| invalid_edit("remove-array-entry requires an array path"))?;
+        if index >= array.len() || array.iter().any(|entry| !matches!(entry, OwnedValue::Table(_))) {
+            return Err(invalid_edit("array entry index is out of range"));
+        }
+        let matching = self.array_entry_statements(&path, Some(index));
+        if matching.is_empty() {
+            return Err(invalid_edit("array entry was not declared as an array section"));
+        }
+        let next_declaration = self
+            .statements
+            .iter()
+            .find(|statement| self.is_array_entry_declaration(&path, index + 1, statement));
+        let retain_header = index == 0
+            && next_declaration.is_some_and(|statement| {
+                statement.kind == StatementKind::ArraySeparator
+            });
+        let retained_header = matching.iter().find_map(|statement| {
+            (retain_header
+                && statement.kind == StatementKind::ArraySection
+                && statement.path.len() == path.len() + 1
+                && statement.path[..path.len()] == path[..]
+                && array_index_component(&statement.path[path.len()]) == Some(index))
+            .then_some((statement.source_start, statement.full_end))
+        });
+        let mut ranges = Vec::new();
+        for statement in matching {
+            if retained_header == Some((statement.source_start, statement.full_end)) {
+                continue;
+            }
+            ranges.push((statement.source_start, statement.full_end));
+        }
+        if retain_header {
+            if let Some(separator) = next_declaration {
+                ranges.push((separator.source_start, separator.full_end));
+            }
+        }
+        ranges.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut source = self
+            .source
+            .clone()
+            .ok_or_else(|| invalid_edit("document has no source"))?;
+        for (start, end) in ranges.into_iter().rev() {
+            source.drain(start..end);
+        }
+        self.replace_source(source)
+    }
+
     pub fn set_assertion_path(
         &mut self,
         path: &[String],
@@ -642,8 +785,9 @@ impl Document {
         if self.mode != Mode::ModeCfx || !known_assertion(assertion) {
             return Err(invalid_edit("unknown or inapplicable type assertion"));
         }
-        let statement = self.assignment_statement(path)?.clone();
-        let value = lookup_owned(&self.root, path)
+        let path = normalize_path_for_edit(&self.root, path);
+        let statement = self.assignment_statement(&path)?.clone();
+        let value = lookup_owned(&self.root, &path)
             .ok_or_else(|| invalid_edit("assignment path was not found"))?;
         if !assertion_accepts(assertion, value) {
             return Err(invalid_edit("type assertion does not accept value"));
@@ -656,7 +800,8 @@ impl Document {
     }
 
     pub fn remove_assertion_path(&mut self, path: &[String]) -> crate::error::Result<()> {
-        let statement = self.assignment_statement(path)?.clone();
+        let path = normalize_path_for_edit(&self.root, path);
+        let statement = self.assignment_statement(&path)?.clone();
         let (start, end) = statement
             .assertion_span
             .ok_or_else(|| invalid_edit("assertion was not found"))?;
@@ -688,6 +833,55 @@ impl Document {
             .iter()
             .find(|statement| statement.kind == StatementKind::Assignment && statement.path == path)
             .ok_or_else(|| invalid_edit("assignment path was not found"))
+    }
+
+    fn array_entry_statements(
+        &self,
+        base: &[String],
+        index: Option<usize>,
+    ) -> Vec<&Statement> {
+        self.statements
+            .iter()
+            .filter(|statement| self.statement_matches_array(base, index, statement))
+            .collect()
+    }
+
+    fn statement_matches_array(
+        &self,
+        base: &[String],
+        index: Option<usize>,
+        statement: &Statement,
+    ) -> bool {
+        if statement.path.len() <= base.len()
+            || statement.path[..base.len()] != base[..]
+            || !matches!(
+                statement.kind,
+                StatementKind::Assignment
+                    | StatementKind::Section
+                    | StatementKind::ArraySection
+                    | StatementKind::ArraySeparator
+            )
+        {
+            return false;
+        }
+        let Some(entry_index) = array_index_component(&statement.path[base.len()]) else {
+            return false;
+        };
+        index.is_none_or(|expected| expected == entry_index)
+    }
+
+    fn is_array_entry_declaration(
+        &self,
+        base: &[String],
+        index: usize,
+        statement: &Statement,
+    ) -> bool {
+        matches!(
+            statement.kind,
+            StatementKind::ArraySection | StatementKind::ArraySeparator
+        ) && statement.path.len() == base.len() + 1
+            && statement.path[..base.len()] == base[..]
+            && array_index_component(&statement.path[base.len()]) == Some(index)
     }
 
     fn remove_statement(&mut self, statement: &Statement) -> crate::error::Result<()> {
@@ -732,6 +926,151 @@ impl Document {
         *self = parsed;
         Ok(())
     }
+}
+
+pub(crate) fn is_section_kind(kind: StatementKind) -> bool {
+    matches!(
+        kind,
+        StatementKind::Section | StatementKind::ArraySection | StatementKind::ArraySeparator
+    )
+}
+
+pub(crate) fn array_index_path_component(index: usize) -> String {
+    format!("\0{index}")
+}
+
+pub(crate) fn array_index_component(component: &str) -> Option<usize> {
+    let value = component.strip_prefix('\0')?;
+    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+        return None;
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn public_index_component(component: &str) -> Option<usize> {
+    if let Some(index) = array_index_component(component) {
+        return Some(index);
+    }
+    if component.is_empty()
+        || (component.len() > 1 && component.starts_with('0'))
+        || !component.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    component.parse().ok()
+}
+
+pub(crate) fn parse_path_text(path: &str) -> Option<Vec<String>> {
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
+    let bytes = path.as_bytes();
+    let mut parts = Vec::new();
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let start = offset;
+        while offset < bytes.len() && bytes[offset] != b'.' && bytes[offset] != b'[' {
+            offset += 1;
+        }
+        if start == offset {
+            return None;
+        }
+        parts.push(path[start..offset].to_owned());
+        while offset < bytes.len() && bytes[offset] == b'[' {
+            let close = path[offset + 1..].find(']')? + offset + 1;
+            if close == offset + 1 {
+                return None;
+            }
+            let index = public_index_component(&path[offset + 1..close])?;
+            parts.push(array_index_path_component(index));
+            offset = close + 1;
+        }
+        if offset < bytes.len() {
+            if bytes[offset] != b'.' {
+                return None;
+            }
+            offset += 1;
+            if offset == bytes.len() {
+                return None;
+            }
+        }
+    }
+    Some(parts)
+}
+
+pub(crate) fn display_path(path: &[String]) -> String {
+    let mut output = String::new();
+    for (index, component) in path.iter().enumerate() {
+        if let Some(array_index) = array_index_component(component) {
+            output.push_str(&format!("[{array_index}]"));
+        } else {
+            if index != 0 {
+                output.push('.');
+            }
+            output.push_str(component);
+        }
+    }
+    output
+}
+
+pub(crate) fn normalize_path_for_lookup<S: AsRef<str>>(
+    root: &OwnedValue,
+    path: &[S],
+) -> Option<Vec<String>> {
+    let mut current = root;
+    let mut normalized = Vec::with_capacity(path.len());
+    for raw in path {
+        let raw = raw.as_ref();
+        if raw.is_empty() {
+            return None;
+        }
+        match current {
+            OwnedValue::Table(table) => {
+                if array_index_component(raw).is_some() {
+                    return None;
+                }
+                current = table.get(raw)?;
+                normalized.push(raw.to_owned());
+            }
+            OwnedValue::Array(values) => {
+                let index = public_index_component(raw)?;
+                current = values.get(index)?;
+                normalized.push(array_index_path_component(index));
+            }
+            _ => return None,
+        }
+    }
+    Some(normalized)
+}
+
+pub(crate) fn normalize_path_for_edit(root: &OwnedValue, path: &[String]) -> Vec<String> {
+    let mut current = Some(root);
+    let mut normalized = Vec::with_capacity(path.len());
+    for raw in path {
+        match current {
+            Some(OwnedValue::Table(table)) if array_index_component(raw).is_none() => {
+                normalized.push(raw.clone());
+                current = table.get(raw);
+            }
+            Some(OwnedValue::Array(values)) => {
+                if let Some(index) = public_index_component(raw) {
+                    normalized.push(array_index_path_component(index));
+                    current = values.get(index);
+                } else {
+                    normalized.push(raw.clone());
+                    current = None;
+                }
+            }
+            _ => {
+                normalized.push(raw.clone());
+                current = None;
+            }
+        }
+    }
+    normalized
 }
 
 fn invalid_edit(message: impl Into<String>) -> Box<crate::error::Error> {
@@ -1028,7 +1367,7 @@ fn lookup_owned<'value>(value: &'value OwnedValue, path: &[String]) -> Option<&'
     for component in path {
         match current {
             OwnedValue::Table(table) => current = table.get(component)?,
-            OwnedValue::Array(values) => current = values.get(component.parse::<usize>().ok()?)?,
+            OwnedValue::Array(values) => current = values.get(public_index_component(component)?)?,
             _ => return None,
         }
     }

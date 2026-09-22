@@ -76,6 +76,75 @@ func TestMarshalCfxCanonicalValues(t *testing.T) {
 	}
 }
 
+func TestMarshalCfxHostArrayOfTables(t *testing.T) {
+	input := map[string]any{
+		"products": []map[string]any{
+			{"price": 10, "name": "Hammer"},
+			{"name": "Nail", "price": 5},
+		},
+	}
+	got, err := Marshal(input, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[[products]]\nname = \"Hammer\"\nprice = 10\n\n---\nname = \"Nail\"\nprice = 5\n"
+	if string(got) != want {
+		t.Fatalf("array-of-tables output = %q, want %q", got, want)
+	}
+	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatalf("array-of-tables output did not parse: %v", err)
+	}
+	if value, ok := doc.Value("products[1].name"); !ok || value != (String{S: "Nail"}) {
+		t.Fatalf("round-trip indexed value = (%v, %v)", value, ok)
+	}
+}
+
+func TestMarshalCfxNestedArrayOfTablesRemainInline(t *testing.T) {
+	input := map[string]any{
+		"groups": []map[string]any{
+			{
+				"children": []map[string]any{
+					{"name": "one"},
+					{"name": "two"},
+				},
+				"name": "first",
+			},
+		},
+	}
+	got, err := Marshal(input, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[[groups]]\nchildren = [{ name = \"one\" }, { name = \"two\" }]\nname = \"first\"\n"
+	if string(got) != want {
+		t.Fatalf("nested array-of-tables output = %q, want %q", got, want)
+	}
+	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatalf("nested array-of-tables output did not parse: %v", err)
+	}
+	if value, ok := doc.Value("groups[0].children[1].name"); !ok || value != (String{S: "two"}) {
+		t.Fatalf("nested indexed value = (%v, %v)", value, ok)
+	}
+}
+
+func TestMarshalCfxArrayEntryAssertionsUseIndexedPaths(t *testing.T) {
+	document := &Document{
+		Root: Table{"products": Array{V: []Value{
+			TableValue{T: Table{"name": String{S: "Hammer"}}},
+		}}},
+		Assertions: map[string]string{"products[0].name": "string"},
+	}
+	got, err := Marshal(document, Options{Mode: ModeCfx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[[products]]\nname:string = \"Hammer\"\n"; string(got) != want {
+		t.Fatalf("indexed assertion output = %q, want %q", got, want)
+	}
+}
+
 func TestMarshalFloatFormattingAndNonFiniteRejection(t *testing.T) {
 	cases := []struct {
 		value float64
@@ -271,6 +340,21 @@ func TestMarshalLimitTotalValues(t *testing.T) {
 	}
 	if string(got) != "a = 1\n" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestMarshalLimitArrayOfTablesEntries(t *testing.T) {
+	input := map[string]any{
+		"products": []map[string]any{
+			{"name": "Hammer"},
+			{"name": "Nail"},
+		},
+	}
+	_, err := Marshal(input, Options{Mode: ModeCfx, MaxTotalValues: 3})
+	requireMarshalResourceLimit(t, err, "total values")
+
+	if _, err := Marshal(input, Options{Mode: ModeCfx, MaxTotalValues: 5}); err != nil {
+		t.Fatalf("array-of-tables entry budget: %v", err)
 	}
 }
 

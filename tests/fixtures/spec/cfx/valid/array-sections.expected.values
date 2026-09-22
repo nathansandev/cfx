@@ -1,0 +1,12 @@
+array	/products	
+table	/products/0	
+string	/products/0/name	"Hammer"
+assertion	/products/0/name	string
+integer	/products/0/price	10
+table	/products/0/details	
+string	/products/0/details/sku	"HAM"
+table	/products/1	
+string	/products/1/name	"Nail"
+integer	/products/1/price	5
+table	/products/1/details	
+string	/products/1/details/sku	"NAIL"

@@ -1,5 +1,6 @@
 use crate::document::{
-    assertion_accepts, known_assertion, Document, ParsedDocument, Statement, StatementKind,
+    array_index_component, array_index_path_component, assertion_accepts, display_path,
+    known_assertion, Document, ParsedDocument, Statement, StatementKind,
 };
 use crate::error::{ErrorKind, Result};
 use crate::limits::{LimitDimension, MAX_SAFE_RECURSION_DEPTH};
@@ -28,10 +29,12 @@ struct CfxParser<'source> {
     first_positions: BTreeMap<Vec<String>, crate::Position>,
     statements: Vec<Statement>,
     open_tables: BTreeSet<Vec<String>>,
+    open_arrays: BTreeSet<Vec<String>>,
     explicit_tables: BTreeSet<Vec<String>>,
     table_kinds: BTreeMap<Vec<String>, TableKind>,
     current_section: Option<Vec<String>>,
     current_section_positions: Vec<usize>,
+    array_scope: Option<ArrayScope>,
     options: crate::limits::Options,
     filename: Option<String>,
 }
@@ -40,6 +43,12 @@ struct CfxParser<'source> {
 enum TableKind {
     Open,
     Closed,
+}
+
+#[derive(Clone, Debug)]
+struct ArrayScope {
+    base: Vec<String>,
+    positions: Vec<usize>,
 }
 
 impl<'source> CfxParser<'source> {
@@ -61,10 +70,12 @@ impl<'source> CfxParser<'source> {
             first_positions: BTreeMap::new(),
             statements: Vec::new(),
             open_tables: BTreeSet::new(),
+            open_arrays: BTreeSet::new(),
             explicit_tables: BTreeSet::new(),
             table_kinds: BTreeMap::new(),
             current_section: None,
             current_section_positions: Vec::new(),
+            array_scope: None,
             options: options.clone(),
             filename: filename.map(str::to_owned),
         })
@@ -77,8 +88,14 @@ impl<'source> CfxParser<'source> {
                 break;
             }
             let start = statement_line_start(self.source, self.position);
-            let statement = if self.peek() == Some(b'[') {
-                self.parse_section(start)?
+            let statement = if self.is_array_separator() {
+                self.parse_array_separator(start)?
+            } else if self.peek() == Some(b'[') {
+                if self.source.get(self.position + 1) == Some(&b'[') {
+                    self.parse_array_section(start)?
+                } else {
+                    self.parse_section(start)?
+                }
             } else {
                 self.parse_assignment(start)?
             };
@@ -103,7 +120,7 @@ impl<'source> CfxParser<'source> {
     fn parse_section(&mut self, start: usize) -> Result<Statement> {
         self.position += 1;
         self.skip_inline_trivia()?;
-        let (path, positions) = self.parse_path()?;
+        let (raw_path, raw_positions) = self.parse_path()?;
         self.skip_inline_trivia()?;
         if self.peek() != Some(b']') {
             return Err(self.budget.error(
@@ -113,9 +130,13 @@ impl<'source> CfxParser<'source> {
             ));
         }
         self.position += 1;
-        self.ensure_open_path(&path, &positions, true)?;
+        let (path, keep_array_scope) = self.resolve_section_path(&raw_path, &raw_positions)?;
+        let positions = path_positions(&path, &raw_positions);
         self.current_section = Some(path.clone());
         self.current_section_positions = positions;
+        if !keep_array_scope {
+            self.array_scope = None;
+        }
         Ok(Statement {
             kind: StatementKind::Section,
             path,
@@ -128,8 +149,83 @@ impl<'source> CfxParser<'source> {
         })
     }
 
+    fn parse_array_section(&mut self, start: usize) -> Result<Statement> {
+        self.position += 2;
+        self.skip_inline_trivia()?;
+        let (raw_path, raw_positions) = self.parse_path()?;
+        self.skip_inline_trivia()?;
+        if self.peek() != Some(b']') {
+            return Err(self.budget.error(
+                ErrorKind::UnexpectedToken,
+                self.position,
+                "array section is missing its closing bracket",
+            ));
+        }
+        self.position += 1;
+        self.skip_inline_trivia()?;
+        if self.peek() != Some(b']') {
+            return Err(self.budget.error(
+                ErrorKind::UnexpectedToken,
+                self.position,
+                "array section is missing its closing bracket",
+            ));
+        }
+        self.position += 1;
+        let (base, entry_path, _index) = self.open_array_section(&raw_path, &raw_positions)?;
+        let path = entry_path.clone();
+        let positions = path_positions(&path, &raw_positions);
+        self.current_section = Some(path.clone());
+        self.current_section_positions = positions.clone();
+        self.array_scope = Some(ArrayScope {
+            base: base.clone(),
+            positions,
+        });
+        Ok(Statement {
+            kind: StatementKind::ArraySection,
+            path,
+            source_start: start,
+            full_end: self.position,
+            value_start: None,
+            value_end: None,
+            assertion_span: None,
+            assertion_insert: 0,
+        })
+    }
+
+    fn parse_array_separator(&mut self, start: usize) -> Result<Statement> {
+        if self.array_scope.is_none() {
+            return Err(self.budget.error(
+                ErrorKind::UnexpectedToken,
+                self.position,
+                "array entry separator is outside an array section",
+            ));
+        }
+        let (base, positions) = self
+            .array_scope
+            .as_ref()
+            .map(|scope| (scope.base.clone(), scope.positions.clone()))
+            .unwrap_or_default();
+        let separator = self.position;
+        self.position += 3;
+        let index = self.append_array_entry(&base, separator)?;
+        let entry_path = append_index(&base, index);
+        self.current_section = Some(entry_path.clone());
+        self.current_section_positions = positions;
+        Ok(Statement {
+            kind: StatementKind::ArraySeparator,
+            path: entry_path,
+            source_start: start,
+            full_end: self.position,
+            value_start: None,
+            value_end: None,
+            assertion_span: None,
+            assertion_insert: 0,
+        })
+    }
+
     fn parse_assignment(&mut self, start: usize) -> Result<Statement> {
         let (local_path, local_positions) = self.parse_path()?;
+        let assignment_start = local_positions.first().copied().unwrap_or(start);
         let mut path = self.current_section.clone().unwrap_or_default();
         let mut positions = self.current_section_positions.clone();
         path.extend(local_path);
@@ -175,7 +271,7 @@ impl<'source> CfxParser<'source> {
         }
         self.position += 1;
         self.skip_inline_trivia()?;
-        self.ensure_parent_path(&path, &positions)?;
+        self.ensure_parent_path(&path, &positions, assignment_start)?;
         let value_start = self.position;
         let value = self.parse_value(path.len().saturating_sub(1) as u64)?;
         let value_end = self.position;
@@ -196,9 +292,9 @@ impl<'source> CfxParser<'source> {
                     "type assertion does not accept value",
                 ));
             }
-            self.assertions.insert(path_string(&path), normalized);
+            self.assertions.insert(display_path(&path), normalized);
         }
-        self.insert_assignment(&path, &positions, value, start)?;
+        self.insert_assignment(&path, &positions, value, assignment_start)?;
         Ok(Statement {
             kind: StatementKind::Assignment,
             path,
@@ -260,6 +356,13 @@ impl<'source> CfxParser<'source> {
                             .error(ErrorKind::InvalidUtf8, start, "invalid UTF-8")
                     })?
                     .to_owned();
+                if value == "---" {
+                    return Err(self.budget.error(
+                        ErrorKind::UnexpectedToken,
+                        start,
+                        "array entry separator is not a key",
+                    ));
+                }
                 Ok((value, start))
             }
             _ => Err(self
@@ -538,6 +641,13 @@ impl<'source> CfxParser<'source> {
             self.budget
                 .error(ErrorKind::InvalidUtf8, start, "invalid UTF-8")
         })?;
+        if text == "---" {
+            return Err(self.budget.error(
+                ErrorKind::UnexpectedToken,
+                start,
+                "array entry separator is not a value",
+            ));
+        }
         let value = match text {
             "true" => OwnedValue::boolean(true),
             "false" => OwnedValue::boolean(false),
@@ -703,7 +813,7 @@ impl<'source> CfxParser<'source> {
         value: OwnedValue,
         source_start: usize,
     ) -> Result<()> {
-        self.ensure_parent_path(path, positions)?;
+        self.ensure_parent_path(path, positions, source_start)?;
         let key_offset = positions.last().copied().unwrap_or(source_start);
         self.budget.reserve(
             LimitDimension::KeyBytes,
@@ -730,14 +840,14 @@ impl<'source> CfxParser<'source> {
         if let Some(kind) = existing_kind {
             let mut error = *self
                 .budget
-                .error(kind, key_offset, "duplicate or conflicting key");
+                .error(kind, source_start, "duplicate or conflicting key");
             if let Some(first) = self.first_positions.get(path).copied() {
                 error = error.with_first_position(first);
             }
             return Err(error.into());
         }
         self.first_positions
-            .insert(path.to_vec(), self.budget.position(key_offset));
+            .insert(path.to_vec(), self.budget.position(source_start));
         if matches!(value, OwnedValue::Table(_)) {
             self.table_kinds.insert(path.to_vec(), TableKind::Closed);
         }
@@ -752,64 +862,14 @@ impl<'source> CfxParser<'source> {
         Ok(())
     }
 
-    fn ensure_parent_path(&mut self, path: &[String], positions: &[usize]) -> Result<()> {
-        if path.len() <= 1 {
-            return Ok(());
-        }
-        for length in 1..path.len() {
-            let prefix = &path[..length];
-            let offset = positions.get(length - 1).copied().unwrap_or(0);
-            self.budget
-                .check(LimitDimension::NestingDepth, length as u64, 0, offset)?;
-            match lookup_owned(&self.root, prefix) {
-                Some(OwnedValue::Table(_)) => {
-                    if self.table_kinds.get(prefix) == Some(&TableKind::Closed) {
-                        return Err(self.budget.error(
-                            ErrorKind::DuplicateOrConflictingSection,
-                            offset,
-                            "path enters a closed table",
-                        ));
-                    }
-                }
-                Some(_) => {
-                    let mut error = *self.budget.error(
-                        ErrorKind::ScalarTableConflict,
-                        offset,
-                        "path requires a table",
-                    );
-                    if let Some(first) = self.first_positions.get(prefix).copied() {
-                        error = error.with_first_position(first);
-                    }
-                    return Err(error.into());
-                }
-                None => {
-                    let key = prefix.last().ok_or_else(|| {
-                        self.budget
-                            .error(ErrorKind::InvalidKey, offset, "path prefix is empty")
-                    })?;
-                    self.budget
-                        .reserve(LimitDimension::KeyBytes, key.len() as u64, offset)?;
-                    self.budget
-                        .reserve(LimitDimension::TotalValues, 1, offset)?;
-                    self.budget
-                        .reserve(LimitDimension::TableEntries, 1, offset)?;
-                    let parent = &prefix[..prefix.len() - 1];
-                    let table = lookup_table_mut(&mut self.root, parent).ok_or_else(|| {
-                        self.budget.error(
-                            ErrorKind::ScalarTableConflict,
-                            offset,
-                            "missing parent path is not a table",
-                        )
-                    })?;
-                    table.insert(key.clone(), OwnedValue::table(Table::new()));
-                    self.open_tables.insert(prefix.to_vec());
-                    self.table_kinds.insert(prefix.to_vec(), TableKind::Open);
-                    self.first_positions
-                        .insert(prefix.to_vec(), self.budget.position(offset));
-                }
-            }
-        }
-        Ok(())
+    fn ensure_parent_path(
+        &mut self,
+        path: &[String],
+        positions: &[usize],
+        diagnostic_offset: usize,
+    ) -> Result<()> {
+        let parent = &path[..path.len().saturating_sub(1)];
+        self.ensure_open_path(parent, positions, false, diagnostic_offset)
     }
 
     fn ensure_open_path(
@@ -817,27 +877,39 @@ impl<'source> CfxParser<'source> {
         path: &[String],
         positions: &[usize],
         explicit: bool,
+        diagnostic_offset: usize,
     ) -> Result<()> {
         for length in 1..=path.len() {
             let prefix = &path[..length];
-            let offset = positions.get(length - 1).copied().unwrap_or(0);
+            let offset = path_position(path, positions, length - 1);
             self.budget
                 .check(LimitDimension::NestingDepth, length as u64, 0, offset)?;
             match lookup_owned(&self.root, prefix) {
                 Some(OwnedValue::Table(_)) => {
                     if self.table_kinds.get(prefix) == Some(&TableKind::Closed) {
-                        return Err(self.budget.error(
+                        let mut error = *self.budget.error(
                             ErrorKind::DuplicateOrConflictingSection,
-                            offset,
+                            diagnostic_offset,
                             "section enters a closed table",
-                        ));
+                        );
+                        if let Some(first) = self.first_positions.get(prefix).copied() {
+                            error = error.with_first_position(first);
+                        }
+                        return Err(error.into());
                     }
+                }
+                Some(OwnedValue::Array(_))
+                    if self.open_arrays.contains(prefix)
+                        && path
+                            .get(length)
+                            .is_some_and(|component| array_index_component(component).is_some()) =>
+                {
                 }
                 Some(_) => {
                     let mut error = *self.budget.error(
                         ErrorKind::ScalarTableConflict,
-                        offset,
-                        "section conflicts with a scalar",
+                        diagnostic_offset,
+                        "path requires a table",
                     );
                     if let Some(first) = self.first_positions.get(prefix).copied() {
                         error = error.with_first_position(first);
@@ -849,6 +921,13 @@ impl<'source> CfxParser<'source> {
                         self.budget
                             .error(ErrorKind::InvalidKey, offset, "section path is empty")
                     })?;
+                    if array_index_component(key).is_some() {
+                        return Err(self.budget.error(
+                            ErrorKind::ScalarTableConflict,
+                            diagnostic_offset,
+                            "array index does not identify an open table",
+                        ));
+                    }
                     self.budget
                         .reserve(LimitDimension::KeyBytes, key.len() as u64, offset)?;
                     self.budget
@@ -859,7 +938,7 @@ impl<'source> CfxParser<'source> {
                     let table = lookup_table_mut(&mut self.root, parent).ok_or_else(|| {
                         self.budget.error(
                             ErrorKind::ScalarTableConflict,
-                            offset,
+                            diagnostic_offset,
                             "missing parent path is not a table",
                         )
                     })?;
@@ -875,6 +954,188 @@ impl<'source> CfxParser<'source> {
             self.explicit_tables.insert(path.to_vec());
         }
         Ok(())
+    }
+
+    fn resolve_section_path(
+        &mut self,
+        raw_path: &[String],
+        raw_positions: &[usize],
+    ) -> Result<(Vec<String>, bool)> {
+        if raw_path.is_empty() {
+            return Err(self
+                .budget
+                .error(ErrorKind::InvalidKey, self.position, "section path is empty"));
+        }
+        let path_start = raw_positions.first().copied().unwrap_or(self.position);
+        let mut selected = Vec::with_capacity(raw_path.len() + 1);
+        for (index, part) in raw_path.iter().enumerate() {
+            selected.push(part.clone());
+            match lookup_owned(&self.root, &selected) {
+                Some(OwnedValue::Table(_)) => {
+                    if self.table_kinds.get(&selected) == Some(&TableKind::Closed) {
+                        let mut error = *self.budget.error(
+                            ErrorKind::DuplicateOrConflictingSection,
+                            path_start,
+                            "section enters a closed table",
+                        );
+                        if let Some(first) = self.first_positions.get(&selected).copied() {
+                            error = error.with_first_position(first);
+                        }
+                        return Err(error.into());
+                    }
+                }
+                Some(OwnedValue::Array(values)) => {
+                    if !self.open_arrays.contains(&selected) || values.is_empty() {
+                        let mut error = *self.budget.error(
+                            ErrorKind::ScalarTableConflict,
+                            path_start,
+                            "path component is not an open table",
+                        );
+                        if let Some(first) = self.first_positions.get(&selected).copied() {
+                            error = error.with_first_position(first);
+                        }
+                        return Err(error.into());
+                    }
+                    let entry_index = values.len() - 1;
+                    selected.push(array_index_path_component(entry_index));
+                    if !matches!(lookup_owned(&self.root, &selected), Some(OwnedValue::Table(_))) {
+                        return Err(self.budget.error(
+                            ErrorKind::ScalarTableConflict,
+                            path_start,
+                            "array path does not identify a table",
+                        ));
+                    }
+                }
+                Some(_) => {
+                    let mut error = *self.budget.error(
+                        ErrorKind::ScalarTableConflict,
+                        path_start,
+                        "path component is not a table",
+                    );
+                    if let Some(first) = self.first_positions.get(&selected).copied() {
+                        error = error.with_first_position(first);
+                    }
+                    return Err(error.into());
+                }
+                None => {
+                    selected.extend(raw_path[index + 1..].iter().cloned());
+                    let positions = path_positions(&selected, raw_positions);
+                    self.ensure_open_path(&selected, &positions, true, path_start)?;
+                    let keep_scope = self
+                        .array_scope
+                        .as_ref()
+                        .is_some_and(|scope| path_contains_array_scope(&selected, &scope.base));
+                    return Ok((selected, keep_scope));
+                }
+            }
+        }
+        let positions = path_positions(&selected, raw_positions);
+        self.ensure_open_path(&selected, &positions, true, path_start)?;
+        let keep_scope = self
+            .array_scope
+            .as_ref()
+            .is_some_and(|scope| path_contains_array_scope(&selected, &scope.base));
+        Ok((selected, keep_scope))
+    }
+
+    fn open_array_section(
+        &mut self,
+        raw_path: &[String],
+        raw_positions: &[usize],
+    ) -> Result<(Vec<String>, Vec<String>, usize)> {
+        let leaf = raw_path.last().cloned().ok_or_else(|| {
+            self.budget
+                .error(ErrorKind::InvalidKey, self.position, "array section path is empty")
+        })?;
+        let parent_raw = &raw_path[..raw_path.len() - 1];
+        let parent_positions = &raw_positions[..raw_positions.len().saturating_sub(1)];
+        let resolved_parent = if parent_raw.is_empty() {
+            Vec::new()
+        } else {
+            self.resolve_section_path(parent_raw, parent_positions)?.0
+        };
+        let base = append_component(&resolved_parent, leaf.clone());
+        let path_start = raw_positions.first().copied().unwrap_or(self.position);
+        let leaf_offset = raw_positions.last().copied().unwrap_or(self.position);
+        self.budget.check(
+            LimitDimension::NestingDepth,
+            base.len() as u64 + 1,
+            0,
+            leaf_offset,
+        )?;
+        let existing = lookup_owned(&self.root, &base);
+        match existing {
+            Some(OwnedValue::Array(_)) if self.open_arrays.contains(&base) => {}
+            Some(_) => {
+                let mut error = *self.budget.error(
+                    ErrorKind::DuplicateOrConflictingSection,
+                    path_start,
+                    "array section conflicts with an existing value",
+                );
+                if let Some(first) = self.first_positions.get(&base).copied() {
+                    error = error.with_first_position(first);
+                }
+                return Err(error.into());
+            }
+            None => {
+                self.budget
+                    .reserve(LimitDimension::KeyBytes, leaf.len() as u64, leaf_offset)?;
+                self.budget
+                    .reserve(LimitDimension::TotalValues, 1, leaf_offset)?;
+                self.budget
+                    .reserve(LimitDimension::TableEntries, 1, leaf_offset)?;
+                let table = lookup_table_mut(&mut self.root, &resolved_parent).ok_or_else(|| {
+                    self.budget.error(
+                        ErrorKind::ScalarTableConflict,
+                        path_start,
+                        "array section parent is not a table",
+                    )
+                })?;
+                table.insert(leaf, OwnedValue::array(Vec::new()));
+                self.open_arrays.insert(base.clone());
+                self.first_positions
+                    .insert(base.clone(), self.budget.position(path_start));
+            }
+        }
+        let index = self.append_array_entry(&base, leaf_offset)?;
+        let entry_path = append_index(&base, index);
+        Ok((base, entry_path, index))
+    }
+
+    fn append_array_entry(&mut self, base: &[String], offset: usize) -> Result<usize> {
+        let current_len = match lookup_owned(&self.root, base) {
+            Some(OwnedValue::Array(values)) if self.open_arrays.contains(base) => values.len(),
+            _ => {
+                return Err(self.budget.error(
+                    ErrorKind::ScalarTableConflict,
+                    offset,
+                    "array section path is not open",
+                ))
+            }
+        };
+        self.budget
+            .reserve(LimitDimension::TotalValues, 1, offset)?;
+        self.budget
+            .check(LimitDimension::ArrayElements, current_len as u64, 1, offset)?;
+        let array = lookup_owned_mut(&mut self.root, base).ok_or_else(|| {
+            self.budget.error(
+                ErrorKind::ScalarTableConflict,
+                offset,
+                "array section path was not installed",
+            )
+        })?;
+        let values = match array {
+            OwnedValue::Array(values) => values,
+            _ => unreachable!(),
+        };
+        values.push(OwnedValue::table(Table::new()));
+        let entry_path = append_index(base, current_len);
+        self.open_tables.insert(entry_path.clone());
+        self.table_kinds
+            .insert(entry_path.clone(), TableKind::Open);
+        self.first_positions
+            .insert(entry_path, self.budget.position(offset));
+        Ok(current_len)
     }
 
     fn skip_trivia(&mut self) -> Result<()> {
@@ -1020,29 +1281,65 @@ impl<'source> CfxParser<'source> {
     fn peek(&self) -> Option<u8> {
         self.source.get(self.position).copied()
     }
+
+    fn is_array_separator(&self) -> bool {
+        self.source.get(self.position..self.position + 3) == Some(b"---")
+            && self
+                .source
+                .get(self.position + 3)
+                .is_none_or(|byte| !is_bare_char(*byte))
+    }
 }
 
 fn lookup_owned<'value>(root: &'value Table, path: &[String]) -> Option<&'value OwnedValue> {
-    let (last, parents) = path.split_last()?;
-    let mut current = root;
-    for component in parents {
-        current = match current.get(component)? {
-            OwnedValue::Table(table) => table,
-            _ => return None,
-        };
+    let (first, rest) = path.split_first()?;
+    lookup_value(root.get(first)?, rest)
+}
+
+fn lookup_value<'value>(value: &'value OwnedValue, path: &[String]) -> Option<&'value OwnedValue> {
+    let (component, rest) = match path.split_first() {
+        Some(parts) => parts,
+        None => return Some(value),
+    };
+    match value {
+        OwnedValue::Table(table) => lookup_value(table.get(component)?, rest),
+        OwnedValue::Array(values) => {
+            lookup_value(values.get(array_index_component(component)?)?, rest)
+        }
+        _ => None,
     }
-    current.get(last)
+}
+
+fn lookup_owned_mut<'value>(root: &'value mut Table, path: &[String]) -> Option<&'value mut OwnedValue> {
+    let (first, rest) = path.split_first()?;
+    lookup_value_mut(root.get_mut(first)?, rest)
+}
+
+fn lookup_value_mut<'value>(
+    value: &'value mut OwnedValue,
+    path: &[String],
+) -> Option<&'value mut OwnedValue> {
+    let (component, rest) = match path.split_first() {
+        Some(parts) => parts,
+        None => return Some(value),
+    };
+    match value {
+        OwnedValue::Table(table) => lookup_value_mut(table.get_mut(component)?, rest),
+        OwnedValue::Array(values) => {
+            lookup_value_mut(values.get_mut(array_index_component(component)?)?, rest)
+        }
+        _ => None,
+    }
 }
 
 fn lookup_table_mut<'value>(root: &'value mut Table, path: &[String]) -> Option<&'value mut Table> {
-    let mut current = root;
-    for component in path {
-        current = match current.get_mut(component)? {
-            OwnedValue::Table(table) => table,
-            _ => return None,
-        };
+    if path.is_empty() {
+        return Some(root);
     }
-    Some(current)
+    match lookup_owned_mut(root, path) {
+        Some(OwnedValue::Table(table)) => Some(table),
+        _ => None,
+    }
 }
 
 fn is_bare_start(byte: u8) -> bool {
@@ -1053,8 +1350,45 @@ fn is_bare_char(byte: u8) -> bool {
     is_bare_start(byte) || byte.is_ascii_digit()
 }
 
-fn path_string(path: &[String]) -> String {
-    path.join(".")
+fn append_component(path: &[String], component: String) -> Vec<String> {
+    let mut output = path.to_vec();
+    output.push(component);
+    output
+}
+
+fn append_index(path: &[String], index: usize) -> Vec<String> {
+    append_component(path, array_index_path_component(index))
+}
+
+fn path_positions(path: &[String], raw_positions: &[usize]) -> Vec<usize> {
+    let mut raw_index: usize = 0;
+    path.iter()
+        .map(|component| {
+            if array_index_component(component).is_some() {
+                raw_positions
+                    .get(raw_index.saturating_sub(1))
+                    .copied()
+                    .unwrap_or_default()
+            } else {
+                let position = raw_positions.get(raw_index).copied().unwrap_or_default();
+                raw_index += 1;
+                position
+            }
+        })
+        .collect()
+}
+
+fn path_position(path: &[String], positions: &[usize], index: usize) -> usize {
+    path_positions(path, positions)
+        .get(index)
+        .copied()
+        .unwrap_or_default()
+}
+
+fn path_contains_array_scope(path: &[String], base: &[String]) -> bool {
+    path.len() > base.len()
+        && path[..base.len()] == base[..]
+        && array_index_component(&path[base.len()]).is_some()
 }
 
 fn statement_line_start(source: &[u8], mut offset: usize) -> usize {

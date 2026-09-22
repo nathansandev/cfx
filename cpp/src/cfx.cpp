@@ -12,6 +12,7 @@
 #include <iterator>
 #include <limits>
 #include <new>
+#include <optional>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -176,24 +177,67 @@ std::string path_key(const std::vector<std::string>& path) {
   return result;
 }
 
+std::string make_index_path_part(std::size_t index) {
+  return std::string(1, '\0') + std::to_string(index);
+}
+
+bool parse_decimal_index(std::string_view digits, std::size_t& index) noexcept {
+  if (digits.empty() || (digits.size() > 1 && digits.front() == '0')) return false;
+  for (const char c : digits) {
+    if (!is_digit(c)) return false;
+  }
+  const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), index);
+  return parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size();
+}
+
+bool parse_index_path_part(std::string_view part, std::size_t& index) noexcept {
+  if (part.size() < 2 || part.front() != '\0') return false;
+  return parse_decimal_index(part.substr(1), index);
+}
+
+bool is_index_path_part(std::string_view part) noexcept {
+  std::size_t index{};
+  return parse_index_path_part(part, index);
+}
+
 std::string dotted_path(const std::vector<std::string>& path) {
   std::string result;
-  for (std::size_t i = 0; i < path.size(); ++i) {
-    if (i != 0) result.push_back('.');
-    result += path[i];
+  for (const auto& component : path) {
+    std::size_t index{};
+    if (parse_index_path_part(component, index)) {
+      result.push_back('[');
+      result += std::to_string(index);
+      result.push_back(']');
+    } else {
+      if (!result.empty()) result.push_back('.');
+      result += component;
+    }
   }
   return result;
 }
 
 std::vector<std::string> split_path(std::string_view path) {
   std::vector<std::string> result;
-  std::size_t start = 0;
-  while (start <= path.size()) {
-    const std::size_t dot = path.find('.', start);
-    const std::size_t end = dot == std::string_view::npos ? path.size() : dot;
-    if (end > start) result.emplace_back(path.substr(start, end - start));
-    if (dot == std::string_view::npos) break;
-    start = dot + 1;
+  if (path.empty()) return result;
+  std::size_t pos = 0;
+  while (pos < path.size()) {
+    const std::size_t component_start = pos;
+    while (pos < path.size() && path[pos] != '.' && path[pos] != '[') ++pos;
+    if (pos == component_start) return {};
+    result.emplace_back(path.substr(component_start, pos - component_start));
+    while (pos < path.size() && path[pos] == '[') {
+      const std::size_t close = path.find(']', pos + 1);
+      if (close == std::string_view::npos || close == pos + 1) return {};
+      std::size_t index{};
+      const auto digits = path.substr(pos + 1, close - pos - 1);
+      if (!parse_decimal_index(digits, index)) return {};
+      result.push_back(make_index_path_part(index));
+      pos = close + 1;
+    }
+    if (pos == path.size()) break;
+    if (path[pos] != '.') return {};
+    ++pos;
+    if (pos == path.size()) return {};
   }
   return result;
 }
@@ -226,6 +270,11 @@ struct declaration {
   std::size_t assertion_end{};
   std::vector<std::string> path;
   bool section{false};
+  bool array_section{false};
+  bool array_separator{false};
+  std::vector<std::string> array_base;
+  std::vector<std::string> array_entry_path;
+  std::size_t array_index{std::numeric_limits<std::size_t>::max()};
   bool closed_table{false};
   std::string assertion;
 };
@@ -237,9 +286,9 @@ struct parse_state {
   document output;
   std::map<std::string, declaration> declarations;
   std::map<std::string, bool> open_tables;
+  std::map<std::string, bool> open_arrays;
   std::int64_t total_values{};
   std::int64_t table_entries{};
-  std::int64_t array_elements{};
   std::int64_t comment_bytes{};
   std::int64_t string_bytes{};
   std::int64_t key_bytes{};
@@ -281,12 +330,11 @@ struct parse_state {
     return {};
   }
 
-  result<void> account_array_element(std::size_t offset) {
-    if (array_elements >= resource_limits.array_elements) {
+  result<void> account_array_element(std::size_t count, std::size_t offset) {
+    if (static_cast<std::int64_t>(count) >= resource_limits.array_elements) {
       return positioned_void(error_category::resource_limit, source, offset,
                              "array elements exceed limit");
     }
-    ++array_elements;
     return {};
   }
 
@@ -364,29 +412,210 @@ struct parse_state {
     return current;
   }
 
+  value* mutable_cfx_table_at(const std::vector<std::string>& path,
+                              std::size_t offset, result<void>& status,
+                              std::vector<std::string>* resolved = nullptr,
+                              const std::vector<std::size_t>* offsets = nullptr) {
+    if (resolved != nullptr) resolved->clear();
+    value* current = &output.mutable_root();
+    const auto diagnostic_offset = offsets != nullptr && !offsets->empty()
+                                      ? (*offsets)[0]
+                                      : offset;
+    std::vector<std::string> actual;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+      const auto component_offset = offsets != nullptr && i < offsets->size()
+                                        ? (*offsets)[i]
+                                        : offset;
+      std::size_t index{};
+      if (auto* array = current->mutable_array_elements()) {
+        if (!parse_index_path_part(path[i], index) || index >= array->size()) {
+          status = positioned_void(error_category::scalar_table_conflict, source,
+                                   diagnostic_offset,
+                                   "array index does not identify an open table");
+          return nullptr;
+        }
+        actual.push_back(path[i]);
+        if (static_cast<std::int64_t>(actual.size()) > resource_limits.nesting_depth) {
+          status = positioned_void(error_category::resource_limit, source,
+                                   component_offset, "nesting depth exceeds limit");
+          return nullptr;
+        }
+        current = &(*array)[index];
+        if (current->kind() != value_kind::table) {
+          status = positioned_void(error_category::scalar_table_conflict, source,
+                                   diagnostic_offset,
+                                   "array index does not identify a table");
+          return nullptr;
+        }
+        continue;
+      }
+      auto* table = current->mutable_table_entries();
+      if (table == nullptr || is_index_path_part(path[i])) {
+        status = positioned_void(error_category::scalar_table_conflict, source,
+                                diagnostic_offset, "path component is not a table");
+        return nullptr;
+      }
+      const auto& part = path[i];
+      auto found = table->find(part);
+      if (found == table->end()) {
+        actual.push_back(part);
+        if (static_cast<std::int64_t>(actual.size()) > resource_limits.nesting_depth) {
+          status = positioned_void(error_category::resource_limit, source,
+                                  component_offset, "nesting depth exceeds limit");
+          return nullptr;
+        }
+        status = account_value(component_offset);
+        if (!status) return nullptr;
+        status = account_entry(component_offset);
+        if (!status) return nullptr;
+        (*table)[part] = value::table({});
+        open_tables[path_key(actual)] = true;
+        declaration synthetic;
+        synthetic.offset = component_offset;
+        synthetic.path = actual;
+        synthetic.section = true;
+        declarations.emplace(path_key(actual), std::move(synthetic));
+        current = &table->at(part);
+        continue;
+      }
+      actual.push_back(part);
+      if (found->second.kind() == value_kind::array) {
+        const auto prefix_key = path_key(actual);
+        const auto open = open_arrays.find(prefix_key);
+        const auto* array = found->second.array_elements();
+        if (open == open_arrays.end() || !open->second || array == nullptr || array->empty()) {
+          const auto prior = declarations.find(prefix_key);
+          error failure{error_category::scalar_table_conflict,
+                         make_position(source, diagnostic_offset), std::nullopt, {},
+                        "path component is not an open table"};
+          if (prior != declarations.end()) {
+            failure.first_position = make_position(source, prior->second.offset);
+          }
+          status = failure;
+          return nullptr;
+        }
+        if (i + 1 < path.size() && is_index_path_part(path[i + 1])) {
+          current = &found->second;
+          continue;
+        }
+        const std::size_t last = array->size() - 1;
+        actual.push_back(make_index_path_part(last));
+        if (static_cast<std::int64_t>(actual.size()) > resource_limits.nesting_depth) {
+          status = positioned_void(error_category::resource_limit, source,
+                                  component_offset, "nesting depth exceeds limit");
+          return nullptr;
+        }
+        current = &(*found->second.mutable_array_elements())[last];
+        if (current->kind() != value_kind::table) {
+          status = positioned_void(error_category::scalar_table_conflict, source,
+                                   diagnostic_offset,
+                                   "path component does not contain an open table");
+          return nullptr;
+        }
+        continue;
+      }
+      if (found->second.kind() != value_kind::table) {
+        const auto prior = declarations.find(path_key(actual));
+        error failure{error_category::scalar_table_conflict,
+                       make_position(source, diagnostic_offset), std::nullopt, {},
+                      "path component is not a table"};
+        if (prior != declarations.end()) {
+          failure.first_position = make_position(source, prior->second.offset);
+        }
+        status = failure;
+        return nullptr;
+      }
+      const auto open = open_tables.find(path_key(actual));
+      if (open != open_tables.end() && !open->second) {
+        const auto prior = declarations.find(path_key(actual));
+        error failure{error_category::duplicate_or_conflicting_section,
+                       make_position(source, diagnostic_offset), std::nullopt, {},
+                      "path targets a closed inline table"};
+        if (prior != declarations.end()) {
+          failure.first_position = make_position(source, prior->second.offset);
+        }
+        status = failure;
+        return nullptr;
+      }
+      current = &found->second;
+      if (static_cast<std::int64_t>(actual.size()) > resource_limits.nesting_depth) {
+        status = positioned_void(error_category::resource_limit, source,
+                                component_offset, "nesting depth exceeds limit");
+        return nullptr;
+      }
+    }
+    if (resolved != nullptr) *resolved = actual;
+    if (current->mutable_table_entries() == nullptr) {
+       status = positioned_void(error_category::scalar_table_conflict, source, diagnostic_offset,
+                              "path does not identify a table");
+      return nullptr;
+    }
+    status = {};
+    return current;
+  }
+
+  value* mutable_cfx_value_at(const std::vector<std::string>& path,
+                              std::size_t offset, result<void>& status) {
+    value* current = &output.mutable_root();
+    for (const auto& component : path) {
+      std::size_t index{};
+      if (auto* array = current->mutable_array_elements()) {
+        if (!parse_index_path_part(component, index) || index >= array->size()) {
+          status = positioned_void(error_category::scalar_table_conflict, source, offset,
+                                  "array index does not identify a table");
+          return nullptr;
+        }
+        current = &(*array)[index];
+        continue;
+      }
+      auto* table = current->mutable_table_entries();
+      if (table == nullptr || is_index_path_part(component)) {
+        status = positioned_void(error_category::scalar_table_conflict, source, offset,
+                                "path component is not a table");
+        return nullptr;
+      }
+      const auto found = table->find(component);
+      if (found == table->end()) {
+        status = positioned_void(error_category::scalar_table_conflict, source, offset,
+                                "path component was not found");
+        return nullptr;
+      }
+      current = &found->second;
+    }
+    status = {};
+    return current;
+  }
+
   result<void> install(const std::vector<std::string>& path, value item,
                        std::size_t offset, std::size_t line_start,
-                       std::size_t line_end, std::size_t value_start,
-                       std::size_t value_end, std::string assertion = {},
-                       std::size_t key_end = 0, std::size_t equals = 0,
-                       std::size_t assertion_start = 0,
-                       std::size_t assertion_end = 0) {
+                        std::size_t line_end, std::size_t value_start,
+                        std::size_t value_end, std::string assertion = {},
+                        std::size_t key_end = 0, std::size_t equals = 0,
+                        std::size_t assertion_start = 0,
+                        std::size_t assertion_end = 0,
+                        std::size_t leaf_offset = std::numeric_limits<std::size_t>::max()) {
     if (path.empty()) {
       return positioned_void(error_category::invalid_key, source, offset, "empty path");
     }
     result<void> status;
     std::vector<std::string> parent(path.begin(), path.end() - 1);
-    value* parent_value = mutable_table_at(parent, offset, true, status);
+    value* parent_value = language == mode::cfx
+                              ? mutable_cfx_table_at(parent, offset, status)
+                              : mutable_table_at(parent, offset, true, status);
     if (!status) return status;
     auto* entries = parent_value->mutable_table_entries();
     const auto& leaf = path.back();
+    const auto entry_offset = leaf_offset == std::numeric_limits<std::size_t>::max()
+                                  ? offset
+                                  : leaf_offset;
+    const auto diagnostic_offset = offset;
     if (entries->contains(leaf)) {
       const auto prior = declarations.find(path_key(path));
       const auto category = prior != declarations.end() &&
                                     (prior->second.closed_table || prior->second.section)
                                 ? error_category::scalar_table_conflict
                                 : error_category::duplicate_key;
-      error failure{category, make_position(source, offset), std::nullopt, {},
+      error failure{category, make_position(source, diagnostic_offset), std::nullopt, {},
                     category == error_category::duplicate_key ? "duplicate key" :
                                                                   "assignment conflicts with table"};
       if (prior != declarations.end()) {
@@ -394,9 +623,11 @@ struct parse_state {
       }
       return failure;
     }
-    status = account_key(leaf, offset);
-    if (!status) return status;
-    status = account_entry(offset);
+    if (language != mode::cfx) {
+      status = account_key(leaf, offset);
+      if (!status) return status;
+    }
+    status = account_entry(entry_offset);
     if (!status) return status;
     if (language != mode::cfx) {
       status = account_value(offset);
@@ -421,6 +652,15 @@ struct parse_state {
     record.path = path;
     record.assertion = std::move(assertion);
     record.closed_table = entries->at(leaf).kind() == value_kind::table;
+    for (std::size_t i = path.size(); i > 0; --i) {
+      std::size_t index{};
+      if (parse_index_path_part(path[i - 1], index)) {
+        record.array_index = index;
+        record.array_entry_path.assign(path.begin(), path.begin() + i);
+        record.array_base.assign(path.begin(), path.begin() + i - 1);
+        break;
+      }
+    }
     declarations[path_key(path)] = record;
     open_tables[path_key(path)] = !record.closed_table;
     if (!record.assertion.empty()) output.set_assertion(dotted_path(path), record.assertion);
@@ -636,8 +876,13 @@ class cfx_parser {
                                "stray block-comment terminator");
       }
       if (source_[pos_] == '[') {
-        auto section = parse_section();
+        auto section = source_.compare(pos_, 2, "[[") == 0
+                           ? parse_array_section()
+                           : parse_section();
         if (!section) return section;
+      } else if (is_array_separator_start()) {
+        auto separator = parse_array_separator();
+        if (!separator) return separator;
       } else {
         auto assignment = parse_assignment();
         if (!assignment) return assignment;
@@ -650,6 +895,14 @@ class cfx_parser {
   std::string_view source_;
   std::size_t pos_{};
   std::vector<std::string> current_section_;
+  std::vector<std::size_t> path_offsets_;
+
+  struct array_scope {
+    std::vector<std::string> base;
+    std::vector<std::string> entry_path;
+    std::size_t index{};
+  };
+  std::optional<array_scope> array_scope_;
 
   bool at_end() const noexcept { return pos_ >= source_.size(); }
   result<void> skip_full_trivia() {
@@ -739,7 +992,12 @@ class cfx_parser {
     }
     const auto start_key = pos_++;
     while (pos_ < source_.size() && is_bare_char(source_[pos_])) ++pos_;
-    return std::string(source_.substr(start_key, pos_ - start_key));
+    const auto text = source_.substr(start_key, pos_ - start_key);
+    if (text == "---") {
+      return positioned<std::string>(error_category::invalid_key, source_, start_key,
+                                     "array entry separator is not a key");
+    }
+    return std::string(text);
   }
 
   std::size_t find_string_end(std::size_t start, bool multiline) const noexcept {
@@ -758,9 +1016,12 @@ class cfx_parser {
 
   result<std::vector<std::string>> parse_path() {
     std::vector<std::string> path;
+    path_offsets_.clear();
+    const auto first_offset = pos_;
     auto first = parse_key();
     if (!first) return first.error_value();
     path.push_back(first.value());
+    path_offsets_.push_back(first_offset);
     while (true) {
       auto trivia = skip_inline_trivia();
       if (!trivia) return trivia.error_value();
@@ -768,11 +1029,77 @@ class cfx_parser {
       ++pos_;
       trivia = skip_inline_trivia();
       if (!trivia) return trivia.error_value();
+      const auto part_offset = pos_;
       auto part = parse_key();
       if (!part) return part.error_value();
       path.push_back(part.value());
+      path_offsets_.push_back(part_offset);
     }
     return path;
+  }
+
+  bool is_array_separator_start() const noexcept {
+    if (source_.compare(pos_, 3, "---") != 0) return false;
+    std::size_t end = pos_ + 3;
+    while (end < source_.size() && is_bare_char(source_[end])) ++end;
+    return end == pos_ + 3;
+  }
+
+  std::size_t path_offset(std::size_t index, std::size_t fallback) const noexcept {
+    return index < path_offsets_.size() ? path_offsets_[index] : fallback;
+  }
+
+  result<void> account_path_keys() {
+    for (std::size_t i = 0; i < path_offsets_.size(); ++i) {
+      if (i >= current_path_for_accounting_.size()) break;
+      const auto counted = state_.account_key(current_path_for_accounting_[i],
+                                              path_offset(i, pos_));
+      if (!counted) return counted;
+    }
+    return {};
+  }
+
+  void fill_array_metadata(declaration& record) const {
+    for (std::size_t i = record.path.size(); i > 0; --i) {
+      std::size_t index{};
+      if (parse_index_path_part(record.path[i - 1], index)) {
+        record.array_index = index;
+        record.array_entry_path.assign(record.path.begin(), record.path.begin() + i);
+        record.array_base.assign(record.path.begin(), record.path.begin() + i - 1);
+        return;
+      }
+    }
+  }
+
+  static bool path_contains_array_scope(const std::vector<std::string>& path,
+                                        const std::vector<std::string>& base) {
+    if (path.size() < base.size() + 1) return false;
+    for (std::size_t i = 0; i < base.size(); ++i) {
+      if (path[i] != base[i]) return false;
+    }
+    return is_index_path_part(path[base.size()]);
+  }
+
+  std::vector<std::string> current_path_for_accounting_;
+
+  result<std::size_t> finish_statement_line(std::string_view statement_name) {
+    auto trivia = skip_inline_trivia();
+    if (!trivia) return trivia.error_value();
+    if (pos_ < source_.size() && source_[pos_] != '\n' &&
+        !(source_[pos_] == '\r' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') &&
+        source_[pos_] != '#' && source_.compare(pos_, 2, "//") != 0) {
+      return positioned<std::size_t>(error_category::unexpected_token, source_, pos_,
+                                     "unexpected content after " + std::string(statement_name));
+    }
+    if (pos_ < source_.size() &&
+        (source_[pos_] == '#' || source_.compare(pos_, 2, "//") == 0)) {
+      const auto comment_start = pos_;
+      while (pos_ < source_.size() && source_[pos_] != '\n' && source_[pos_] != '\r') ++pos_;
+      const auto comment_end = line_end_at(pos_);
+      auto counted = state_.account_comment(comment_end - comment_start, comment_start);
+      if (!counted) return counted.error_value();
+    }
+    return line_end_at(pos_);
   }
 
   result<void> parse_section() {
@@ -781,6 +1108,9 @@ class cfx_parser {
     if (!trivia) return trivia;
     auto path = parse_path();
     if (!path) return path.error_value();
+    current_path_for_accounting_ = path.value();
+    auto keys_counted = account_path_keys();
+    if (!keys_counted) return keys_counted;
     trivia = skip_inline_trivia();
     if (!trivia) return trivia;
     if (pos_ >= source_.size() || source_[pos_] != ']') {
@@ -788,40 +1118,190 @@ class cfx_parser {
                              "expected closing section bracket");
     }
     ++pos_;
-    trivia = skip_inline_trivia();
-    if (!trivia) return trivia;
-    if (pos_ < source_.size() && source_[pos_] != '\n' &&
-        !(source_[pos_] == '\r' && pos_ + 1 < source_.size() && source_[pos_ + 1] == '\n') &&
-        source_[pos_] != '#' && source_.compare(pos_, 2, "//") != 0) {
-      return positioned_void(error_category::unexpected_token, source_, pos_,
-                             "unexpected content after section");
-    }
-    if (pos_ < source_.size() && (source_[pos_] == '#' || source_.compare(pos_, 2, "//") == 0)) {
-      const auto comment_start = pos_;
-      while (pos_ < source_.size() && source_[pos_] != '\n' && source_[pos_] != '\r') ++pos_;
-      const auto comment_end = line_end_at(pos_);
-      auto counted = state_.account_comment(comment_end - comment_start, comment_start);
-      if (!counted) return counted;
-    }
-    const auto line_end = line_end_at(pos_);
-    std::size_t path_offset = start + 1;
-    while (path_offset < source_.size() && is_hspace(source_[path_offset])) ++path_offset;
+    auto line_end = finish_statement_line("section");
+    if (!line_end) return line_end.error_value();
     result<void> status;
-    auto* table = state_.mutable_table_at(path.value(), path_offset, true, status);
+    std::vector<std::string> selected;
+    auto* table = state_.mutable_cfx_table_at(
+        path.value(), path_offset(0, start + 1), status, &selected, &path_offsets_);
     if (!status) return status;
     (void)table;
-    state_.open_tables[path_key(path.value())] = true;
+    state_.open_tables[path_key(selected)] = true;
     declaration record;
-    record.offset = start;
+    record.offset = path_offset(0, start + 1);
     record.line_start = line_start(start);
-    record.line_end = line_end;
-    record.path = path.value();
+    record.line_end = line_end.value();
+    record.path = selected;
     record.section = true;
+    fill_array_metadata(record);
     state_.declarations.try_emplace(path_key(record.path), record);
     state_.output.mark_open_table(path_key(record.path));
     if (state_.syntax != nullptr) state_.add_syntax_record(record);
-    current_section_ = path.value();
-    pos_ = line_end;
+    const bool keep_scope = array_scope_.has_value() &&
+                            path_contains_array_scope(selected, array_scope_->base);
+    if (!keep_scope) array_scope_.reset();
+    current_section_ = std::move(selected);
+    pos_ = line_end.value();
+    return {};
+  }
+
+  result<void> parse_array_section() {
+    const auto start = pos_;
+    pos_ += 2;
+    auto trivia = skip_inline_trivia();
+    if (!trivia) return trivia;
+    auto path = parse_path();
+    if (!path) return path.error_value();
+    current_path_for_accounting_ = path.value();
+    auto keys_counted = account_path_keys();
+    if (!keys_counted) return keys_counted;
+    trivia = skip_inline_trivia();
+    if (!trivia) return trivia;
+    if (pos_ >= source_.size() || source_[pos_] != ']') {
+      return positioned_void(error_category::unexpected_token, source_, pos_,
+                             "expected closing array-section bracket");
+    }
+    ++pos_;
+    trivia = skip_inline_trivia();
+    if (!trivia) return trivia;
+    if (pos_ >= source_.size() || source_[pos_] != ']') {
+      return positioned_void(error_category::unexpected_token, source_, pos_,
+                             "expected closing array-section bracket");
+    }
+    ++pos_;
+    auto line_end = finish_statement_line("array section");
+    if (!line_end) return line_end.error_value();
+
+    std::vector<std::string> parent_path(path.value().begin(), path.value().end() - 1);
+    result<void> status;
+    std::vector<std::string> resolved_parent;
+    const std::vector<std::size_t> parent_offsets(path_offsets_.begin(),
+                                                  path_offsets_.end() - 1);
+    auto* parent = state_.mutable_cfx_table_at(
+        parent_path, path_offset(0, start + 2), status, &resolved_parent,
+        &parent_offsets);
+    if (!status) return status;
+    if (static_cast<std::int64_t>(resolved_parent.size() + 1) >
+        state_.resource_limits.nesting_depth) {
+      return positioned_void(error_category::resource_limit, source_,
+                             path_offset(path.value().size() - 1, start + 2),
+                             "nesting depth exceeds limit");
+    }
+    auto* entries = parent->mutable_table_entries();
+    const auto& leaf = path.value().back();
+    std::vector<std::string> base = resolved_parent;
+    base.push_back(leaf);
+    if (static_cast<std::int64_t>(base.size() + 1) >
+        state_.resource_limits.nesting_depth) {
+      return positioned_void(error_category::resource_limit, source_,
+                             path_offset(path.value().size() - 1, start + 2),
+                             "nesting depth exceeds limit");
+    }
+    const auto base_key = path_key(base);
+    auto found = entries->find(leaf);
+    if (found == entries->end()) {
+      status = state_.account_value(path_offset(path.value().size() - 1, start + 2));
+      if (!status) return status;
+      status = state_.account_entry(path_offset(path.value().size() - 1, start + 2));
+      if (!status) return status;
+      (*entries)[leaf] = value::array({});
+      state_.open_arrays[base_key] = true;
+      found = entries->find(leaf);
+    } else {
+      const auto open = state_.open_arrays.find(base_key);
+      if (found->second.kind() != value_kind::array || open == state_.open_arrays.end() ||
+          !open->second) {
+        const auto prior = state_.declarations.find(base_key);
+        error failure{error_category::duplicate_or_conflicting_section,
+                       make_position(source_, path_offset(0, start + 2)),
+                      std::nullopt, {}, "array section conflicts with an existing value"};
+        if (prior != state_.declarations.end()) {
+          failure.first_position = make_position(source_, prior->second.offset);
+        }
+        return failure;
+      }
+    }
+    auto* array = found->second.mutable_array_elements();
+    if (array == nullptr) {
+      return positioned_void(error_category::scalar_table_conflict, source_,
+                              path_offset(0, start + 2),
+                             "array section path is not an array");
+    }
+    status = state_.account_value(path_offset(0, start + 2));
+    if (!status) return status;
+    status = state_.account_array_element(array->size(), path_offset(0, start + 2));
+    if (!status) return status;
+    const auto index = array->size();
+    array->push_back(value::table({}));
+    std::vector<std::string> entry_path = base;
+    entry_path.push_back(make_index_path_part(index));
+    state_.open_tables[path_key(entry_path)] = true;
+
+    declaration header;
+    header.offset = path_offset(0, start + 2);
+    header.line_start = line_start(start);
+    header.line_end = line_end.value();
+    header.path = base;
+    header.section = true;
+    header.array_section = true;
+    header.array_base = base;
+    header.array_entry_path = entry_path;
+    header.array_index = index;
+    state_.declarations.try_emplace(path_key(base), header);
+    state_.declarations.try_emplace(path_key(entry_path), header);
+    if (path_key(path.value()) != base_key) {
+      state_.declarations.try_emplace(path_key(path.value()), header);
+    }
+    state_.output.mark_open_table(path_key(entry_path));
+    if (state_.syntax != nullptr) state_.add_syntax_record(header);
+    current_section_ = entry_path;
+    array_scope_ = array_scope{base, entry_path, index};
+    pos_ = line_end.value();
+    return {};
+  }
+
+  result<void> parse_array_separator() {
+    const auto start = pos_;
+    if (!array_scope_.has_value()) {
+      return positioned_void(error_category::unexpected_token, source_, start,
+                             "array entry separator is outside an array section");
+    }
+    pos_ += 3;
+    result<void> status;
+    auto* array_value = state_.mutable_cfx_value_at(array_scope_->base, start, status);
+    if (!status) return status;
+    auto* array = array_value == nullptr ? nullptr : array_value->mutable_array_elements();
+    if (array == nullptr) {
+      return positioned_void(error_category::scalar_table_conflict, source_, start,
+                             "array entry separator does not identify an array");
+    }
+    status = state_.account_value(start);
+    if (!status) return status;
+    status = state_.account_array_element(array->size(), start);
+    if (!status) return status;
+    const auto index = array->size();
+    array->push_back(value::table({}));
+    std::vector<std::string> entry_path = array_scope_->base;
+    entry_path.push_back(make_index_path_part(index));
+    state_.open_tables[path_key(entry_path)] = true;
+    auto line_end = finish_statement_line("array entry separator");
+    if (!line_end) return line_end.error_value();
+    declaration record;
+    record.offset = start;
+    record.line_start = line_start(start);
+    record.line_end = line_end.value();
+    record.path = entry_path;
+    record.section = true;
+    record.array_separator = true;
+    record.array_base = array_scope_->base;
+    record.array_entry_path = entry_path;
+    record.array_index = index;
+    state_.declarations.try_emplace(path_key(entry_path), record);
+    if (state_.syntax != nullptr) state_.add_syntax_record(record);
+    current_section_ = entry_path;
+    array_scope_->entry_path = entry_path;
+    array_scope_->index = index;
+    pos_ = line_end.value();
     return {};
   }
 
@@ -849,9 +1329,9 @@ class cfx_parser {
       auto text = decode_quoted(source_, start, true, multiline);
       if (!text) return text.error_value();
       pos_ = find_string_end(start, multiline);
-      auto counted = state_.account_value(start);
+      auto counted = state_.account_string(text.value(), start);
       if (!counted) return counted.error_value();
-      counted = state_.account_string(text.value(), start);
+      counted = state_.account_value(start);
       if (!counted) return counted.error_value();
       return value(std::move(text.value()));
     }
@@ -878,6 +1358,14 @@ class cfx_parser {
     }
     if (source_[start] == '[') return parse_array(depth + 1);
     if (source_[start] == '{') return parse_inline_table(depth + 1);
+    if (source_.compare(start, 3, "---") == 0) {
+      std::size_t bare_end = start + 3;
+      while (bare_end < source_.size() && is_bare_char(source_[bare_end])) ++bare_end;
+      if (bare_end == start + 3) {
+        return positioned<value>(error_category::unexpected_token, source_, start,
+                                "array entry separator is not a value");
+      }
+    }
     const std::size_t token_end = source_.find_first_of(" \t\r\n,]}#", start);
     const std::size_t actual_token_end = token_end == std::string_view::npos ? source_.size() : token_end;
     const auto token = source_.substr(start, actual_token_end - start);
@@ -1017,9 +1505,10 @@ class cfx_parser {
       return value::array(std::move(items));
     }
     while (true) {
+      const auto element_offset = pos_;
       auto item = parse_value(depth);
       if (!item) return item;
-       auto element_counted = state_.account_array_element(open);
+      auto element_counted = state_.account_array_element(items.size(), element_offset);
       if (!element_counted) return element_counted.error_value();
       items.push_back(std::move(item.value()));
        trivia = skip_full_trivia();
@@ -1108,6 +1597,9 @@ class cfx_parser {
     const auto start = pos_;
     auto path = parse_path();
     if (!path) return path.error_value();
+    current_path_for_accounting_ = path.value();
+    auto keys_counted = account_path_keys();
+    if (!keys_counted) return keys_counted;
     std::vector<std::string> full = current_section_;
     full.insert(full.end(), path.value().begin(), path.value().end());
     const std::size_t key_end = pos_;
@@ -1170,7 +1662,8 @@ class cfx_parser {
     const auto line_end = line_end_at(pos_);
     auto installed = state_.install(full, std::move(item.value()), start, line_start(start),
                                     line_end, value_start, value_end, assertion,
-                                    key_end, equals, assertion_start, assertion_end);
+                                    key_end, equals, assertion_start, assertion_end,
+                                    path_offset(path.value().size() - 1, start));
     if (!installed) return installed;
     pos_ = line_end;
     return {};
@@ -1675,36 +2168,24 @@ document::document() : root_(value::table({})) {}
 document::document(value root) : root_(std::move(root)) {}
 value_view document::lookup(std::string_view dotted) const noexcept {
   if (dotted.empty()) return value_view(&root_);
-  const value* current = &root_;
-  std::size_t start = 0;
-  while (start <= dotted.size()) {
-    const std::size_t dot = dotted.find('.', start);
-    const std::size_t end = dot == std::string_view::npos ? dotted.size() : dot;
-    if (end == start) return {};
-    const auto* table = current->table_entries();
-    if (table == nullptr) return {};
-    const std::string_view component = dotted.substr(start, end - start);
-    const value* next = nullptr;
-    for (const auto& entry : *table) {
-      if (entry.first.size() == component.size() &&
-          entry.first.compare(0, entry.first.size(), component.data(), component.size()) == 0) {
-        next = &entry.second;
-        break;
-      }
-    }
-    if (next == nullptr) return {};
-    current = next;
-    if (dot == std::string_view::npos) break;
-    start = dot + 1;
-  }
-  return value_view(current);
+  const auto path = split_path(dotted);
+  if (path.empty()) return {};
+  return lookup(path);
 }
 value_view document::lookup(const std::vector<std::string>& path) const noexcept {
   const value* current = &root_;
-  for (std::size_t i = 0; i < path.size(); ++i) {
+  for (const auto& component : path) {
+    std::size_t index{};
+    if (const auto* array = current->array_elements()) {
+      if (!parse_index_path_part(component, index) &&
+          !parse_decimal_index(component, index)) return {};
+      if (index >= array->size()) return {};
+      current = &(*array)[index];
+      continue;
+    }
     const auto* table = current->table_entries();
-    if (table == nullptr) return {};
-    const auto found = table->find(path[i]);
+    if (table == nullptr || is_index_path_part(component)) return {};
+    const auto found = table->find(component);
     if (found == table->end()) return {};
     current = &found->second;
   }
@@ -1800,6 +2281,9 @@ struct syntax_document::implementation {
     std::size_t equals{};
     std::size_t assertion_start{};
     std::size_t assertion_end{};
+    std::vector<std::string> array_base;
+    std::vector<std::string> array_entry_path;
+    std::size_t array_index{std::numeric_limits<std::size_t>::max()};
     bool removed{false};
   };
   mode language{mode::auto_detect};
@@ -1816,17 +2300,23 @@ void parse_state::add_syntax_record(const declaration& record) {
   if (syntax == nullptr) return;
   syntax_document::implementation::node node;
   node.id = syntax->next_id++;
-  node.kind = record.section ? syntax_node_kind::section : syntax_node_kind::assignment;
+  node.kind = record.array_section      ? syntax_node_kind::array_section
+             : record.array_separator ? syntax_node_kind::array_separator
+             : record.section         ? syntax_node_kind::section
+                                      : syntax_node_kind::assignment;
   node.start = record.line_start;
   node.end = record.line_end;
-  node.path = dotted_path(record.path);
-  node.key = record.path.empty() ? std::string{} : record.path.back();
-    node.value_start = record.value_start;
-    node.value_end = record.value_end;
-    node.key_end = record.key_end;
-    node.equals = record.equals;
-    node.assertion_start = record.assertion_start;
-    node.assertion_end = record.assertion_end;
+  node.path = dotted_path(record.array_section ? record.array_base : record.path);
+  node.key = record.array_separator || record.path.empty() ? std::string{} : record.path.back();
+  node.value_start = record.value_start;
+  node.value_end = record.value_end;
+  node.key_end = record.key_end;
+  node.equals = record.equals;
+  node.assertion_start = record.assertion_start;
+  node.assertion_end = record.assertion_end;
+  node.array_base = record.array_base;
+  node.array_entry_path = record.array_entry_path;
+  node.array_index = record.array_index;
   syntax->nodes.push_back(std::move(node));
 }
 
@@ -1851,8 +2341,8 @@ result<syntax_document::implementation*> parse_impl(std::string_view source, con
   implementation->opts = opts;
   implementation->source.assign(source);
   implementation->filename = std::move(filename);
-   parse_state state{opts.language, implementation->source, effective.value(), document{}, {}, {},
-                     0, 0, 0, 0, 0, 0, implementation};
+  parse_state state{opts.language, implementation->source, effective.value()};
+  state.syntax = implementation;
   result<void> parsed;
   if (opts.language == mode::cfx) parsed = cfx_parser(state).run();
   else parsed = line_parser{state, {}}.run();
@@ -1999,7 +2489,9 @@ std::string format_float(double input) {
   return sign + scientific_text + "e" + std::to_string(decimal_exponent);
 }
 
-std::string format_cfx_key(std::string_view key) { return valid_key(key) ? std::string(key) : quote_cfx_basic(key); }
+std::string format_cfx_key(std::string_view key) {
+  return valid_key(key) && key != "---" ? std::string(key) : quote_cfx_basic(key);
+}
 
 class encoder {
  public:
@@ -2020,6 +2512,7 @@ class encoder {
   const options& opts_;
   limits limits_;
   std::string output_;
+  std::map<std::string, bool> used_assertions_;
 
   bool append(std::string_view text) {
     if (static_cast<std::int64_t>(output_.size() + text.size()) > limits_.output_bytes) return false;
@@ -2172,28 +2665,29 @@ class encoder {
     std::vector<std::string> blocks;
     std::vector<std::string> direct;
     for (const auto& [key, item] : *root) {
-      const auto table_path = path_key({key});
-      if (item.kind() == value_kind::table && document_.is_open_table(table_path)) continue;
-      auto encoded = format_cfx_value(item, 0);
-      if (!encoded) return encoded.error_value();
-      std::string line = format_cfx_key(key);
-      const auto& assertions = document_.assertions();
-      const auto assertion = assertions.find(key);
-      if (assertion != assertions.end()) line += ":" + lower_ascii(assertion->second);
-      line += " = " + encoded.value();
-      direct.push_back(std::move(line));
+      const std::vector<std::string> child_path{key};
+      if (item.kind() == value_kind::table && document_.is_open_table(path_key(child_path))) continue;
+      if (is_block_array({}, key, item)) continue;
+      auto line = emit_assignment({}, key, item);
+      if (!line) return line.error_value();
+      direct.push_back(std::move(line.value()));
     }
     if (!direct.empty()) blocks.push_back(join_lines(direct));
     for (const auto& [key, item] : *root) {
-      if (item.kind() != value_kind::table) continue;
-      const auto table_path = path_key({key});
-      if (!document_.is_open_table(table_path)) continue;
-      auto emitted = emit_open_table({key}, *item.table_entries());
+      const std::vector<std::string> child_path{key};
+      result<std::string> emitted = std::string{};
+      if (item.kind() == value_kind::table && document_.is_open_table(path_key(child_path))) {
+        emitted = emit_open_table(child_path, *item.table_entries());
+      } else if (is_block_array({}, key, item)) {
+        emitted = emit_block_array({}, key, item);
+      } else {
+        continue;
+      }
       if (!emitted) return emitted.error_value();
       if (!emitted.value().empty()) blocks.push_back(emitted.value());
     }
     for (const auto& entry : document_.assertions()) {
-      if (!known_assertion(entry.second)) {
+      if (!known_assertion(entry.second) || !used_assertions_[entry.first]) {
         return failure<std::string>(error_category::unsupported_representation,
                                     "type assertion is not attached to a representable value");
       }
@@ -2203,37 +2697,135 @@ class encoder {
     return output_;
   }
 
+  static bool all_table_array(const value& item) {
+    const auto* elements = item.array_elements();
+    if (elements == nullptr || elements->empty()) return false;
+    for (const auto& element : *elements) {
+      if (element.kind() != value_kind::table) return false;
+    }
+    return true;
+  }
+
+  static bool path_has_array_index(const std::vector<std::string>& path) {
+    for (const auto& component : path) {
+      if (is_index_path_part(component)) return true;
+    }
+    return false;
+  }
+
+  bool is_block_array(const std::vector<std::string>& path, const std::string& key,
+                     const value& item) const {
+    if (path_has_array_index(path) || !all_table_array(item)) return false;
+    const auto assertion = document_.assertions().find(dotted_path(path_plus(path, key)));
+    return assertion == document_.assertions().end();
+  }
+
+  result<std::string> assertion_for(const std::vector<std::string>& path,
+                                    const value& item) {
+    const auto name_key = dotted_path(path);
+    const auto found = document_.assertions().find(name_key);
+    if (found == document_.assertions().end()) return std::string{};
+    const auto name = lower_ascii(found->second);
+    if (!known_assertion(name) || !assertion_accepts(name, item)) {
+      return failure<std::string>(error_category::unsupported_representation,
+                                  "type assertion is not attached to an accepted value");
+    }
+    used_assertions_[name_key] = true;
+    return name;
+  }
+
+  result<std::string> emit_assignment(const std::vector<std::string>& path,
+                                      const std::string& key, const value& item) {
+    auto encoded = format_cfx_value(item, path.size());
+    if (!encoded) return encoded.error_value();
+    auto assertion = assertion_for(path_plus(path, key), item);
+    if (!assertion) return assertion.error_value();
+    std::string line = format_cfx_key(key);
+    if (!assertion.value().empty()) line += ":" + assertion.value();
+    line += " = " + encoded.value();
+    return line;
+  }
+
+  result<std::string> emit_block_array(const std::vector<std::string>& path,
+                                       const std::string& key, const value& item) {
+    if (!all_table_array(item)) return emit_assignment(path, key, item);
+    const auto* elements = item.array_elements();
+    const auto array_path = path_plus(path, key);
+    if (static_cast<std::int64_t>(array_path.size()) > limits_.nesting_depth) {
+      return failure<std::string>(error_category::resource_limit,
+                                  "nesting depth exceeds limit");
+    }
+    if (static_cast<std::int64_t>(elements->size()) > limits_.array_elements) {
+      return failure<std::string>(error_category::resource_limit,
+                                  "array elements exceed limit");
+    }
+    std::string result = "[[" + join_path_keys(array_path) + "]]";
+    for (std::size_t index = 0; index < elements->size(); ++index) {
+      if (index != 0) result += "\n\n---";
+      const auto entry_path = path_plus(array_path, make_index_path_part(index));
+      auto entry = emit_array_entry(entry_path, *(*elements)[index].table_entries());
+      if (!entry) return entry.error_value();
+      if (!entry.value().empty()) result += "\n" + entry.value();
+    }
+    return result;
+  }
+
+  result<std::string> emit_array_entry(const std::vector<std::string>& path,
+                                       const std::map<std::string, value>& entries) {
+    std::vector<std::string> direct;
+    std::vector<std::string> sections;
+    for (const auto& [key, item] : entries) {
+      const auto child_path = path_plus(path, key);
+      if (item.kind() == value_kind::table &&
+          document_.is_open_table(path_key(child_path))) {
+        auto nested = emit_open_table(child_path, *item.table_entries());
+        if (!nested) return nested.error_value();
+        if (!nested.value().empty()) sections.push_back(std::move(nested.value()));
+        continue;
+      }
+      auto line = emit_assignment(path, key, item);
+      if (!line) return line.error_value();
+      direct.push_back(std::move(line.value()));
+    }
+    std::string result;
+    if (!direct.empty()) result = join_lines(direct);
+    for (const auto& section : sections) {
+      if (!result.empty()) result += "\n\n";
+      result += section;
+    }
+    return result;
+  }
+
   result<std::string> emit_open_table(const std::vector<std::string>& path,
                                       const std::map<std::string, value>& entries) {
     std::vector<std::string> direct;
-    std::vector<std::pair<std::string, const value*>> children;
+    std::vector<std::string> sections;
     for (const auto& [key, item] : entries) {
       const auto child_path = path_plus(path, key);
       if (item.kind() == value_kind::table && document_.is_open_table(path_key(child_path))) {
-        children.emplace_back(key, &item);
+        auto nested = emit_open_table(child_path, *item.table_entries());
+        if (!nested) return nested.error_value();
+        if (!nested.value().empty()) sections.push_back(std::move(nested.value()));
         continue;
       }
-      auto encoded = format_cfx_value(item, path.size());
-      if (!encoded) return encoded.error_value();
-      std::string line = format_cfx_key(key);
-      const auto& assertions = document_.assertions();
-      const auto assertion = assertions.find(dotted_path(path) + "." + key);
-      if (assertion != assertions.end()) line += ":" + lower_ascii(assertion->second);
-      line += " = " + encoded.value();
-      direct.push_back(std::move(line));
+      if (is_block_array(path, key, item)) {
+        auto nested = emit_block_array(path, key, item);
+        if (!nested) return nested.error_value();
+        if (!nested.value().empty()) sections.push_back(std::move(nested.value()));
+        continue;
+      }
+      auto line = emit_assignment(path, key, item);
+      if (!line) return line.error_value();
+      direct.push_back(std::move(line.value()));
     }
     std::string result;
-    if (!direct.empty() || children.empty()) {
+    if (!direct.empty() || sections.empty()) {
       result = "[" + join_path_keys(path) + "]";
       if (!direct.empty()) result += "\n" + join_lines(direct);
     }
-    for (const auto& [key, child] : children) {
-      auto nested = emit_open_table(path_plus(path, key), *child->table_entries());
-      if (!nested) return nested.error_value();
-      if (!nested.value().empty()) {
-        if (!result.empty()) result += "\n\n";
-        result += nested.value();
-      }
+    for (const auto& section : sections) {
+      if (!result.empty()) result += "\n\n";
+      result += section;
     }
     return result;
   }
@@ -2242,9 +2834,10 @@ class encoder {
   }
   static std::string join_path_keys(const std::vector<std::string>& path) {
     std::string result;
-    for (std::size_t i = 0; i < path.size(); ++i) {
-      if (i != 0) result += '.';
-      result += format_cfx_key(path[i]);
+    for (const auto& component : path) {
+      if (is_index_path_part(component)) continue;
+      if (!result.empty()) result += '.';
+      result += format_cfx_key(component);
     }
     return result;
   }
@@ -2597,6 +3190,87 @@ std::vector<std::pair<std::size_t, std::size_t>> array_element_ranges(
   }
   return result;
 }
+
+bool same_path(const std::vector<std::string>& left,
+               const std::vector<std::string>& right) noexcept {
+  return left == right;
+}
+
+bool array_entry_matches(const syntax_document::implementation::node& node,
+                         const std::vector<std::string>& base,
+                         std::size_t index) {
+  if (node.array_index == std::numeric_limits<std::size_t>::max() ||
+      node.array_entry_path.size() <= base.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < base.size(); ++i) {
+    if (node.array_entry_path[i] != base[i]) return false;
+  }
+  std::size_t node_index{};
+  return parse_index_path_part(node.array_entry_path[base.size()], node_index) &&
+         node_index == index;
+}
+
+bool array_base_matches(const syntax_document::implementation::node& node,
+                        const std::vector<std::string>& base) {
+  return node.kind == syntax_node_kind::array_separator &&
+         same_path(node.array_base, base);
+}
+
+std::optional<std::vector<std::string>> array_edit_base(
+    const syntax_document::implementation* impl,
+    const std::vector<std::string>& parts) {
+  if (impl == nullptr || parts.empty()) return std::nullopt;
+  const value* current = &impl->semantic.root();
+  std::vector<std::string> resolved;
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    std::size_t index{};
+    if (const auto* array = current->array_elements()) {
+      if (!parse_index_path_part(parts[i], index) || index >= array->size()) {
+        return std::nullopt;
+      }
+      resolved.push_back(make_index_path_part(index));
+      current = &(*array)[index];
+      continue;
+    }
+    const auto* table = current->table_entries();
+    if (table == nullptr || is_index_path_part(parts[i])) return std::nullopt;
+    const auto found = table->find(parts[i]);
+    if (found == table->end()) return std::nullopt;
+    resolved.push_back(parts[i]);
+    current = &found->second;
+    if (current->kind() == value_kind::array && i + 1 < parts.size() &&
+        !is_index_path_part(parts[i + 1])) {
+      const auto* entries = current->array_elements();
+      if (entries == nullptr || entries->empty() || entries->back().kind() != value_kind::table) {
+        return std::nullopt;
+      }
+      resolved.push_back(make_index_path_part(entries->size() - 1));
+      current = &entries->back();
+    }
+  }
+  if (current->kind() == value_kind::array) return resolved;
+  if (resolved.empty() || !is_index_path_part(resolved.back())) return std::nullopt;
+  resolved.pop_back();
+  const auto array = impl->semantic.lookup(resolved);
+  if (!array.valid() || array.kind() != value_kind::array) return std::nullopt;
+  return resolved;
+}
+
+std::string replace_ranges(std::string source,
+                           std::vector<std::pair<std::size_t, std::size_t>> ranges) {
+  std::sort(ranges.begin(), ranges.end(),
+            [](const auto& left, const auto& right) {
+              if (left.first != right.first) return left.first > right.first;
+              return left.second > right.second;
+            });
+  for (std::size_t i = 0; i < ranges.size(); ++i) {
+    if (ranges[i].first > ranges[i].second || ranges[i].second > source.size()) return {};
+    if (i > 0 && ranges[i].second > ranges[i - 1].first) return {};
+    source.erase(ranges[i].first, ranges[i].second - ranges[i].first);
+  }
+  return source;
+}
 }  // namespace
 
 bool syntax_node_view::valid() const noexcept {
@@ -2702,11 +3376,8 @@ result<void> syntax_document::insert_assignment(std::string_view path, const val
     }
   } else {
     for (std::size_t length = parts.size(); length > 0; --length) {
-      std::string candidate_path;
-      for (std::size_t i = 0; i < length; ++i) {
-        if (i != 0) candidate_path += '.';
-        candidate_path += parts[i];
-      }
+      const std::vector<std::string> candidate_parts(parts.begin(), parts.begin() + length);
+      const std::string candidate_path = dotted_path(candidate_parts);
       auto* section = find_node(impl_, candidate_path);
       if (section != nullptr && section->kind == syntax_node_kind::section) {
         prefix = length;
@@ -2721,8 +3392,13 @@ result<void> syntax_document::insert_assignment(std::string_view path, const val
   }
   std::string lhs;
   for (std::size_t i = prefix; i < parts.size(); ++i) {
-    if (i != prefix) lhs += '.';
-    lhs += impl_->language == mode::cfx ? format_cfx_key(parts[i]) : parts[i];
+    std::size_t index{};
+    if (impl_->language == mode::cfx && parse_index_path_part(parts[i], index)) {
+      lhs += "[" + std::to_string(index) + "]";
+    } else {
+      if (i != prefix) lhs += '.';
+      lhs += impl_->language == mode::cfx ? format_cfx_key(parts[i]) : parts[i];
+    }
   }
   auto formatted = format_edit_value(impl_->language, replacement);
   if (!formatted) return formatted.error_value();
@@ -2855,6 +3531,123 @@ result<void> syntax_document::remove_array_element(std::string_view path, std::s
     }
   }
   return reparsed(impl_, replace_range(impl_->source, remove_start, remove_end, {}));
+} catch (const std::bad_alloc&) {
+  return failure_void(error_category::resource_limit, "allocation failed");
+} catch (...) {
+  return failure_void(error_category::invalid_edit_operation, "edit failed");
+}
+
+result<void> syntax_document::append_array_entry(std::string_view path,
+                                                 const value& replacement) try {
+  if (impl_ == nullptr || impl_->language != mode::cfx) {
+    return failure_void(error_category::invalid_edit_operation,
+                        "array entries are only available in CFX");
+  }
+  const auto parts = split_path(path);
+  const auto base = array_edit_base(impl_, parts);
+  if (!base.has_value()) {
+    return failure_void(error_category::invalid_edit_operation, "array was not found");
+  }
+  if (replacement.kind() != value_kind::table) {
+    return failure_void(error_category::invalid_edit_operation,
+                        "array entry requires a table value");
+  }
+  auto array = impl_->semantic.lookup(*base);
+  if (!array.valid() || array.kind() != value_kind::array) {
+    return failure_void(error_category::invalid_edit_operation, "selected value is not an array");
+  }
+  const auto newline = newline_for(impl_->source);
+  std::string entry_text;
+  for (const auto& [key, item] : *replacement.table_entries()) {
+    auto formatted = format_edit_value(mode::cfx, item);
+    if (!formatted) return formatted.error_value();
+    entry_text += format_cfx_key(key) + " = " + formatted.value() + newline;
+  }
+
+  const auto belongs_to_array = [&](const syntax_document::implementation::node& node) {
+    if (node.array_entry_path.size() <= base->size()) return false;
+    for (std::size_t i = 0; i < base->size(); ++i) {
+      if (node.array_entry_path[i] != (*base)[i]) return false;
+    }
+    std::size_t index{};
+    return parse_index_path_part(node.array_entry_path[base->size()], index);
+  };
+  std::size_t position = 0;
+  bool found = false;
+  for (const auto& node : impl_->nodes) {
+    if (node.removed || !belongs_to_array(node)) continue;
+    found = true;
+    position = std::max(position, node.end);
+  }
+  if (!found) {
+    return failure_void(error_category::invalid_edit_operation, "array source was not found");
+  }
+  for (const auto& node : impl_->nodes) {
+    if (node.removed || node.start <= position || belongs_to_array(node)) continue;
+    position = node.start;
+    break;
+  }
+  std::string insertion = "---" + newline + entry_text;
+  if (position > 0 && position <= impl_->source.size() &&
+      impl_->source[position - 1] != '\n' && impl_->source[position - 1] != '\r') {
+    insertion.insert(0, newline);
+  }
+  return reparsed(impl_, replace_range(impl_->source, position, position, insertion));
+} catch (const std::bad_alloc&) {
+  return failure_void(error_category::resource_limit, "allocation failed");
+} catch (...) {
+  return failure_void(error_category::invalid_edit_operation, "edit failed");
+}
+
+result<void> syntax_document::remove_array_entry(std::string_view path,
+                                                 std::size_t index) try {
+  if (impl_ == nullptr || impl_->language != mode::cfx) {
+    return failure_void(error_category::invalid_edit_operation,
+                        "array entries are only available in CFX");
+  }
+  const auto parts = split_path(path);
+  const auto base = array_edit_base(impl_, parts);
+  if (!base.has_value()) {
+    return failure_void(error_category::invalid_edit_operation, "array was not found");
+  }
+  const auto array = impl_->semantic.lookup(*base);
+  if (!array.valid() || array.kind() != value_kind::array || index >= array.size()) {
+    return failure_void(error_category::invalid_edit_operation,
+                        "array entry index is out of range");
+  }
+  std::vector<const syntax_document::implementation::node*> matching;
+  for (const auto& node : impl_->nodes) {
+    if (!node.removed && array_entry_matches(node, *base, index)) matching.push_back(&node);
+  }
+  if (matching.empty()) {
+    return failure_void(error_category::invalid_edit_operation,
+                        "array entry source was not found");
+  }
+  const syntax_document::implementation::node* next_separator = nullptr;
+  for (const auto& node : impl_->nodes) {
+    if (node.removed || !array_base_matches(node, *base) ||
+        node.array_index <= index) {
+      continue;
+    }
+    if (next_separator == nullptr || node.array_index < next_separator->array_index) {
+      next_separator = &node;
+    }
+  }
+  const bool retain_header = index == 0 && next_separator != nullptr &&
+                             next_separator->array_index == 1;
+  std::vector<std::pair<std::size_t, std::size_t>> ranges;
+  for (const auto* node : matching) {
+    if (retain_header && node->kind == syntax_node_kind::array_section &&
+        same_path(node->array_base, *base) && node->array_index == index) {
+      continue;
+    }
+    ranges.emplace_back(node->start, node->end);
+  }
+  if (retain_header) {
+    ranges.emplace_back(next_separator->start, next_separator->end);
+  }
+  const auto candidate = replace_ranges(impl_->source, std::move(ranges));
+  return reparsed(impl_, candidate);
 } catch (const std::bad_alloc&) {
   return failure_void(error_category::resource_limit, "allocation failed");
 } catch (...) {

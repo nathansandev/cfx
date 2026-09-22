@@ -21,6 +21,7 @@ var fixtureCategories = []string{"valid", "invalid", "canonical", "lossless", "l
 
 type fixtureLanguage struct {
 	name      string
+	root      string
 	extension string
 	mode      cfx.Mode
 }
@@ -71,14 +72,14 @@ var fixtureArtifactSuffixes = []struct {
 func TestSpecificationFixtures(t *testing.T) {
 	repository := repositoryRoot(t)
 	languages := []fixtureLanguage{
-		{name: "conf", extension: ".conf", mode: cfx.ModeConf},
-		{name: "ini", extension: ".ini", mode: cfx.ModeIni},
-		{name: "cfx", extension: ".cfx", mode: cfx.ModeCfx},
+		{name: "conf", root: "conf", extension: ".conf", mode: cfx.ModeConf},
+		{name: "ini", root: "ini", extension: ".ini", mode: cfx.ModeIni},
+		{name: "cfx", root: "cfx", extension: ".cfx", mode: cfx.ModeCfx},
 	}
 	for _, language := range languages {
 		language := language
 		t.Run(language.name, func(t *testing.T) {
-			root := filepath.Join(repository, "tests", "fixtures", "spec", language.name)
+			root := filepath.Join(repository, "tests", "fixtures", "spec", language.root)
 			cases, err := scanFixtureLanguage(root, language)
 			if err != nil {
 				t.Fatal(err)
@@ -445,7 +446,10 @@ func parseExpectedValues(data []byte) (*cfx.Document, error) {
 	}
 	document := &cfx.Document{Root: make(cfx.Table), Assertions: make(map[string]string)}
 	declared := make(map[string]struct{})
-	var assertionPaths [][]string
+	var assertionPaths []struct {
+		parts []string
+		name  string
+	}
 	text := string(data)
 	for lineNumber, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
@@ -465,11 +469,10 @@ func parseExpectedValues(data []byte) (*cfx.Document, error) {
 			if len(parts) == 0 || record[2] == "" {
 				return nil, fmt.Errorf("line %d: assertion requires a value path and name", lineNumber+1)
 			}
-			if _, exists := document.Assertions[strings.Join(parts, ".")]; exists {
-				return nil, fmt.Errorf("line %d: duplicate assertion path", lineNumber+1)
-			}
-			document.Assertions[strings.Join(parts, ".")] = record[2]
-			assertionPaths = append(assertionPaths, parts)
+			assertionPaths = append(assertionPaths, struct {
+				parts []string
+				name  string
+			}{parts: parts, name: record[2]})
 			continue
 		}
 		if _, exists := declared[id]; exists {
@@ -483,10 +486,15 @@ func parseExpectedValues(data []byte) (*cfx.Document, error) {
 			return nil, fmt.Errorf("line %d: %w", lineNumber+1, err)
 		}
 	}
-	for _, parts := range assertionPaths {
-		if _, ok := expectedValue(document.Root, parts); !ok {
-			return nil, fmt.Errorf("assertion path %q has no expected value", strings.Join(parts, "."))
+	for _, assertion := range assertionPaths {
+		path, ok := expectedAssertionPath(document.Root, assertion.parts)
+		if !ok {
+			return nil, fmt.Errorf("assertion path %q has no expected value", strings.Join(assertion.parts, "."))
 		}
+		if _, exists := document.Assertions[path]; exists {
+			return nil, fmt.Errorf("duplicate assertion path %q", path)
+		}
+		document.Assertions[path] = assertion.name
 	}
 	return document, nil
 }
@@ -623,7 +631,7 @@ func parseChangeLine(lineNumber int, fields []string) (changeOperation, error) {
 	}
 	operation := fields[0]
 	switch operation {
-	case "replace-scalar", "insert-assignment", "append-array":
+	case "replace-scalar", "insert-assignment", "append-array", "append-array-entry":
 		if len(fields) != 4 {
 			return changeOperation{}, fmt.Errorf("line %d: %s requires path, kind, and literal", lineNumber, operation)
 		}
@@ -645,9 +653,9 @@ func parseChangeLine(lineNumber int, fields []string) (changeOperation, error) {
 			return changeOperation{}, fmt.Errorf("line %d: %w", lineNumber, err)
 		}
 		return changeOperation{op: operation, parts: parts}, nil
-	case "remove-array-element":
+	case "remove-array-element", "remove-array-entry":
 		if len(fields) != 3 {
-			return changeOperation{}, fmt.Errorf("line %d: remove-array-element requires path and index", lineNumber)
+			return changeOperation{}, fmt.Errorf("line %d: %s requires path and index", lineNumber, operation)
 		}
 		parts, err := decodeExpectedPath(fields[1])
 		if err != nil {
@@ -691,8 +699,12 @@ func applyChanges(doc *cfx.CST, ops []changeOperation) error {
 			err = doc.RemoveSectionPath(op.parts)
 		case "append-array":
 			err = doc.AppendArrayElementPath(op.parts, op.value)
+		case "append-array-entry":
+			err = doc.AppendArrayEntryPath(op.parts, op.value)
 		case "remove-array-element":
 			err = doc.RemoveArrayElementPath(op.parts, op.index)
+		case "remove-array-entry":
+			err = doc.RemoveArrayEntryPath(op.parts, op.index)
 		case "set-assertion":
 			err = doc.UpdateTypeAssertionPath(op.parts, op.name)
 		case "remove-assertion":
@@ -821,6 +833,38 @@ func expectedValue(root cfx.Table, parts []string) (cfx.Value, bool) {
 		}
 	}
 	return current, true
+}
+
+func expectedAssertionPath(root cfx.Table, parts []string) (string, bool) {
+	if len(parts) == 0 {
+		return "", false
+	}
+	var current cfx.Value = cfx.TableValue{T: root}
+	var path strings.Builder
+	for _, part := range parts {
+		switch container := current.(type) {
+		case cfx.TableValue:
+			value, ok := container.T[part]
+			if !ok {
+				return "", false
+			}
+			if path.Len() > 0 {
+				path.WriteByte('.')
+			}
+			path.WriteString(part)
+			current = value
+		case cfx.Array:
+			index, err := parseArrayIndex(part)
+			if err != nil || index >= len(container.V) {
+				return "", false
+			}
+			path.WriteString(fmt.Sprintf("[%d]", index))
+			current = container.V[index]
+		default:
+			return "", false
+		}
+	}
+	return path.String(), true
 }
 
 func expectedPathID(parts []string) string {

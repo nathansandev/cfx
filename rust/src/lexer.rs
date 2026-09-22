@@ -236,11 +236,15 @@ fn lex_cfx(source: &[u8]) -> Vec<Token> {
         } else if is_bare_start(byte) {
             offset = scan_bare_token(source, offset);
             let text = &source[start..offset];
-            kind = match text {
-                b"true" => TokenKind::Boolean,
-                b"false" => TokenKind::Boolean,
-                b"null" => TokenKind::Null,
-                _ => TokenKind::BareKey,
+            kind = if text == b"---" {
+                TokenKind::Punctuation
+            } else {
+                match text {
+                    b"true" => TokenKind::Boolean,
+                    b"false" => TokenKind::Boolean,
+                    b"null" => TokenKind::Null,
+                    _ => TokenKind::BareKey,
+                }
             };
         } else if is_cfx_punctuation(byte) {
             offset += 1;
@@ -540,5 +544,32 @@ mod tests {
         assert_eq!(tokens[0].kind, TokenKind::Error);
         assert_eq!(tokens[0].text.as_bytes(), &[0]);
         assert_eq!(tokens[1].kind, TokenKind::Eof);
+    }
+
+    #[test]
+    fn cfx_scans_only_an_exact_separator_as_punctuation() {
+        let tokens = lex(b"--- ---x ----\n", Mode::ModeCfx).unwrap();
+        let significant = tokens
+            .iter()
+            .filter(|token| !token.kind.is_trivia() && token.kind != TokenKind::Eof)
+            .collect::<Vec<_>>();
+        assert_eq!(significant[0].kind, TokenKind::Punctuation);
+        assert_eq!(significant[0].text, "---");
+        assert_eq!(significant[1].kind, TokenKind::BareKey);
+        assert_eq!(significant[1].text, "---x");
+        assert_eq!(significant[2].kind, TokenKind::BareKey);
+        assert_eq!(significant[2].text, "----");
+
+        let quoted = lex(b"\"---\" = 5\n", Mode::ModeCfx).unwrap();
+        assert_eq!(quoted[0].kind, TokenKind::String);
+        assert_eq!(quoted[0].text, "\"---\"");
+
+        let conf = lex(b"---\n", Mode::ModeConf).unwrap();
+        assert_eq!(conf[0].kind, TokenKind::Punctuation);
+        assert_eq!(conf[0].text, "-");
+
+        let ini = lex(b"---\n", Mode::ModeIni).unwrap();
+        assert_eq!(ini[0].kind, TokenKind::Punctuation);
+        assert_eq!(ini[0].text, "-");
     }
 }

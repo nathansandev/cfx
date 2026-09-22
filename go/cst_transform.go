@@ -20,7 +20,11 @@ type sourceReplacement struct {
 // surrounding indentation, separator whitespace, comments, and line ending
 // are retained.
 func (d *CST) ReplaceScalar(path string, value any) error {
-	return d.ReplaceScalarPath(splitPublicPath(path), value)
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.ReplaceScalarPath(parts, value)
 }
 
 // ReplaceScalarPath is the decoded-component form of ReplaceScalar.
@@ -37,6 +41,7 @@ func (d *CST) ReplaceScalarPath(parts []string, value any) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.node == nil || st.node.value == nil {
 		d.mu.RUnlock()
@@ -77,7 +82,11 @@ func (d *CST) ReplaceScalarPath(parts []string, value any) error {
 // by a dotted assignment; in CONF and INI a one-level section must already
 // exist when the path has a parent.
 func (d *CST) InsertAssignment(path string, value any) error {
-	return d.InsertAssignmentPath(splitPublicPath(path), value)
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.InsertAssignmentPath(parts, value)
 }
 
 // InsertAssignmentPath is the decoded-component form of InsertAssignment.
@@ -91,6 +100,7 @@ func (d *CST) InsertAssignmentPath(parts []string, value any) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	if _, exists := d.state.values[pathKey(parts)]; exists {
 		d.mu.RUnlock()
 		return d.invalidEdit(fmt.Sprintf("path %q already exists", displayPath(parts)))
@@ -157,7 +167,11 @@ func (d *CST) InsertAssignmentPath(parts []string, value any) error {
 // on that line is removed with its assignment; independent comment lines and
 // neighboring trivia remain untouched.
 func (d *CST) RemoveAssignment(path string) error {
-	return d.RemoveAssignmentPath(splitPublicPath(path))
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.RemoveAssignmentPath(parts)
 }
 
 // RemoveAssignmentPath is the decoded-component form of RemoveAssignment.
@@ -167,6 +181,7 @@ func (d *CST) RemoveAssignmentPath(parts []string) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.section || st.node == nil || st.node.value == nil {
 		d.mu.RUnlock()
@@ -181,7 +196,11 @@ func (d *CST) RemoveAssignmentPath(parts []string) error {
 // line-ending style.  It is valid to reopen an open CFX table; closed inline
 // tables are rejected.
 func (d *CST) CreateSection(path string) error {
-	return d.CreateSectionPath(splitPublicPath(path))
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.CreateSectionPath(parts)
 }
 
 // CreateSectionPath is the decoded-component form of CreateSection.
@@ -191,6 +210,7 @@ func (d *CST) CreateSectionPath(parts []string) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	if d.mode != ModeCfx && len(parts) != 1 {
 		d.mu.RUnlock()
 		return d.invalidEdit("line-oriented sections must have exactly one key")
@@ -224,7 +244,11 @@ func (d *CST) CreateSectionPath(parts []string) error {
 // descendants.  Standalone comment and blank lines are not attached to the
 // removed declarations and therefore remain in the source.
 func (d *CST) RemoveSection(path string) error {
-	return d.RemoveSectionPath(splitPublicPath(path))
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.RemoveSectionPath(parts)
 }
 
 // RemoveSectionPath is the decoded-component form of RemoveSection.
@@ -234,6 +258,7 @@ func (d *CST) RemoveSectionPath(parts []string) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	if direct := d.decls[pathKey(parts)]; direct != nil && !direct.section {
 		if direct.node == nil {
 			d.mu.RUnlock()
@@ -268,7 +293,11 @@ func (d *CST) RemoveSectionPath(parts []string) error {
 // AppendArrayElement appends an element to a CFX array while retaining its
 // existing one-line/multiline layout, comments, and trailing-comma choice.
 func (d *CST) AppendArrayElement(path string, value any) error {
-	return d.AppendArrayElementPath(splitPublicPath(path), value)
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.AppendArrayElementPath(parts, value)
 }
 
 // AppendArrayElementPath is the decoded-component form of AppendArrayElement.
@@ -285,6 +314,7 @@ func (d *CST) AppendArrayElementPath(parts []string, value any) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.valueNode == nil {
 		d.mu.RUnlock()
@@ -349,7 +379,11 @@ func (d *CST) AppendArrayElementPath(parts []string, value any) error {
 // comment in the removed element's separator gap is considered attached to
 // that element and is removed with it; comments elsewhere remain.
 func (d *CST) RemoveArrayElement(path string, index int) error {
-	return d.RemoveArrayElementPath(splitPublicPath(path), index)
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.RemoveArrayElementPath(parts, index)
 }
 
 // RemoveArrayElementPath is the decoded-component form of
@@ -363,6 +397,7 @@ func (d *CST) RemoveArrayElementPath(parts []string, index int) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.valueNode == nil {
 		d.mu.RUnlock()
@@ -431,11 +466,268 @@ func (d *CST) RemoveArrayElementPath(parts []string, index int) error {
 	return d.applyEditAt(revision, replacement)
 }
 
+// AppendArrayEntry appends a table entry to an anonymous CFX array-of-tables
+// while retaining the existing source outside the new entry.
+func (d *CST) AppendArrayEntry(path string, value any) error {
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.AppendArrayEntryPath(parts, value)
+}
+
+// AppendArrayEntryPath is the decoded-component form of AppendArrayEntry.
+func (d *CST) AppendArrayEntryPath(parts []string, value any) error {
+	if len(parts) == 0 || d == nil || d.Mode() != ModeCfx {
+		return d.invalidEdit("array entries are available only for CFX")
+	}
+	v, err := editValue(value)
+	if err != nil {
+		return d.invalidEditCause("invalid array entry", err)
+	}
+	entry, ok := v.(TableValue)
+	if !ok {
+		return d.invalidEdit("array entry requires a table value")
+	}
+	d.mu.RLock()
+	revision := d.revision
+	base := d.resolveArrayPathLocked(parts)
+	statements := d.arrayEntryStatementsLocked(base, -1)
+	if len(statements) == 0 {
+		d.mu.RUnlock()
+		return d.invalidEdit(fmt.Sprintf("array %q was not found", displayPath(parts)))
+	}
+	position := 0
+	for _, st := range statements {
+		if st.lineEnd > position {
+			position = st.lineEnd
+		}
+	}
+	for _, st := range d.state.statements {
+		if st == nil || st.lineStart <= position {
+			continue
+		}
+		if !arrayEntryStatementMatches(st, base, -1) {
+			position = st.lineStart
+			break
+		}
+	}
+	text, err := d.formatArrayEntryEditLocked(entry)
+	if err != nil {
+		d.mu.RUnlock()
+		return d.formatEditError("array entry is not representable", err)
+	}
+	newline := d.newlineLocked()
+	line := "---" + newline + text
+	line, position = addLineBoundary(d.source, position, line, newline)
+	d.mu.RUnlock()
+	return d.applyEditAt(revision, sourceReplacement{start: position, end: position, text: line})
+}
+
+// AppendArrayTableEntry is an explicit alias for AppendArrayEntry.
+func (d *CST) AppendArrayTableEntry(path string, value any) error {
+	return d.AppendArrayEntry(path, value)
+}
+
+// AppendArrayTableEntryPath is the decoded-component form of
+// AppendArrayTableEntry.
+func (d *CST) AppendArrayTableEntryPath(parts []string, value any) error {
+	return d.AppendArrayEntryPath(parts, value)
+}
+
+// RemoveArrayEntry removes one anonymous CFX array-of-tables entry and its
+// declaration lines. The next entry remains source-valid when it exists.
+func (d *CST) RemoveArrayEntry(path string, index int) error {
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.RemoveArrayEntryPath(parts, index)
+}
+
+// RemoveArrayEntryPath is the decoded-component form of RemoveArrayEntry.
+func (d *CST) RemoveArrayEntryPath(parts []string, index int) error {
+	if len(parts) == 0 || index < 0 || d == nil || d.Mode() != ModeCfx {
+		return d.invalidEdit("array path, non-negative index, and CFX mode are required")
+	}
+	d.mu.RLock()
+	revision := d.revision
+	base := d.resolveArrayPathLocked(parts)
+	matching := d.arrayEntryStatementsLocked(base, index)
+	if len(matching) == 0 {
+		d.mu.RUnlock()
+		return d.invalidEdit("array entry index is out of range")
+	}
+	var nextSeparator *statement
+	for _, st := range d.state.statements {
+		if st == nil || !samePath(st.arrayBase, base) || st.arrayIndex <= index {
+			continue
+		}
+		if st.arraySeparator && (nextSeparator == nil || st.arrayIndex < nextSeparator.arrayIndex) {
+			nextSeparator = st
+		}
+	}
+	retainHeader := index == 0 && nextSeparator != nil && nextSeparator.arrayIndex == index+1
+	replacements := make([]sourceReplacement, 0, len(matching)+1)
+	for _, st := range matching {
+		if retainHeader && st.arraySection && samePath(st.arrayBase, base) && st.arrayIndex == index {
+			continue
+		}
+		replacements = append(replacements, sourceReplacement{
+			start: st.removeStart,
+			end:   declarationRemovalEnd(d, st),
+		})
+	}
+	if retainHeader {
+		replacements = append(replacements, sourceReplacement{
+			start: nextSeparator.removeStart,
+			end:   declarationRemovalEnd(d, nextSeparator),
+		})
+	}
+	d.mu.RUnlock()
+	return d.applyEditAt(revision, replacements...)
+}
+
+// RemoveArrayTableEntry is an explicit alias for RemoveArrayEntry.
+func (d *CST) RemoveArrayTableEntry(path string, index int) error {
+	return d.RemoveArrayEntry(path, index)
+}
+
+// RemoveArrayTableEntryPath is the decoded-component form of
+// RemoveArrayTableEntry.
+func (d *CST) RemoveArrayTableEntryPath(parts []string, index int) error {
+	return d.RemoveArrayEntryPath(parts, index)
+}
+
+func (d *CST) formatArrayEntryEditLocked(entry TableValue) (string, error) {
+	keys := sortedMarshalKeys(entry.T)
+	if len(keys) == 0 {
+		return "", nil
+	}
+	newline := d.newlineLocked()
+	var b strings.Builder
+	for _, key := range keys {
+		formatted, err := formatCFXKey(key, d.limits)
+		if err != nil {
+			return "", err
+		}
+		text, err := formatEditValue(ModeCfx, entry.T[key], d.limits)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(formatted)
+		b.WriteString(" = ")
+		b.WriteString(text)
+		b.WriteString(newline)
+	}
+	return b.String(), nil
+}
+
+func (d *CST) resolveArrayPathLocked(parts []string) []string {
+	if len(parts) == 0 || d.semantic == nil {
+		return nil
+	}
+	parts = normalizePathParts(d.semantic.Root, parts)
+	current := Value(TableValue{T: d.semantic.Root})
+	resolved := make([]string, 0, len(parts)+1)
+	for i, part := range parts {
+		if index, ok := pathIndexComponent(part); ok {
+			array, ok := current.(Array)
+			if !ok || index < 0 || index >= len(array.V) {
+				return append([]string(nil), parts...)
+			}
+			resolved = append(resolved, part)
+			current = array.V[index]
+			continue
+		}
+		table, ok := current.(TableValue)
+		if !ok {
+			return append([]string(nil), parts...)
+		}
+		value, ok := table.T[part]
+		if !ok {
+			return append([]string(nil), parts...)
+		}
+		resolved = append(resolved, part)
+		current = value
+		if array, ok := current.(Array); ok && i+1 < len(parts) && !isArrayIndexPart(parts[i+1]) {
+			if len(array.V) == 0 {
+				return append([]string(nil), parts...)
+			}
+			index := len(array.V) - 1
+			entry, ok := array.V[index].(TableValue)
+			if !ok {
+				return append([]string(nil), parts...)
+			}
+			resolved = append(resolved, makeIndexPathPart(index))
+			current = entry
+		}
+	}
+	// A path that names one entry (products[0]) still identifies the parent
+	// array for entry-level edit operations.
+	if _, isArray := current.(Array); !isArray && len(resolved) > 0 {
+		if _, ok := pathIndexComponent(resolved[len(resolved)-1]); ok {
+			return append([]string(nil), resolved[:len(resolved)-1]...)
+		}
+	}
+	return resolved
+}
+
+func (d *CST) arrayEntryStatementsLocked(base []string, index int) []*statement {
+	var result []*statement
+	for _, st := range d.state.statements {
+		if !arrayEntryStatementMatches(st, base, index) {
+			continue
+		}
+		result = append(result, st)
+	}
+	return result
+}
+
+func arrayEntryStatementMatches(st *statement, base []string, index int) bool {
+	if st == nil || len(st.arrayEntryPath) <= len(base) || !samePath(st.arrayEntryPath[:len(base)], base) {
+		return false
+	}
+	entryIndex, ok := pathIndexComponent(st.arrayEntryPath[len(base)])
+	return ok && (index < 0 || entryIndex == index)
+}
+
+func samePath(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isArrayIndexPart(part string) bool {
+	return isInternalIndexPart(part)
+}
+
+// requirePublicPath parses a dotted/indexed public path for string-form edit
+// APIs. Empty paths are allowed and returned as a nil slice so callers can
+// apply their own emptiness checks.
+func requirePublicPath(path string) ([]string, error) {
+	parts, ok := parsePublicPath(path)
+	if !ok {
+		return nil, fmt.Errorf("invalid path %q", path)
+	}
+	return parts, nil
+}
+
 // UpdateTypeAssertion updates or adds a CFX assertion.  Existing whitespace
 // around the assertion name is retained; adding one uses the local `: name`
 // spelling without touching the value or comments.
 func (d *CST) UpdateTypeAssertion(path, assertion string) error {
-	return d.UpdateTypeAssertionPath(splitPublicPath(path), assertion)
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.UpdateTypeAssertionPath(parts, assertion)
 }
 
 // UpdateTypeAssertionPath is the decoded-component form of
@@ -449,6 +741,7 @@ func (d *CST) UpdateTypeAssertionPath(parts []string, assertion string) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.node == nil || st.node.value == nil {
 		d.mu.RUnlock()
@@ -488,7 +781,11 @@ func (d *CST) UpdateTypeAssertionPath(parts []string, assertion string) error {
 
 // RemoveTypeAssertion removes only the assertion portion of an assignment.
 func (d *CST) RemoveTypeAssertion(path string) error {
-	return d.RemoveTypeAssertionPath(splitPublicPath(path))
+	parts, err := requirePublicPath(path)
+	if err != nil {
+		return d.invalidEdit(err.Error())
+	}
+	return d.RemoveTypeAssertionPath(parts)
 }
 
 // RemoveTypeAssertionPath is the decoded-component form of
@@ -499,6 +796,7 @@ func (d *CST) RemoveTypeAssertionPath(parts []string) error {
 	}
 	d.mu.RLock()
 	revision := d.revision
+	parts = normalizePathParts(d.semantic.Root, parts)
 	st := d.decls[pathKey(parts)]
 	if st == nil || st.assertionNameStart < 0 {
 		d.mu.RUnlock()
@@ -837,7 +1135,7 @@ func nodeShape(node *nodeData) string {
 	case CSTNodeBOM, CSTNodeTrivia, CSTNodeBlankLine, CSTNodeComment, CSTNodeKey,
 		CSTNodeAssertion, CSTNodeValue, CSTNodeString, CSTNodeInteger, CSTNodeFloat,
 		CSTNodeBoolean, CSTNodeNull, CSTNodeArray, CSTNodeArrayElement, CSTNodeInlineTable,
-		CSTNodeTableEntry:
+		CSTNodeTableEntry, CSTNodeArraySeparator:
 		path = ""
 	}
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", node.kind, path, node.key, node.assertion)
@@ -1292,7 +1590,7 @@ func formatCFXKey(key string, lim limits) (string, error) {
 	if err := checkEditKeyBytes(key, lim); err != nil {
 		return "", err
 	}
-	if validBareKey(key) {
+	if validBareKey(key) && key != "---" {
 		return key, nil
 	}
 	if key == "" || containsControl(key) {
