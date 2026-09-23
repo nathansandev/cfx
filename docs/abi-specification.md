@@ -1,6 +1,6 @@
 # CFX C ABI
 
-Experimental C ABI for the CFX library. Public surface is only `abi/cfx.h`
+The C ABI for the CFX library has a public surface of only `abi/cfx.h`
 (C17). Opaque handles, fixed-width integers, no struct layouts, no C `enum`
 types, no exceptions across the boundary. Input and returned text are byte
 views: never implicitly NUL-terminated.
@@ -16,9 +16,9 @@ views: never implicitly NUL-terminated.
 | Future bindings | secondary language wrappers (Plan 150) consume this ABI only; they must not re-parse grammar |
 
 The C implementation owns every ABI allocation path it exposes: instance
-allocators, owned handles, and release functions. Completing the current
-surface is not a stable-ABI promise. Breaks require a synchronized header,
-C provider, bindings, and tests, with `CFX_ABI_VERSION` updated.
+allocators, owned handles, and release functions. ABI changes require a
+synchronized header, C provider, bindings, and tests, with `CFX_ABI_VERSION`
+updated.
 
 ABI version is `0.1` (`CFX_ABI_VERSION`: major in the high 16 bits, minor in
 the low 16). `cfx_abi_version()` returns the same value.

@@ -10,12 +10,11 @@ language: CFX
 # CFX Language Specification
 
 This document defines CFX as an independent, deterministic, typed configuration data language.
-CFX remains an alpha language and may evolve only through the specification-first process.
 
 The specification is **Approved** and is the complete, self-contained authority for CFX. Its
 executable specification fixtures are the flat files in
 `tests/fixtures/spec/cfx/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
-semantic changes require a separately approved specification change.
+semantic changes are defined by this specification.
 
 This document contains the CFX grammar, lexical rules, semantic values and declaration rules,
 diagnostics, resource accounting, and textual encodings. It is complete for CFX. It does not
@@ -24,7 +23,7 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **CFX**, derived from **Config Extended**.
-- CFX is the evolving repository-owned configuration data language for `.cfx` files.
+- CFX is the repository-owned configuration data language for `.cfx` files.
 - CFX is a configuration data language, not a schema language.
 - CONF and INI are separate closed languages in the same library family; CFX is not a superset
   claim over external `.conf` or `.ini` dialects.
@@ -652,13 +651,6 @@ CFX does not define:
 - non-finite numeric values;
 - implementation-specific custom tags;
 - incremental stream parsing without a separately approved stream contract.
-
-## Evolution
-
-CFX evolves through the specification-first process. Every accepted feature requires synchronized
-grammar, semantics, canonical and source-preserving rendering rules, diagnostics, limits, and
-specification cases. A clarification that does not change accepted semantics may correct the
-specification without changing the language. No implementation may add syntax outside this process.
 
 ## Bare-key compatibility
 

@@ -5,10 +5,9 @@
  * cfx.h is the complete public CFX ABI.  It intentionally includes no
  * implementation header.  Ownership: the independent C implementation in
  * c/ is the sole provider; C++, Rust, and Go native parsers must not use
- * this ABI.  Secondary bindings consume only this header.  The ABI is
- * experimental: symbols and contracts may change only with a synchronized
- * ABI version, C implementation, bindings, and tests.  Completeness is not
- * a stable-ABI promise.  Normative prose: docs/abi-specification.md.
+ * this ABI.  Secondary bindings consume only this header.  ABI changes require
+ * a synchronized version, C implementation, bindings, and tests.  Normative
+ * prose: docs/abi-specification.md.
  */
 
 #include <stdint.h>

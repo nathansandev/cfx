@@ -1,4 +1,4 @@
-/* Independent C17 implementation of the experimental CFX ABI.
+/* Independent C17 implementation of the CFX ABI.
  *
  * ABI ownership: this translation unit is the sole provider of abi/cfx.h.
  * C++, Rust, and Go native parsers must not call this ABI. Secondary bindings

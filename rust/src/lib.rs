@@ -3,18 +3,17 @@
 //!
 //! # Project identity
 //!
-//! The CFX project is a specification-first library family. CONF (`.conf`) and
+//! The CFX project is a configuration-language library family. CONF (`.conf`) and
 //! INI (`.ini`) are closed v0.1.0 languages. CFX (`.cfx`, Config Extended) is
-//! the evolving language. Language specifications under `docs/` are
-//! authoritative. This crate remains alpha software.
+//! the typed configuration data language. Language specifications under `docs/`
+//! are authoritative.
 //!
 //! There is no universal external `.conf` or `.ini` compatibility claim.
-//! Completeness of the current feature set is not an API stability promise.
 //!
 //! # Native API notes
 //!
 //! This crate is one of four independent native implementations (Go, C, C++,
-//! Rust). It does **not** call or link the experimental C ABI (`abi/cfx.h`);
+//! Rust). It does **not** call or link the C ABI (`abi/cfx.h`);
 //! the C implementation alone owns that ABI. Public entry points cover mode
 //! selection, limits, semantic documents, lossless syntax documents, encode,
 //! and structured errors. No `unsafe` appears in the public API surface.
