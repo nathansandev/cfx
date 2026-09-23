@@ -39,23 +39,23 @@ entry-boundary rules defined below.
 
 ## Implementation evidence (non-normative)
 
-The pre-baseline Go implementation was inspected on 2026-08-29. Its behavior is evidence for
-decisions, not a compatibility requirement for CFX.
+The Go implementation before this specification was inspected on 2026-08-29. Its behavior is
+evidence for decisions, not a compatibility requirement for CFX.
 
 | Area | Observed pre-baseline behavior | CFX decision | Evidence |
 |---|---|---|---|
-| Encoding | A leading BOM is rejected and invalid UTF-8 can survive quoted strings. | One leading BOM is accepted under the rules above; invalid UTF-8 fails at its first invalid byte. | `internal/lexer/lexer.go:78-101`; `internal/lexer/lexer_test.go:338-348` |
-| Newlines | Bare CR is treated as a line ending. | Only LF and CRLF are accepted. | `internal/lexer/lexer.go:88-101` |
-| Keys and paths | Bare ASCII keys and dotted sections exist; quoted keys and dotted assignments do not. | Quoted Unicode keys, literal dots, dotted assignments, and exact path conflicts are specified here. | `internal/parser/extended.go:44-68,341-372`; `internal/parser/parser_test.go:156-170` |
-| Comments | Only `#` line comments exist; comments inside compounds are rejected. | `#`, `//`, and non-nested block comments are accepted at the grammar-defined trivia positions. | `internal/lexer/lexer.go:109-113`; `internal/parser/extended.go:230-339` |
-| Strings | Basic strings have a limited escape set and multiline strings are absent. | Basic and triple-quoted multiline strings use the escape and delimiter rules above. | `internal/parser/extended.go:148-208`; `internal/parser/parser_test.go:118-143` |
-| Numbers | Host conversion does not define portable overflow, underflow, or negative-zero behavior. | Signed 64-bit integers and finite binary64 floats use the exact lexical and conversion rules above. | `internal/parser/extended.go:210-227`; `internal/parser/parser_test.go:145-154` |
-| Assertions | A limited set of assertions is validated and discarded. | Eight assertion names are retained as normalized assignment metadata without creating schemas. | `internal/parser/extended.go:70-115,375-399`; `internal/parser/parser_test.go:188-200` |
-| Semantic values | The existing parser decodes `null`, arrays, and inline tables, but not under a portable specification. | Null, arrays, inline tables, and their exact depth/value rules are normative here. | `internal/parser/extended.go:118-145,230-339`; `internal/parser/parser_test.go:118-143,202-239` |
-| Diagnostics and positions | Errors expose token line/column values; stable categories, byte offsets, Unicode columns, and first-definition positions are not defined. | Stable categories, byte offsets, Unicode columns, and first-definition positions are normative. | `internal/parser/parser.go:90-113`; `internal/cfxdata/cfxdata.go:205-230` |
-| Limits | Array and nesting limits are fixed parser constants. | Input, value, table, string, depth, and output accounting are configurable as specified above. | `internal/parser/extended.go:230-235,246-250,279-283` |
-| Canonical ordering | The existing marshal path is deterministic but is not the CFX canonical contract. | CFX defines exact section/key ordering, float spelling, escaping, and empty-document behavior. | `marshal.go`; `marshal_test.go:225-242` |
-| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `marshal.go`; `marshal_test.go:225-242` |
+| Encoding | A leading BOM is rejected and invalid UTF-8 can survive quoted strings. | One leading BOM is accepted under the rules above; invalid UTF-8 fails at its first invalid byte. | `go/lexer.go`; `go/lexer_test.go` |
+| Newlines | Bare CR is treated as a line ending. | Only LF and CRLF are accepted. | `go/lexer.go` |
+| Keys and paths | Bare ASCII keys and dotted sections exist; quoted keys and dotted assignments do not. | Quoted Unicode keys, literal dots, dotted assignments, and exact path conflicts are specified here. | `go/parser.go`; `go/parser_test.go` |
+| Comments | Only `#` line comments exist; comments inside compounds are rejected. | `#`, `//`, and non-nested block comments are accepted at the grammar-defined trivia positions. | `go/lexer.go`; `go/parser.go` |
+| Strings | Basic strings have a limited escape set and multiline strings are absent. | Basic and triple-quoted multiline strings use the escape and delimiter rules above. | `go/parser.go`; `go/parser_test.go` |
+| Numbers | Host conversion does not define portable overflow, underflow, or negative-zero behavior. | Signed 64-bit integers and finite binary64 floats use the exact lexical and conversion rules above. | `go/parser.go`; `go/parser_test.go` |
+| Assertions | A limited set of assertions is validated and discarded. | Eight assertion names are retained as normalized assignment metadata without creating schemas. | `go/parser.go`; `go/parser_test.go` |
+| Semantic values | The existing parser decodes `null`, arrays, and inline tables, but not under a portable specification. | Null, arrays, inline tables, and their exact depth/value rules are normative here. | `go/parser.go`; `go/parser_test.go` |
+| Diagnostics and positions | Errors expose token line/column values; stable categories, byte offsets, Unicode columns, and first-definition positions are not defined. | Stable categories, byte offsets, Unicode columns, and first-definition positions are normative. | `go/errors.go`; `go/parser.go` |
+| Limits | Array and nesting limits are fixed parser constants. | Input, value, table, string, depth, and output accounting are configurable as specified above. | `go/options.go`; `go/parser.go` |
+| Canonical ordering | The existing marshal path is deterministic but is not the CFX canonical contract. | CFX defines exact section/key ordering, float spelling, escaping, and empty-document behavior. | `go/marshal.go`; `go/marshal_test.go` |
+| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `go/cst.go`; `go/cst_test.go` |
 
 The grammar's `end-of-input` terminal is a zero-width marker used only at the end of the
 `document` production. `statement-separator` requires a line ending, so a completed top-level
@@ -63,9 +63,11 @@ statement cannot be followed by another top-level statement on the same physical
 
 ## Conformance terms
 
-The words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** have the meanings defined
-by the specification-governance policy. In this document, a requirement without an explicit
-qualification is normative.
+The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
+**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
+state recommendations that may be set aside only when the consequences are understood and a valid
+reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
+is normative.
 
 ## Grammar
 
@@ -341,6 +343,10 @@ an optional leading `-` for the infinity spellings. Other spellings, including `
 zero is preserved for a float and is not interchangeable with positive zero in float equality or
 canonical output.
 
+The C library rejects float candidates of 256 bytes or more with
+`CFX_STATUS_UNSUPPORTED_REPRESENTATION` before conversion. In that implementation, this length limit
+takes precedence over numeric underflow classification.
+
 The `non-finite-literal` grammar production exists only so the lexer can recognize and classify a
 reserved rejected token; it never produces a semantic value or a successful parse.
 
@@ -485,7 +491,9 @@ these categories is portable. The category names below are the exact CFX spellin
 | `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, opening delimiter, declaration, token, or source range whose accounting would exceed the profile. |
 | `unsupported-representation` | A semantic value cannot be emitted without changing its CFX meaning. | No source position is required. |
 
-A CFX parser MUST NOT emit any other category spelling.
+A parser that reports a categorized parse error MUST use one of the category spellings listed above.
+The C library may instead return `CFX_STATUS_UNSUPPORTED_REPRESENTATION` for a float candidate that
+exceeds its conversion-buffer limit, before assigning a parse category.
 
 ## Resource accounting
 
@@ -536,9 +544,9 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For nesting depth, it is the opening delimiter or path-created
 table transition whose inclusion would exceed the limit.
 
-The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
-profile to exercise the input-byte boundary; the `shallow-array` and `deep-array` profiles are
-explicit test profiles.
+The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`,
+`too-large.limits` sets `input-bytes=1`, and `shallow-array.limits` and `deep-array.limits` set
+`nesting-depth=1`.
 
 ## Canonical encoding
 
@@ -652,21 +660,4 @@ CFX does not define:
 - implementation-specific custom tags;
 - incremental stream parsing without a separately approved stream contract.
 
-## Bare-key compatibility
-
-At a CFX statement position, the exact three-hyphen scan is the `---` array-entry separator. Thus
-`--- = 5` is not an assignment and must be renamed. Bare keys beginning with the same characters
-remain available when their maximal scan is different, so `---- = 5` and `---abc = 5` remain valid.
-This punctuation rule is CFX-specific; CONF and INI retain their existing lexers.
-
-## Approval record
-
-- Independent specification review: resolved: final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 55 fixture cases passed.
-- Adversarial specification review: resolved: final repository verification by `adversarial-docs-reviewer`, 2026-08-29; the float-notation contradiction and implementation-evidence gap were resolved, with no remaining findings.
-- Project-owner decision: approved: project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: the fixture corpus includes array-section syntax, separator scope, indexed
-  assertions, canonical block output, source-preserving edits, and array-entry resource accounting.
-- Implementation status: Go, C, C++, and Rust are exercised against the shared CFX fixture corpus.
-- Approved artifact paths: `docs/cfx-language-specification.md` and `tests/fixtures/spec/cfx/`.
-- Language-boundary correction: 2026-09-03: application integration, host binding, profile
-  configuration, API error context, and editing architecture were removed from this specification.
+Last reviewed: 2026-09-22

@@ -2,7 +2,7 @@
 title: "CONF Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-03
+last_updated: 2026-09-22
 author: cfx team
 language: CONF
 version: v0.1.0
@@ -36,8 +36,7 @@ define host-language APIs or application behavior.
 CONF is intentionally narrower than application-specific directive, shell, server, and registry
 configuration languages. There is no universal `.conf` grammar and no claim of compatibility with
 Apache, NGINX, or other external families. The compatibility boundary is summarized in the
-compatibility section below. The source notes used during authoring are cached locally in
-`tmp/web-references/`.
+compatibility section below.
 
 ## Implementation evidence (non-normative)
 
@@ -46,18 +45,20 @@ decisions, not a compatibility requirement for CONF.
 
 | Area | Observed pre-baseline behavior | CONF decision | Evidence |
 |---|---|---|---|
-| Encoding | A leading BOM is rejected and invalid UTF-8 is not completely rejected. | One leading BOM is accepted with the rules above; invalid UTF-8 fails at its first invalid byte. | `internal/lexer/lexer.go:78-101`; `internal/lexer/lexer_test.go:338-348` |
-| Newlines | LF, CRLF, and bare CR are treated as line endings. | LF and CRLF are accepted; bare CR is rejected. | `internal/lexer/lexer.go:88-101` |
-| Inline comments | Every `#` truncates a raw value, including `a#b`. | Only `#` preceded by horizontal whitespace starts an inline comment; `a#b` remains raw text. | `internal/lexer/lexer.go:109-113`; `internal/parser/classic.go:111-125` |
-| Values and keys | Values are trimmed raw strings; quoted keys and dotted paths are not supported. | The exact raw-string and bare-key rules in this document are normative; quoted keys and dotted paths remain rejected. | `internal/parser/classic.go:44-107`; `internal/parser/parser_test.go:30-114` |
-| Diagnostics and limits | Diagnostics and resource accounting are implementation-specific and incomplete. | Stable categories, positions, configurable dimensions, and failure positions are defined above. | `internal/parser/parser.go:90-113`; `internal/cfxdata/cfxdata.go:205-230` |
-| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `marshal.go`; `marshal_test.go:225-242` |
+| Encoding | A leading BOM is rejected and invalid UTF-8 is not completely rejected. | One leading BOM is accepted with the rules above; invalid UTF-8 fails at its first invalid byte. | `go/lexer.go`; `go/lexer_test.go` |
+| Newlines | LF, CRLF, and bare CR are treated as line endings. | LF and CRLF are accepted; bare CR is rejected. | `go/lexer.go` |
+| Inline comments | Every `#` truncates a raw value, including `a#b`. | Only `#` preceded by horizontal whitespace starts an inline comment; `a#b` remains raw text. | `go/lexer.go`; `go/parser.go` |
+| Values and keys | Values are trimmed raw strings; quoted keys and dotted paths are not supported. | The exact raw-string and bare-key rules in this document are normative; quoted keys and dotted paths remain rejected. | `go/parser.go`; `go/parser_test.go` |
+| Diagnostics and limits | Diagnostics and resource accounting are implementation-specific and incomplete. | Stable categories, positions, configurable dimensions, and failure positions are defined above. | `go/errors.go`; `go/options.go`; `go/parser.go` |
+| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `go/cst.go`; `go/cst_test.go` |
 
 ## Conformance terms
 
-The words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** have the meanings defined
-by the specification-governance policy. In this document, a requirement without an explicit
-qualification is normative.
+The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
+**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
+state recommendations that may be set aside only when the consequences are understood and a valid
+reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
+is normative.
 
 The grammar and all CONF language rules are in this document. The EBNF below defines the syntactic
 productions; the surrounding sections define lexical context, semantics, diagnostics, resource
@@ -327,8 +328,8 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For the other limits, it is the declaration or source range
 whose accounting would exceed the profile.
 
-The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
-profile to exercise the input-byte boundary.
+The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`, and
+`too-large.limits` sets `input-bytes=1`.
 
 ## Canonical encoding
 
@@ -407,12 +408,4 @@ boundary, not CONF syntax:
 CONF v0.1.0 is closed after approval. Later changes may correct contradictions or clarify text, but
 changes to accepted syntax or semantics require a separately approved version.
 
-## Approval record
-
-- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 18 fixture cases passed.
-- Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; no remaining CONF specification, fixture, or command contradiction was found.
-- Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 18 fixture cases, including invalid UTF-8, deterministic error positions, expected canonical output, lossless identity, and per-case limit settings.
-- Approved artifact paths: `docs/conf-language-specification.md` and `tests/fixtures/spec/conf/`.
-- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
-  configuration, API error context, and editing architecture were removed from this specification.
+Last reviewed: 2026-09-22

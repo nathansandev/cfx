@@ -1,13 +1,21 @@
 # Using CFX from Rust
 
-The Rust 2021 implementation is the `cfx` crate in `rust/`. The crate is currently marked
-unpublished in `rust/Cargo.toml`; declare it as a local path dependency pointing to that directory
-in the consumer's Cargo manifest. For example, use `cfx = { path = "../cfx/rust" }` when the
-checkout is at that relative path, and adjust it for your workspace. Memory parsing requires a
-concrete format mode.
+The Rust implementation is the `cfx` crate under `rust/`. In a separate Cargo consumer project,
+declare it as a local path dependency. For a consumer directory beside the CFX checkout, add this
+to `Cargo.toml`:
 
-Save this complete program as `src/main.rs` in a Cargo binary project and run it with `cargo run`.
-It parses CFX, converts the `port` value to `i64`, and prints it:
+```toml
+[package]
+name = "my-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cfx = { path = "../cfx/rust" }
+```
+
+The dependency path is relative to the consumer project's manifest. Use crate-root imports with
+`use cfx::{...};`, as the public API is re-exported from `lib.rs`. In `src/main.rs`:
 
 ```rust
 use cfx::{parse, ModeCfx};
@@ -20,14 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Output:
+Run `cargo run` in the consumer project; it prints `8080`. The maintained separate-project fixture
+is in [`examples/consumers/rust/`](../examples/consumers/rust/).
 
-```text
-8080
-```
-
-For file parsing, `parse_file` accepts `ModeAuto` and selects a format from the `.conf`, `.ini`, or
-`.cfx` extension. `encode_document` emits canonical text. `parse_syntax` provides a lossless syntax
-document for source-preserving edits. See the crate's
-[public exports](../rust/src/lib.rs) and the
-[language specifications](../README.md#documentation).
+Memory parsing requires a concrete mode. `parse_file` can use `ModeAuto` to select a format from a
+`.conf`, `.ini`, or `.cfx` extension. `encode_document` emits canonical text, and `parse_syntax`
+provides a lossless syntax document for source-preserving edits.

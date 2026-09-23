@@ -2,7 +2,7 @@
 title: "INI Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-03
+last_updated: 2026-09-22
 author: cfx team
 language: INI
 version: v0.1.0
@@ -37,15 +37,16 @@ define host-language APIs or application behavior.
   registry semantics, executable directives, or implicit type conversion.
 
 There is no universal INI grammar and no claim of compatibility with external dialects. The
-compatibility boundary is summarized in the compatibility section below. The source notes used
-during authoring are cached locally in `tmp/web-references/`. An application-specific behavior is
-not part of INI v0.1.0 merely because it is common in one implementation.
+compatibility boundary is summarized in the compatibility section below. An application-specific
+behavior is not part of INI v0.1.0 merely because it is common in one implementation.
 
 ## Conformance terms
 
-The words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** have the meanings defined
-by the specification-governance policy. In this document, a requirement without an explicit
-qualification is normative.
+The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
+**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
+state recommendations that may be set aside only when the consequences are understood and a valid
+reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
+is normative.
 
 The grammar and all INI language rules are in this document. The EBNF below defines the syntactic
 productions; the surrounding sections define lexical context, semantics, diagnostics, resource
@@ -330,8 +331,8 @@ accounting would exceed the profile. For an input-byte limit, this is the first 
 inclusion would exceed the limit. For the other limits, it is the declaration or source range
 whose accounting would exceed the profile.
 
-The specification corpus uses the `small-input` accepted profile and the `one-byte-input` rejected
-profile to exercise the input-byte boundary.
+The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`, and
+`too-large.limits` sets `input-bytes=1`.
 
 ## Canonical encoding
 
@@ -416,12 +417,4 @@ v0.1.0 rules:
 INI v0.1.0 is closed after approval. Later changes may correct contradictions or clarify text, but
 changes to accepted syntax or semantics require a separately approved version.
 
-## Approval record
-
-- Independent specification review: resolved — final repository verification by `docs-verifier`, 2026-08-29; all acceptance criteria and 22 fixture cases passed.
-- Adversarial specification review: resolved — final repository verification by `adversarial-docs-reviewer`, 2026-08-29; no remaining specification, fixture, or command contradiction was found.
-- Project-owner decision: approved — project-owner instruction to verify and archive Plans 010, 020, 030, and 040, 2026-08-29.
-- Conformance impact: 22 fixture cases, including quoted-value boundaries, deterministic canonical quoting, lossless identity, invalid UTF-8, and per-case limit settings.
-- Approved artifact paths: `docs/ini-language-specification.md` and `tests/fixtures/spec/ini/`.
-- Language-boundary correction: 2026-09-03 — application integration, host binding, profile
-  configuration, API error context, and editing architecture were removed from this specification.
+Last reviewed: 2026-09-22

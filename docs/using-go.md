@@ -1,11 +1,13 @@
 # Using CFX from Go
 
-The Go implementation is the `cfx` package in the `go/` module. Its module path is
-`github.com/nathansandev/cfx/go`. The example below uses the byte-slice API, which requires an
-explicit format mode.
+The Go module path is `github.com/nathansandev/cfx/go`, and its package name is `cfx`. In a Go
+consumer project, add the module as a dependency:
 
-Save this complete program as `example.go` and run it from the repository's `go/` directory with
-`go run /path/to/example.go`:
+```sh
+go get github.com/nathansandev/cfx/go@latest
+```
+
+Import it using the module path. The package name `cfx` is the identifier used in Go code:
 
 ```go
 package main
@@ -31,14 +33,22 @@ func main() {
 }
 ```
 
-Output:
+Run `go run .` from the consumer project; the example prints `8080`. To keep a local copy of the
+dependency in the application, run `go mod vendor` after adding the module. The import path and
+source code do not change.
 
-```text
-8080
+For development against a local CFX checkout instead of downloading the module, use a `replace`
+directive in the consumer's `go.mod`. For example, when the consumer and CFX checkout are siblings:
+
+```go
+require github.com/nathansandev/cfx/go v0.0.0
+
+replace github.com/nathansandev/cfx/go => ../cfx/go
 ```
 
-For files, `ParseFile` and `UnmarshalFile` accept `ModeAuto` and select a format from the `.conf`,
-`.ini`, or `.cfx` extension. Byte and reader APIs require a concrete mode. `Marshal` serializes
-semantic values to canonical text; `ParseCST` and the CST transform methods support lossless
-source edits. See [package documentation](../go/doc.go) and the
-[language specifications](../README.md#documentation).
+The replacement path is relative to the consumer project. A maintained separate-project example
+is in [`examples/consumers/go/`](../examples/consumers/go/).
+
+Byte and reader APIs require a concrete mode. `ParseFile` and `UnmarshalFile` can use `ModeAuto`
+to select from a `.conf`, `.ini`, or `.cfx` extension. `Marshal` emits canonical text, while
+`ParseCST` and CST transforms support lossless source edits.

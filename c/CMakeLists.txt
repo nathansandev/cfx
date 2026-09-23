@@ -1,31 +1,54 @@
 cmake_minimum_required(VERSION 3.16)
-project(cfx C)
+project(cfx VERSION 0.1.0 LANGUAGES C)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 option(CFX_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-add_library(cfx STATIC src/cfx.c)
-target_include_directories(cfx PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
+add_library(cfx src/cfx.c)
+add_library(cfx::c ALIAS cfx)
+set_target_properties(cfx PROPERTIES
+  EXPORT_NAME c
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+target_include_directories(cfx PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../abi>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
 target_compile_options(cfx PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 if(CFX_ENABLE_SANITIZERS)
   target_compile_options(cfx PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(cfx PUBLIC -fsanitize=address,undefined)
 endif()
-install(TARGETS cfx ARCHIVE DESTINATION lib)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx.h DESTINATION include)
-
-if(BUILD_SHARED_LIBS)
-  add_library(cfx_shared SHARED src/cfx.c)
-  target_include_directories(cfx_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
-  target_compile_options(cfx_shared PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-  if(CFX_ENABLE_SANITIZERS)
-    target_compile_options(cfx_shared PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(cfx_shared PUBLIC -fsanitize=address,undefined)
-  endif()
-  set_target_properties(cfx_shared PROPERTIES OUTPUT_NAME cfx)
-endif()
+install(TARGETS cfx EXPORT CFXCTargets
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT CFXCTargets
+  FILE CFXCTargets.cmake
+  NAMESPACE cfx::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXC
+)
+configure_package_config_file(cmake/CFXCConfig.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfig.cmake
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXC
+)
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/CFXCConfigVersion.cmake
+  VERSION ${PROJECT_VERSION}
+  COMPATIBILITY SameMajorVersion
+)
+install(FILES
+  ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfig.cmake
+  ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfigVersion.cmake
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXC
+)
 
 include(CTest)
 if(BUILD_TESTING)

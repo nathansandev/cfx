@@ -1,24 +1,88 @@
 # Using CFX from C++
 
-The C++20 API is independent of the C ABI. Include the needed `cfx/` headers and compile against
-`cpp/src/cfx.cpp`; the project currently provides a static CMake target but no installed CMake
-package.
+The native C++ API is available through `#include <cfx/cfx.hpp>`, and its API uses the `cfx::`
+namespace. This umbrella header includes the other public C++ API headers, but is not a single-header
+library.
 
-From the repository root, compile a program with a C++20 compiler:
+## Compile the source into your executable
+
+This is the recommended approach when the application can compile the C++ source as part of its
+own executable. Copy the complete public header directory and implementation source into the
+consumer project. In the application source, include the umbrella header with
+`#include <cfx/cfx.hpp>`; no individual public headers need to be included separately:
 
 ```sh
-c++ -std=c++20 -Icpp/include example.cpp cpp/src/cfx.cpp -o example
-./example
+mkdir -p third_party/cfx/include third_party/cfx/src
+cp -R /path/to/cfx/cpp/include/cfx third_party/cfx/include/
+cp /path/to/cfx/cpp/src/cfx.cpp third_party/cfx/src/cfx.cpp
 ```
 
-This complete program parses CFX, reads an integer from the semantic document, and reports
-failure through the API's `result<T>` type:
+From the consumer project root, compile and link the source directly with the application:
+
+```sh
+c++ -std=c++20 -Ithird_party/cfx/include app.cpp third_party/cfx/src/cfx.cpp -o app
+```
+
+This builds CFX into `app`; it does not produce a separate library file.
+
+## Install and link a static library with CMake
+
+Configure CFX with `BUILD_SHARED_LIBS=OFF` to install a static library. Then configure and install
+it to a prefix, and configure the consumer with that prefix:
+
+```sh
+cmake -S /path/to/cfx/cpp -B /tmp/cfx-cpp-static-build -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=/tmp/cfx-cpp-static-install
+cmake --build /tmp/cfx-cpp-static-build
+cmake --install /tmp/cfx-cpp-static-build
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-cpp-static-install
+cmake --build build
+```
+
+Use the C++ package and imported target in the consumer's `CMakeLists.txt`:
+
+```cmake
+find_package(CFXCpp CONFIG REQUIRED)
+target_link_libraries(app PRIVATE cfx::cpp)
+```
+
+The exported target propagates its public include directory and C++20 requirement. The library
+kind is selected when CFX is configured, not by the consumer's `target_link_libraries` call. The
+complete consumer fixture is in [`examples/consumers/cpp/`](../examples/consumers/cpp/).
+
+## Install and link a shared library with CMake
+
+Configure CFX with `BUILD_SHARED_LIBS=ON` to install a shared library. Use a separate build
+directory and install prefix so the package configuration matches the library kind:
+
+```sh
+cmake -S /path/to/cfx/cpp -B /tmp/cfx-cpp-shared-build -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/tmp/cfx-cpp-shared-install
+cmake --build /tmp/cfx-cpp-shared-build
+cmake --install /tmp/cfx-cpp-shared-build
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-cpp-shared-install
+cmake --build build
+```
+
+Use the same `find_package(CFXCpp CONFIG REQUIRED)` and
+`target_link_libraries(app PRIVATE cfx::cpp)` consumer configuration shown above. The executable
+links to the shared library; at runtime, the platform's dynamic loader must be able to find that
+library. For example, on Linux, add its install library directory to `LD_LIBRARY_PATH` when
+launching the app:
+
+```sh
+LD_LIBRARY_PATH=/tmp/cfx-cpp-shared-install/lib ./build/app
+```
+
+This example assumes CMake's install library directory is `lib`; use the actual install library
+directory if it differs. On other platforms, use the equivalent dynamic-library search mechanism.
+The complete consumer fixture is in [`examples/consumers/cpp/`](../examples/consumers/cpp/).
+
+## Minimal API example
 
 ```cpp
 #include <iostream>
 #include <string_view>
 
-#include "cfx/parser.hpp"
+#include <cfx/cfx.hpp>
 
 int main() {
   constexpr std::string_view source = "port = 8080\n";
@@ -34,20 +98,11 @@ int main() {
     std::cerr << port.error_value().category_name() << '\n';
     return 1;
   }
-
   std::cout << port.value() << '\n';
   return 0;
 }
 ```
 
-Output:
-
-```text
-8080
-```
-
-Use `parse_file` to select the language from a `.conf`, `.ini`, or `.cfx` filename when options
-retain the default `mode::auto_detect`. `parse_syntax` returns the lossless syntax representation
-for source-preserving edits. `value_view` borrows from its owning document; keep the document alive
-while using views. See the public headers under [`cpp/include/cfx/`](../cpp/include/cfx/) and
-the [language specifications](../README.md#documentation).
+The program prints `8080`. `value_view` borrows from its owning document, so keep the document
+alive while using views. `parse_file` can select a format from a `.conf`, `.ini`, or `.cfx` file
+when the options use `mode::auto_detect`.

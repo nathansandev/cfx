@@ -13,7 +13,7 @@ views: never implicitly NUL-terminated.
 | Normative prose | this document (`docs/abi-specification.md`) |
 | Implementation / sole provider | independent C library in `c/` (`c/src/cfx.c`, `c/CMakeLists.txt`) |
 | Non-consumers | C++, Rust, and Go **native** parsers must not call or link this ABI |
-| Future bindings | secondary language wrappers (Plan 150) consume this ABI only; they must not re-parse grammar |
+| Future bindings | secondary-language wrappers consume this ABI only; they must not re-parse grammar |
 
 The C implementation owns every ABI allocation path it exposes: instance
 allocators, owned handles, and release functions. ABI changes require a
@@ -367,7 +367,7 @@ mutation or shared read of the same handle.
 
 Build with CMake from `c/CMakeLists.txt`; install produces the static (and
 optional shared) library plus `cfx.h`. With `BUILD_TESTING` on, CTest runs
-these tests (each a `*_test` executable built from the listed source):
+the targets built from the listed source files:
 
 | CTest name | Source |
 | --- | --- |

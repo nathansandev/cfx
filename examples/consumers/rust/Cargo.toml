@@ -1,0 +1,7 @@
+[package]
+name = "cfx-consumer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+cfx = { path = "../../../rust" }
