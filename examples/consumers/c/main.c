@@ -1,9 +1,16 @@
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "cfx.h"
 
 int main(void) {
+#ifdef CFX_EXPECT_VERSION
+    if (strcmp(cfx_version_string(), CFX_EXPECT_VERSION) != 0) {
+        fprintf(stderr, "CFX package version mismatch: %s\n", cfx_version_string());
+        return 1;
+    }
+#endif
     const uint8_t source[] = "port = 8080\n";
     const uint8_t key[] = "port";
     cfx_instance_t *instance = NULL;

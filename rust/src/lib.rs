@@ -4,9 +4,10 @@
 //! # Project identity
 //!
 //! The CFX project is a configuration-language library family. CONF (`.conf`) and
-//! INI (`.ini`) are closed v0.1.0 languages. CFX (`.cfx`, Config Extended) is
-//! the typed configuration data language. Language specifications under `docs/`
-//! are authoritative.
+//! INI (`.ini`) syntax and semantics are closed at language version v0.1.0.
+//! CFX (`.cfx`, Config Extended) is the typed configuration data language.
+//! Language specifications under `docs/` are authoritative, and their release
+//! labels follow the CFX repository Git tag.
 //!
 //! There is no universal external `.conf` or `.ini` compatibility claim.
 //!
@@ -20,6 +21,15 @@
 //!
 //! Parsers are data-only: they do not import files, read the environment,
 //! interpolate values, execute code, or resolve secrets.
+
+#[cfg(cfx_version_generated)]
+#[path = "version_generated.rs"]
+mod version;
+#[cfg(not(cfx_version_generated))]
+#[path = "version.rs"]
+mod version;
+
+pub use version::VERSION;
 
 pub mod cfx;
 pub mod conf;

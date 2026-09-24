@@ -2,8 +2,9 @@
 
 The C ABI for the CFX library has a public surface of only `abi/cfx.h`
 (C17). Opaque handles, fixed-width integers, no struct layouts, no C `enum`
-types, no exceptions across the boundary. Input and returned text are byte
-views: never implicitly NUL-terminated.
+types, no exceptions across the boundary. Input and text-data outputs are byte
+views and are not necessarily NUL-terminated. `cfx_version_string()` is the
+header-only exception: it returns a NUL-terminated compile-time string.
 
 ## ABI ownership
 
@@ -20,15 +21,23 @@ allocators, owned handles, and release functions. ABI changes require a
 synchronized header, C provider, bindings, and tests, with `CFX_ABI_VERSION`
 updated.
 
-ABI version is `0.1` (`CFX_ABI_VERSION`: major in the high 16 bits, minor in
-the low 16). `cfx_abi_version()` returns the same value.
+`CFX_ABI_VERSION` is the numeric binary-compatibility negotiation token: major in the high 16 bits,
+minor in the low 16. Its current value is `0.1`, and `cfx_abi_version()` returns that token. It is
+not a separate CFX project release version. `cfx_instance_create` continues to require an exact
+match with this token.
+
+The CFX project release version is the single Git-tag-derived SemVer used throughout the project.
+CMake consumers receive it as the `CFX_VERSION_STRING` target compile definition, and
+`cfx_version_string()` is a header-only accessor for that same release display. It does not change
+the compatibility token or add a linked ABI symbol. The approved CONF and INI specifications define
+closed syntax and semantics, and their release labels follow the CFX Git tag.
 
 ---
 
 ## Status and errors
 
-Every operational call returns `cfx_status_t`. The only exception is
-`cfx_abi_version()` (`uint32_t`).
+Every operational call returns `cfx_status_t`. The exceptions are `cfx_abi_version()` (`uint32_t`)
+and the header-only `cfx_version_string()` (`const char *`).
 
 | Status | Meaning |
 | --- | --- |

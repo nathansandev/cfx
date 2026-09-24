@@ -16,12 +16,15 @@
 extern "C" {
 #endif
 
-/* Versions are encoded as major in the high 16 bits and minor in the low 16. */
+/* Binary-compatibility token only, not the CFX project release version. */
+/* The token is encoded as major in the high 16 bits and minor in the low 16. */
 #define CFX_ABI_VERSION_MAJOR UINT32_C(0)
 #define CFX_ABI_VERSION_MINOR UINT32_C(1)
 #define CFX_ABI_VERSION_ENCODE(major, minor) \
     (((major) << 16) | ((minor) & UINT32_C(0xffff)))
 #define CFX_ABI_VERSION CFX_ABI_VERSION_ENCODE(CFX_ABI_VERSION_MAJOR, CFX_ABI_VERSION_MINOR)
+
+#include "version.h"
 
 /* All of these are fixed-width integer pseudo-enums, not C enum types. */
 typedef uint32_t cfx_status_t;
@@ -134,14 +137,18 @@ typedef void (*cfx_deallocate_fn)(void *user_data, void *pointer);
 /* The callback receives a valid chunk only for the duration of the call. */
 typedef cfx_status_t (*cfx_write_fn)(void *user_data, const uint8_t *data, uint64_t size);
 
-/* Returns the header's compile-time version without allocating or touching global state. */
+/* Returns the binary-compatibility token without allocating or touching global state. */
 uint32_t cfx_abi_version(void);
+
+/* Returns the compile-time CFX project release version. */
+static inline const char *cfx_version_string(void) { return CFX_VERSION_STRING; }
 
 /*
  * Creates an ABI instance.  Pass all allocator callbacks as NULL for the
  * implementation default, or pass both callbacks for a custom allocator.
- * The requested version must equal CFX_ABI_VERSION.  The instance owns the
- * allocator binding until every handle from the instance has been released.
+ * The requested compatibility token must equal CFX_ABI_VERSION.  This is not
+ * a project release-version check.  The instance owns the allocator binding
+ * until every handle from the instance has been released.
  * This function is thread-safe when the supplied allocator is thread-safe.
  */
 cfx_status_t cfx_instance_create(uint32_t requested_version,

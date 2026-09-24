@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
-project(cfx VERSION 0.1.0 LANGUAGES C)
+project(cfx LANGUAGES C)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -19,6 +21,7 @@ target_include_directories(cfx PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../abi>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+target_compile_definitions(cfx PUBLIC CFX_USE_GENERATED_VERSION=1)
 target_compile_options(cfx PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 if(CFX_ENABLE_SANITIZERS)
   target_compile_options(cfx PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -30,7 +33,12 @@ install(TARGETS cfx EXPORT CFXCTargets
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES
+  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/version.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/version_generated.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
 install(EXPORT CFXCTargets
   FILE CFXCTargets.cmake
   NAMESPACE cfx::
@@ -40,9 +48,10 @@ configure_package_config_file(cmake/CFXCConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfig.cmake
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXC
 )
-write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/CFXCConfigVersion.cmake
-  VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMajorVersion
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPackageVersion.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfigVersion.cmake
+  @ONLY
 )
 install(FILES
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfig.cmake
@@ -60,6 +69,7 @@ if(BUILD_TESTING)
   add_executable(cfx_api_test tests/api_test.c)
   target_link_libraries(cfx_api_test PRIVATE cfx)
   target_include_directories(cfx_api_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
+  target_compile_definitions(cfx_api_test PRIVATE "CFX_EXPECT_VERSION=\"${CFX_VERSION}\"")
   add_test(NAME cfx_api COMMAND cfx_api_test)
 
   add_executable(cfx_alloc_failure_test tests/alloc_failure_test.c)

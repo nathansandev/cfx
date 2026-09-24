@@ -19,7 +19,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.21.x"
-          cache-dependency-path: go/go.mod
+          cache-dependency-path: go.mod
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -30,7 +30,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake g++ gcc ninja-build
 
       - name: Run cross-language verification
-        run: ./tools/verify.sh --report build/verify/report.json
+        run: ./tools/verify.sh --work-dir build/verify --report build/verify/report.json
 
       - name: Upload aggregate report
         if: always()
@@ -39,5 +39,5 @@ jobs:
           name: cross-language-report
           path: |
             build/verify/report.json
-            build/verify/logs/
+            build/verify/run.*/logs/
           if-no-files-found: warn

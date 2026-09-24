@@ -7,3 +7,4 @@
 #include "cfx/parser.hpp"
 #include "cfx/syntax.hpp"
 #include "cfx/value.hpp"
+#include "cfx/version.hpp"

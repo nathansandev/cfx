@@ -2,7 +2,10 @@
 
 The native C++ API is available through `#include <cfx/cfx.hpp>`, and its API uses the `cfx::`
 namespace. This umbrella header includes the other public C++ API headers, but is not a single-header
-library.
+library. `cfx::version_string()` reports the Git-tag-derived CFX project release version. The
+approved CONF and INI specifications define closed syntax and semantics, and their release labels
+follow the same repository tag. The numeric C ABI token is used only for binary compatibility
+negotiation, not as another release version.
 
 ## Compile the source into your executable
 
@@ -20,7 +23,10 @@ cp /path/to/cfx/cpp/src/cfx.cpp third_party/cfx/src/cfx.cpp
 From the consumer project root, compile and link the source directly with the application:
 
 ```sh
-c++ -std=c++20 -Ithird_party/cfx/include app.cpp third_party/cfx/src/cfx.cpp -o app
+CFX_VERSION=$(bash /path/to/cfx/tools/cfx-version.sh)
+c++ -std=c++20 -Ithird_party/cfx/include \
+  "-DCFX_VERSION_STRING=\"$CFX_VERSION\"" \
+  app.cpp third_party/cfx/src/cfx.cpp -o app
 ```
 
 This builds CFX into `app`; it does not produce a separate library file.
@@ -38,10 +44,11 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-cpp-static-install
 cmake --build build
 ```
 
-Use the C++ package and imported target in the consumer's `CMakeLists.txt`:
+For the v0.2.0 release, use the exact installed package version and imported target in the consumer's
+`CMakeLists.txt`:
 
 ```cmake
-find_package(CFXCpp CONFIG REQUIRED)
+find_package(CFXCpp 0.2.0 EXACT CONFIG REQUIRED)
 target_link_libraries(app PRIVATE cfx::cpp)
 ```
 
@@ -62,8 +69,10 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-cpp-shared-install
 cmake --build build
 ```
 
-Use the same `find_package(CFXCpp CONFIG REQUIRED)` and
-`target_link_libraries(app PRIVATE cfx::cpp)` consumer configuration shown above. The executable
+Use the same versioned `find_package(CFXCpp 0.2.0 EXACT CONFIG REQUIRED)` and
+`target_link_libraries(app PRIVATE cfx::cpp)` consumer configuration shown above. For a development
+build, omit the version argument; the imported target still carries its Git-derived development
+identifier. The executable
 links to the shared library; at runtime, the platform's dynamic loader must be able to find that
 library. For example, on Linux, add its install library directory to `LD_LIBRARY_PATH` when
 launching the app:
@@ -105,4 +114,6 @@ int main() {
 
 The program prints `8080`. `value_view` borrows from its owning document, so keep the document
 alive while using views. `parse_file` can select a format from a `.conf`, `.ini`, or `.cfx` file
-when the options use `mode::auto_detect`.
+when the options use `mode::auto_detect`. The approved CONF and INI specifications define closed
+syntax and semantics, and their release labels follow the CFX repository Git tag. The CFX package
+version and `cfx::version_string()` use that same release version.

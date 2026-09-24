@@ -3,3 +3,8 @@ dev/
 build/
 rust/target/
 examples/consumers/rust/target/
+abi/version_generated.h
+cpp/include/cfx/version_generated.hpp
+rust/src/version_generated.rs
+go/version_generated.go
+rust/cfx-release-version.txt

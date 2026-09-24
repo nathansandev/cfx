@@ -1,13 +1,13 @@
 # Using CFX from Go
 
-The Go module path is `github.com/nathansandev/cfx/go`, and its package name is `cfx`. In a Go
-consumer project, add the module as a dependency:
+The Go module is `github.com/nathansandev/cfx`, and its package is in the `go` subdirectory. When
+the v0.2.0 release tag is available, pin it in a Go consumer project with:
 
 ```sh
-go get github.com/nathansandev/cfx/go@latest
+go get github.com/nathansandev/cfx@v0.2.0
 ```
 
-Import it using the module path. The package name `cfx` is the identifier used in Go code:
+Import the package using its path. The package name `cfx` is the identifier used in Go code:
 
 ```go
 package main
@@ -33,7 +33,8 @@ func main() {
 }
 ```
 
-Run `go run .` from the consumer project; the example prints `8080`. To keep a local copy of the
+`cfx.Version()` reports the CFX release version embedded in the build. Run `go run .` from the
+consumer project; the example prints `8080`. To keep a local copy of the
 dependency in the application, run `go mod vendor` after adding the module. The import path and
 source code do not change.
 
@@ -41,14 +42,27 @@ For development against a local CFX checkout instead of downloading the module, 
 directive in the consumer's `go.mod`. For example, when the consumer and CFX checkout are siblings:
 
 ```go
-require github.com/nathansandev/cfx/go v0.0.0
+require github.com/nathansandev/cfx v0.0.0
 
-replace github.com/nathansandev/cfx/go => ../cfx/go
+replace github.com/nathansandev/cfx => ../cfx
 ```
 
-The replacement path is relative to the consumer project. A maintained separate-project example
-is in [`examples/consumers/go/`](../examples/consumers/go/).
+The replacement path is relative to the consumer project and points to the CFX repository root.
+A maintained separate-project example is in [`examples/consumers/go/`](../examples/consumers/go/).
 
 Byte and reader APIs require a concrete mode. `ParseFile` and `UnmarshalFile` can use `ModeAuto`
 to select from a `.conf`, `.ini`, or `.cfx` extension. `Marshal` emits canonical text, while
 `ParseCST` and CST transforms support lossless source edits.
+
+The root Git tag controls the Go module release version. To make a checkout-specific development
+build report the same version as C, C++, and Rust, generate the ignored module and use its build tag:
+
+```sh
+cd /path/to/cfx
+sh tools/generate-version.sh go
+go test -tags cfx_version_generated ./go/...
+```
+
+The generated module is not tracked. Without it, the package uses Go module metadata when available
+and otherwise reports the committed fallback `v0.0.0-dev`. The approved CONF and INI specifications
+define closed syntax and semantics, and their release labels follow the same repository tag.

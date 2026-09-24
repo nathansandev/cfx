@@ -2,10 +2,10 @@
 title: "CONF Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-22
+last_updated: 2026-09-24
 author: cfx team
 language: CONF
-version: v0.1.0
+version: CFX repository Git tag
 ---
 
 # CONF Language Specification
@@ -13,8 +13,9 @@ version: v0.1.0
 This document defines the repository-owned CONF language. It is a conservative, line-oriented
 configuration language and does not define application-specific directive languages.
 
-The specification is **Approved** and is the complete, self-contained authority for CONF v0.1.0.
-Its executable specification fixtures are the flat files in
+The specification is **Approved** and is the complete, self-contained authority for the closed and
+current CONF language content. Its release label follows the CFX repository Git tag. Its executable
+specification fixtures are the flat files in
 `tests/fixtures/spec/conf/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
 semantic changes require a separately approved version.
 
@@ -25,7 +26,7 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **CONF**.
-- CONF is a repository-owned closed configuration language for `.conf` files (v0.1.0).
+- CONF is a repository-owned closed configuration language for `.conf` files.
 - CONF is not a profile of CFX and not an alias for any external `.conf` dialect.
 - CONF values are strings and tables only.
 - The root is a string-keyed table.
@@ -157,7 +158,7 @@ The following grammar is repository EBNF v1. Terminals are Unicode scalar values
 otherwise. `end-of-input` is a zero-width marker and is not an input character.
 
 ```ebnf
-(* CONF v0.1.0 grammar. *)
+(* CONF grammar. *)
 
 unicode-scalar = ? one Unicode scalar in U+0000 through U+10FFFF, excluding U+D800 through U+DFFF ? ;
 control-scalar = ? one scalar in U+0000 through U+001F or U+007F through U+009F ? ;
@@ -199,7 +200,7 @@ A bare key MUST contain one or more ASCII characters. The first character MUST b
 underscore, or hyphen. Remaining characters MUST be ASCII letters, decimal digits, underscores, or
 hyphens. Keys are case-sensitive. CONF does not reserve the spellings `true`, `false`, or `null`.
 
-Quoted keys are not part of CONF v0.1.0. A quote at key position is an `invalid-key` error rather
+Quoted keys are not part of CONF. A quote at key position is an `invalid-key` error rather
 than an alternate spelling. Dots are not key characters and therefore cannot form nested paths.
 
 ### Whitespace
@@ -385,7 +386,7 @@ has its expected artifact beside it.
 
 ## Explicit non-features
 
-CONF v0.1.0 does not define:
+CONF does not define:
 
 - typed scalars, arrays, inline tables, or nested tables;
 - quoted keys, quoted values, escape processing, or continuation lines;
@@ -405,7 +406,7 @@ boundary, not CONF syntax:
 | [Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html) | Apache Software Foundation | Apache server directives, line continuation, quoting, includes, and expansion. | Adopted only as evidence of one `.conf` family; directive, continuation, include, and expansion semantics are rejected because CONF is a bounded data language. | 2026-08-29 |
 | [NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX / F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts, and hash comments. | Adopted only as evidence of a distinct `.conf` family; directives, semicolons, blocks, and server contexts are rejected because they are application-specific. | 2026-08-29 |
 
-CONF v0.1.0 is closed after approval. Later changes may correct contradictions or clarify text, but
+CONF is closed after approval. Later changes may correct contradictions or clarify text, but
 changes to accepted syntax or semantics require a separately approved version.
 
 Last reviewed: 2026-09-22

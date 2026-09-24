@@ -15,7 +15,7 @@ Options:
                      Without --target, all four targets are required.
                      Every selected target runs the same complete shared case list.
   --report <path>   Write the aggregate JSON report to this path
-                    (default: build/verify/report.json).
+                     (default: build/verify/report.json).
   --work-dir <path> Build and log directory (default: build/verify).
   -h, --help        Show this help.
 
@@ -81,15 +81,23 @@ done
 if [[ -z "$WORK_DIR" ]]; then
   WORK_DIR=$REPO_ROOT/build/verify
 fi
-if [[ -z "$REPORT_PATH" ]]; then
-  REPORT_PATH=$WORK_DIR/report.json
-fi
-
 mkdir -p "$WORK_DIR"
+WORK_ROOT=$WORK_DIR
+if [[ -z "$REPORT_PATH" ]]; then
+  REPORT_PATH=$WORK_ROOT/report.json
+fi
+WORK_ROOT=$(CDPATH= cd -- "$WORK_ROOT" && pwd)
+WORK_DIR=$(mktemp -d "$WORK_ROOT/run.XXXXXXXX")
 LOG_DIR=$WORK_DIR/logs
 CASE_DIR=$WORK_DIR/cases
 mkdir -p "$LOG_DIR" "$CASE_DIR"
-rm -f "$CASE_DIR"/*.tsv 2>/dev/null || true
+
+CFX_VERSION=$(bash "$REPO_ROOT/tools/cfx-version.sh")
+if [[ -z "$CFX_VERSION" ]]; then
+  echo "tools/verify.sh: CFX version resolver returned an empty version" >&2
+  exit 1
+fi
+VERSIONING_STATUS=not_run
 
 FIXTURE_ROOT=$REPO_ROOT/tests/fixtures/spec
 LANGUAGES=(conf ini cfx)
@@ -250,12 +258,14 @@ run_go() {
     echo "tools/verify.sh: go toolchain unavailable" >&2
     return 1
   fi
-  append_command go "go test -json -race -count=1 ./..."
+  sh "$REPO_ROOT/tools/generate-version.sh" go
+  append_command go "go test -json -race -count=1 -tags cfx_version_generated ./..."
   local rc=0
   (
     cd "$REPO_ROOT/go"
     set +e
-    go test -json -race -count=1 ./... >"$log" 2>&1
+    CFX_EXPECT_VERSION="$CFX_VERSION" go test -json -race -count=1 \
+      -tags cfx_version_generated ./... >"$log" 2>&1
     rc=$?
     set -e
     exit "$rc"
@@ -265,6 +275,15 @@ run_go() {
     impl_meta go failed available "go test failed" "$rc"
     echo "tools/verify.sh: go tests failed (see $log)" >&2
     return "$rc"
+  fi
+  append_command go "go run -tags cfx_version_generated examples/consumers/go"
+  if ! (
+    cd "$REPO_ROOT/examples/consumers/go"
+    CFX_EXPECT_VERSION="$CFX_VERSION" go run -tags cfx_version_generated .
+  ) >>"$log" 2>&1; then
+    impl_meta go failed available "Go clean-checkout consumer failed" 1
+    echo "tools/verify.sh: Go consumer failed (see $log)" >&2
+    return 1
   fi
   impl_meta go passed available "" 0
   return 0
@@ -284,14 +303,14 @@ run_c() {
     return 1
   fi
   mkdir -p "$build_dir"
-  append_command c "cmake -S c -B $build_dir"
+  append_command c "cmake -S c -B $build_dir -DCFX_ENABLE_SANITIZERS=ON"
   append_command c "cmake --build $build_dir"
   append_command c "ctest --test-dir $build_dir --output-on-failure -E cfx_spec_tests"
   append_command c "$build_dir/cfx_spec_tests"
   local rc=0
   {
     echo "=== cmake configure ==="
-    cmake -S "$REPO_ROOT/c" -B "$build_dir"
+    cmake -S "$REPO_ROOT/c" -B "$build_dir" -DCFX_ENABLE_SANITIZERS=ON
     echo "=== cmake build ==="
     cmake --build "$build_dir"
     echo "=== ctest (excluding conformance; run separately for case IDs) ==="
@@ -342,14 +361,14 @@ run_cpp() {
     return 1
   fi
   mkdir -p "$build_dir"
-  append_command cpp "cmake -S cpp -B $build_dir"
+  append_command cpp "cmake -S cpp -B $build_dir -DCFX_ENABLE_SANITIZERS=ON"
   append_command cpp "cmake --build $build_dir"
   append_command cpp "ctest --test-dir $build_dir --output-on-failure -E cfx_cpp_spec_tests"
   append_command cpp "$build_dir/cfx_cpp_spec_tests"
   local rc=0
   {
     echo "=== cmake configure ==="
-    cmake -S "$REPO_ROOT/cpp" -B "$build_dir"
+    cmake -S "$REPO_ROOT/cpp" -B "$build_dir" -DCFX_ENABLE_SANITIZERS=ON
     echo "=== cmake build ==="
     cmake --build "$build_dir"
     echo "=== ctest (excluding conformance; run separately for case IDs) ==="
@@ -397,7 +416,8 @@ run_rust() {
   append_command rust "cargo test --manifest-path rust/Cargo.toml -- --nocapture"
   local rc=0
   set +e
-  cargo test --manifest-path "$REPO_ROOT/rust/Cargo.toml" -- --nocapture >"$log" 2>&1
+  CFX_EXPECT_VERSION="$CFX_VERSION" \
+    cargo test --manifest-path "$REPO_ROOT/rust/Cargo.toml" -- --nocapture >"$log" 2>&1
   rc=$?
   set -e
   parse_cfx_case_lines rust "$log"
@@ -405,6 +425,16 @@ run_rust() {
     impl_meta rust failed available "cargo test failed" "$rc"
     echo "tools/verify.sh: rust tests failed (see $log)" >&2
     return "$rc"
+  fi
+  append_command rust "cargo run --manifest-path examples/consumers/rust/Cargo.toml"
+  if ! (
+    cd "$REPO_ROOT"
+    CFX_EXPECT_VERSION="$CFX_VERSION" \
+      cargo run --manifest-path examples/consumers/rust/Cargo.toml
+  ) >>"$log" 2>&1; then
+    impl_meta rust failed available "Rust clean-checkout consumer failed" 1
+    echo "tools/verify.sh: Rust consumer failed (see $log)" >&2
+    return 1
   fi
   impl_meta rust passed available "" 0
   return 0
@@ -431,6 +461,17 @@ for target in "${TARGETS[@]}"; do
   esac
 done
 
+if [[ $PARTIAL -eq 0 ]]; then
+  echo "tools/verify.sh: checking release and development version contracts"
+  if bash "$REPO_ROOT/tools/test-versioning.sh" >"$LOG_DIR/versioning.log" 2>&1; then
+    VERSIONING_STATUS=passed
+  else
+    VERSIONING_STATUS=failed
+    OVERALL_RC=1
+    echo "tools/verify.sh: version checks failed (see $LOG_DIR/versioning.log)" >&2
+  fi
+fi
+
 # Mark non-selected implementations as not_run for the report.
 for impl in "${IMPLEMENTATIONS[@]}"; do
   if ! target_selected "$impl"; then
@@ -442,12 +483,13 @@ done
 # Aggregate report via python3 when available; otherwise emit a minimal JSON document.
 write_report() {
   if have_cmd python3; then
-    python3 - "$REPO_ROOT" "$WORK_DIR" "$REPORT_PATH" "$CASE_LIST" "$PARTIAL" "${TARGETS[*]}" <<'PY'
+    python3 - "$REPO_ROOT" "$WORK_DIR" "$REPORT_PATH" "$CASE_LIST" "$PARTIAL" \
+      "${TARGETS[*]}" "$VERSIONING_STATUS" "$CFX_VERSION" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-repo_root, work_dir, report_path, case_list_path, partial_flag, targets_joined = sys.argv[1:7]
+repo_root, work_dir, report_path, case_list_path, partial_flag, targets_joined, versioning_status, cfx_version = sys.argv[1:9]
 work = Path(work_dir)
 case_dir = work / "cases"
 implementations = ["go", "c", "cpp", "rust"]
@@ -551,6 +593,8 @@ for case_id in case_ids:
         )
 
 overall = "passed"
+if versioning_status == "failed":
+    overall = "failed"
 if any(impl_reports[impl]["status"] == "unavailable" for impl in targets):
     overall = "failed"
 if any(impl_reports[impl]["status"] == "failed" for impl in targets):
@@ -566,6 +610,8 @@ report = {
     "partial": partial,
     "repository_root": repo_root,
     "targets_requested": targets,
+    "cfx_version": cfx_version,
+    "versioning": {"status": versioning_status},
     "fixture_case_count": len(case_ids),
     "implementations": impl_reports,
     "cases": cases_report,
@@ -641,6 +687,9 @@ PY
   local overall=passed
   local disagreement=false
   local cases_complete=true
+  if [[ "$VERSIONING_STATUS" == failed ]]; then
+    overall=failed
+  fi
   local impl st
   for impl in "${TARGETS[@]}"; do
     st=$(while IFS= read -r value; do printf '%s' "$value"; done <"$WORK_DIR/meta.$impl.status" 2>/dev/null || printf 'failed')
@@ -658,6 +707,8 @@ PY
     printf '{\n'
     printf '  "schema_version": 1,\n'
     printf '  "status": "%s",\n' "$overall"
+    printf '  "cfx_version": "%s",\n' "$CFX_VERSION"
+    printf '  "versioning": {"status": "%s"},\n' "$VERSIONING_STATUS"
     printf '  "partial": %s,\n' "$([[ $PARTIAL -eq 1 ]] && echo true || echo false)"
     printf '  "targets_requested": ['
     local first=1

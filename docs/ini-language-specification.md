@@ -2,10 +2,10 @@
 title: "INI Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-22
+last_updated: 2026-09-24
 author: cfx team
 language: INI
-version: v0.1.0
+version: CFX repository Git tag
 ---
 
 # INI Language Specification
@@ -13,8 +13,9 @@ version: v0.1.0
 This document defines the repository-owned INI language. It adopts a strict, documented common
 core and does not define application-specific dialect behavior.
 
-The specification is **Approved** and is the complete, self-contained authority for INI v0.1.0.
-Its executable specification fixtures are the flat files in
+The specification is **Approved** and is the complete, self-contained authority for the closed and
+current INI language content. Its release label follows the CFX repository Git tag. Its executable
+specification fixtures are the flat files in
 `tests/fixtures/spec/ini/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
 semantic changes require a separately approved version.
 
@@ -25,7 +26,7 @@ define host-language APIs or application behavior.
 ## Scope and identity
 
 - The language name is **INI**.
-- INI is a repository-owned closed configuration language for `.ini` files (v0.1.0).
+- INI is a repository-owned closed configuration language for `.ini` files.
 - INI is not a profile of CFX and not an alias for Python `configparser`, EditorConfig, or any
   other external INI-like dialect.
 - INI values are strings and tables only.
@@ -38,7 +39,7 @@ define host-language APIs or application behavior.
 
 There is no universal INI grammar and no claim of compatibility with external dialects. The
 compatibility boundary is summarized in the compatibility section below. An application-specific
-behavior is not part of INI v0.1.0 merely because it is common in one implementation.
+behavior is not part of this specification merely because it is common in one implementation.
 
 ## Conformance terms
 
@@ -147,7 +148,7 @@ The following grammar is repository EBNF v1. Terminals are Unicode scalar values
 otherwise. `end-of-input` is a zero-width marker and is not an input character.
 
 ```ebnf
-(* INI v0.1.0 grammar. *)
+(* INI grammar. *)
 
 unicode-scalar = ? one Unicode scalar in U+0000 through U+10FFFF, excluding U+D800 through U+DFFF ? ;
 control-scalar = ? one scalar in U+0000 through U+001F or U+007F through U+009F ? ;
@@ -197,7 +198,7 @@ underscore, or hyphen. Remaining characters MUST be ASCII letters, decimal digit
 hyphens. Keys are case-sensitive. Key spellings that resemble Boolean or numeric values remain
 keys because INI has no reserved value words.
 
-Quoted keys are not part of INI v0.1.0. A quote at key position is an `invalid-key` error. Section
+Quoted keys are not part of INI. A quote at key position is an `invalid-key` error. Section
 names use the same bare-key grammar, are trimmed of horizontal whitespace inside brackets, and
 cannot contain dots, quotes, brackets, line endings, or control characters.
 
@@ -393,7 +394,7 @@ settings. Every source has its expected artifact beside it.
 
 ## Explicit non-features
 
-INI v0.1.0 does not define:
+INI does not define:
 
 - colon assignment separators or valueless options;
 - quoted keys, quoted section names, or single-quoted string delimiters;
@@ -407,14 +408,14 @@ INI v0.1.0 does not define:
 ## Compatibility evidence and versioning
 
 There is no universal INI grammar. The reviewed sources are evidence of dialect variation, not INI
-v0.1.0 rules:
+rules:
 
 | Source | Owner | Scope and relevant behavior | Disposition and rationale | Review date |
 |---|---|---|---|---|
 | [Python `configparser`](https://docs.python.org/3/library/configparser.html) | Python Software Foundation and Python core developers | A configurable INI-like parser with selectable delimiters, comments, duplicate handling, case transformation, interpolation, and continuations. | Adopted only as evidence of configurable dialect choices; its defaults, extensions, and API behavior are not general INI rules. | 2026-08-29 |
 | [EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) | EditorConfig Team | An INI-like application format with sections, `=` pairs, comment lines, trimmed values, globs, discovery, and precedence. | Adopted only as evidence of a separate specified format; globs, discovery, precedence, properties, and plugin semantics are rejected as general INI rules. | 2026-08-29 |
 
-INI v0.1.0 is closed after approval. Later changes may correct contradictions or clarify text, but
+INI is closed after approval. Later changes may correct contradictions or clarify text, but
 changes to accepted syntax or semantics require a separately approved version.
 
 Last reviewed: 2026-09-22

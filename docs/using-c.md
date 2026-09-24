@@ -2,7 +2,10 @@
 
 The C implementation provides the ABI declared by `cfx.h`. Include it as `#include "cfx.h"`;
 its API symbols use the `cfx_` prefix. A byte view returned by the API is length-delimited and is
-not necessarily NUL-terminated.
+not necessarily NUL-terminated. `cfx_version_string()` is a NUL-terminated header-only accessor
+for the Git-tag-derived CFX project release version from the build. `cfx_abi_version()` returns the
+numeric binary-compatibility token used by `cfx_instance_create`, currently `0.1`; it is not a
+separate project release version.
 
 ## Compile the source into your executable
 
@@ -18,7 +21,10 @@ cp /path/to/cfx/c/src/cfx.c third_party/cfx/src/cfx.c
 From the consumer project root, compile and link the source directly with the application:
 
 ```sh
-cc -std=c17 -Ithird_party/cfx/include app.c third_party/cfx/src/cfx.c -o app
+CFX_VERSION=$(bash /path/to/cfx/tools/cfx-version.sh)
+cc -std=c17 -Ithird_party/cfx/include \
+  "-DCFX_VERSION_STRING=\"$CFX_VERSION\"" \
+  app.c third_party/cfx/src/cfx.c -o app
 ```
 
 This builds CFX into `app`; it does not produce a separate library file.
@@ -36,10 +42,10 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-c-static-install
 cmake --build build
 ```
 
-The consumer CMake project uses the C package and imported target:
+For the v0.2.0 release, the consumer CMake project can require the exact installed package version:
 
 ```cmake
-find_package(CFXC CONFIG REQUIRED)
+find_package(CFXC 0.2.0 EXACT CONFIG REQUIRED)
 target_link_libraries(app PRIVATE cfx::c)
 ```
 
@@ -60,8 +66,11 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-c-shared-install
 cmake --build build
 ```
 
-Use the same `find_package(CFXC CONFIG REQUIRED)` and `target_link_libraries(app PRIVATE cfx::c)`
-consumer configuration shown above. The executable links to the shared library; at runtime, the
+Use the same versioned `find_package(CFXC 0.2.0 EXACT CONFIG REQUIRED)` and
+`target_link_libraries(app PRIVATE cfx::c)` consumer configuration shown above. For a development
+build, omit the version argument; the imported target still carries its Git-derived development
+identifier. The executable
+links to the shared library; at runtime, the
 platform's dynamic loader must be able to find that library. For example, on Linux, add its install
 library directory to `LD_LIBRARY_PATH` when launching the app:
 
@@ -142,4 +151,6 @@ cleanup:
 
 The program prints `8080`. The values are borrowed from the document and must not outlive it.
 Release owned child handles before releasing their instance. The [C ABI specification](abi-specification.md)
-defines status, error, lifetime, and threading contracts.
+defines status, error, lifetime, and threading contracts. The approved CONF and INI specifications
+define closed syntax and semantics, and their release labels follow the CFX repository Git tag. The
+CFX package and `cfx_version_string()` use that same Git-tag-derived project release version.

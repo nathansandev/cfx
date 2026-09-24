@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(cfx_cpp VERSION 0.1.0 LANGUAGES CXX)
+project(cfx_cpp LANGUAGES CXX)
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -18,6 +20,7 @@ set_target_properties(cfx_cpp PROPERTIES
 )
 
 target_compile_features(cfx_cpp PUBLIC cxx_std_20)
+target_compile_definitions(cfx_cpp PUBLIC CFX_USE_GENERATED_VERSION=1)
 target_include_directories(cfx_cpp
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -46,9 +49,10 @@ configure_package_config_file(cmake/CFXCppConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfig.cmake
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXCpp
 )
-write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfigVersion.cmake
-  VERSION ${PROJECT_VERSION}
-  COMPATIBILITY SameMajorVersion
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPackageVersion.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfigVersion.cmake
+  @ONLY
 )
 install(FILES
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfig.cmake
@@ -61,6 +65,7 @@ if(CFX_BUILD_TESTS)
   add_executable(cfx_cpp_tests tests/unit_tests.cpp)
   target_link_libraries(cfx_cpp_tests PRIVATE cfx::cpp)
   target_compile_features(cfx_cpp_tests PRIVATE cxx_std_20)
+  target_compile_definitions(cfx_cpp_tests PRIVATE "CFX_EXPECT_VERSION=\"${CFX_VERSION}\"")
 
   add_executable(cfx_cpp_spec_tests tests/spec_tests.cpp)
   target_link_libraries(cfx_cpp_spec_tests PRIVATE cfx::cpp)

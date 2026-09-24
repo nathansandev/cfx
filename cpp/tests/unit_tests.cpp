@@ -1,5 +1,6 @@
 #include "cfx/encoder.hpp"
 #include "cfx/parser.hpp"
+#include "cfx/version.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -8,6 +9,7 @@
 using namespace cfx;
 
 int main() {
+  assert(cfx::version_string() == CFX_EXPECT_VERSION);
   options cfx_options;
   cfx_options.language = mode::cfx;
   auto parsed = parse_syntax("name = \"one\"\ncount = 9007199254740991\n", cfx_options);

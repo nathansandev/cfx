@@ -2,9 +2,10 @@
 title: "CFX Language Specification"
 status: Approved
 created: 2026-08-29
-last_updated: 2026-09-22
+last_updated: 2026-09-24
 author: cfx team
 language: CFX
+version: CFX repository Git tag
 ---
 
 # CFX Language Specification

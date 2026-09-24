@@ -22,6 +22,7 @@ static int contains(const uint8_t *data, uint64_t size, const char *needle) {
 int main(void) {
     cfx_instance_t *instance = NULL;
     assert(cfx_abi_version() == CFX_ABI_VERSION);
+    assert(strcmp(cfx_version_string(), CFX_EXPECT_VERSION) == 0);
     assert(cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL) ==
            CFX_STATUS_OK);
 
