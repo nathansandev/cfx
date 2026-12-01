@@ -51,7 +51,7 @@ target_link_libraries(app PRIVATE cfx::c)
 
 The installed package provides `cfx.h` and the static implementation library. The library kind is
 selected when CFX is configured, not by the consumer's `target_link_libraries` call. A complete
-consumer fixture is in [`examples/consumers/c/`](../examples/consumers/c/).
+consumer fixture is in [`c/examples/`](../c/examples/).
 
 ## Install and link a shared library with CMake
 
@@ -80,7 +80,7 @@ LD_LIBRARY_PATH=/tmp/cfx-c-shared-install/lib ./build/app
 
 This example assumes CMake's install library directory is `lib`; use the actual install library
 directory if it differs. On other platforms, use the equivalent dynamic-library search mechanism.
-The complete consumer fixture is in [`examples/consumers/c/`](../examples/consumers/c/).
+The complete consumer fixture is in [`c/examples/`](../c/examples/).
 
 ## Minimal API example
 

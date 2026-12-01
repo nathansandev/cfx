@@ -13,7 +13,7 @@ environment, interpolate values, execute code, or resolve secrets.
 ## Documentation
 
 - [C guide](docs/using-c.md) | [C++ guide](docs/using-cpp.md) | [Go guide](docs/using-go.md) | [Rust guide](docs/using-rust.md)
-- [Consumer examples](examples/consumers/): [C](examples/consumers/c/) | [C++](examples/consumers/cpp/) | [Go](examples/consumers/go/) | [Rust](examples/consumers/rust/)
+- [C example](c/examples/) | [C++ example](cpp/examples/) | [Go example](go/examples/) | [Rust example](rust/examples/)
 - [CONF specification](docs/conf-language-specification.md)
 - [INI specification](docs/ini-language-specification.md)
 - [CFX specification](docs/cfx-language-specification.md)

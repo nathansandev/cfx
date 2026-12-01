@@ -30,7 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Run `cargo run` in the consumer project; it prints the CFX version followed by `8080`. The maintained
-separate-project fixture is in [`examples/consumers/rust/`](../examples/consumers/rust/).
+separate-project fixture is in [`rust/examples/`](../rust/examples/).
 
 Memory parsing requires a concrete mode. `parse_file` can use `ModeAuto` to select a format from a
 `.conf`, `.ini`, or `.cfx` extension. `encode_document` emits canonical text, and `parse_syntax`

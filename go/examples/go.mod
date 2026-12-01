@@ -4,4 +4,4 @@ go 1.21
 
 require github.com/nathansandev/cfx v0.0.0
 
-replace github.com/nathansandev/cfx => ../../../
+replace github.com/nathansandev/cfx => ../..

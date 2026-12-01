@@ -54,7 +54,7 @@ target_link_libraries(app PRIVATE cfx::cpp)
 
 The exported target propagates its public include directory and C++20 requirement. The library
 kind is selected when CFX is configured, not by the consumer's `target_link_libraries` call. The
-complete consumer fixture is in [`examples/consumers/cpp/`](../examples/consumers/cpp/).
+complete consumer fixture is in [`cpp/examples/`](../cpp/examples/).
 
 ## Install and link a shared library with CMake
 
@@ -83,7 +83,7 @@ LD_LIBRARY_PATH=/tmp/cfx-cpp-shared-install/lib ./build/app
 
 This example assumes CMake's install library directory is `lib`; use the actual install library
 directory if it differs. On other platforms, use the equivalent dynamic-library search mechanism.
-The complete consumer fixture is in [`examples/consumers/cpp/`](../examples/consumers/cpp/).
+The complete consumer fixture is in [`cpp/examples/`](../cpp/examples/).
 
 ## Minimal API example
 

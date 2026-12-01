@@ -48,7 +48,7 @@ replace github.com/nathansandev/cfx => ../cfx
 ```
 
 The replacement path is relative to the consumer project and points to the CFX repository root.
-A maintained separate-project example is in [`examples/consumers/go/`](../examples/consumers/go/).
+A maintained separate-project example is in [`go/examples/`](../go/examples/).
 
 Byte and reader APIs require a concrete mode. `ParseFile` and `UnmarshalFile` can use `ModeAuto`
 to select from a `.conf`, `.ini`, or `.cfx` extension. `Marshal` emits canonical text, while

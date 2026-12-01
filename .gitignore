@@ -2,7 +2,7 @@ tmp/
 dev/
 build/
 rust/target/
-examples/consumers/rust/target/
+rust/examples/target/
 abi/version_generated.h
 cpp/include/cfx/version_generated.hpp
 rust/src/version_generated.rs
