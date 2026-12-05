@@ -86,6 +86,23 @@ func TestCSTTokensIncludeTriviaAndEOF(t *testing.T) {
 	}
 }
 
+func TestCSTDistinguishesHyphenPathComponentsFromNumericValues(t *testing.T) {
+	const source = "-1.-2.example = -3.25\n"
+	doc := mustParseCST(t, source, ModeCfx)
+	tokens := nonTriviaTokens(doc.Tokens())
+	wantText := []string{"-1", ".", "-2", ".", "example", "=", "-3.25", ""}
+	wantKinds := []CSTTokenKind{CSTTokenBareKey, CSTTokenPunctuation, CSTTokenBareKey,
+		CSTTokenPunctuation, CSTTokenBareKey, CSTTokenPunctuation, CSTTokenFloat, CSTTokenEOF}
+	if len(tokens) != len(wantText) {
+		t.Fatalf("tokens = %#v", tokens)
+	}
+	for i, tok := range tokens {
+		if tok.Text != wantText[i] || tok.Kind != wantKinds[i] || tok.Text != source[tok.Start:tok.End] {
+			t.Errorf("token %d = %#v; want %s %q", i, tok, wantKinds[i], wantText[i])
+		}
+	}
+}
+
 func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 	doc := mustParseCST(t, "root = { key = 1 }\n", ModeCfx)
 	root := doc.Root()

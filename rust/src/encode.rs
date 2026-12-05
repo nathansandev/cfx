@@ -45,31 +45,9 @@ pub fn position_at(source: &[u8], requested_offset: usize) -> Position {
             continue;
         }
 
-        match std::str::from_utf8(&source[position..offset]) {
-            Ok(text) => {
-                if let Some(character) = text.chars().next() {
-                    position += character.len_utf8();
-                    column += 1;
-                } else {
-                    position += 1;
-                    column += 1;
-                }
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                if valid != 0 {
-                    let text = &source[position..position + valid];
-                    column += std::str::from_utf8(text)
-                        .unwrap_or_default()
-                        .chars()
-                        .count();
-                    position += valid;
-                } else {
-                    position += 1;
-                    column += 1;
-                }
-            }
-        }
+        position += crate::parser::next_char(&source[..offset], position)
+            .map_or(1, |(_, width)| width);
+        column += 1;
     }
 
     Position::new(offset, line, column)
@@ -115,10 +93,7 @@ pub fn validate_line_endings(source: &[u8], filename: Option<&str>) -> Result<()
 
 pub fn encode_bytes(source: &[u8], limits: &NormalizedLimits) -> Result<Vec<u8>> {
     if source.len() as u64 > limits.output_bytes {
-        return Err(Box::new(Error::new(
-            ErrorKind::ResourceLimit,
-            format!("output-bytes limit of {} exceeded", limits.output_bytes),
-        )));
+        return Err(output_limit(limits.output_bytes));
     }
     Ok(source.to_vec())
 }
@@ -130,10 +105,7 @@ pub fn write_bytes<W: Write>(
     filename: Option<&str>,
 ) -> Result<()> {
     if source.len() as u64 > limits.output_bytes {
-        return Err(Box::new(Error::new(
-            ErrorKind::ResourceLimit,
-            format!("output-bytes limit of {} exceeded", limits.output_bytes),
-        )));
+        return Err(output_limit(limits.output_bytes));
     }
 
     if let Err(cause) = writer.write_all(source) {
@@ -163,42 +135,83 @@ fn encode_document_with_limits(
     document: &crate::Document,
     limits: &NormalizedLimits,
 ) -> Result<Vec<u8>> {
-    let output = match document.mode() {
-        Mode::ModeConf => encode_line_document(document.root_owned(), Mode::ModeConf)?,
-        Mode::ModeIni => encode_line_document(document.root_owned(), Mode::ModeIni)?,
-        Mode::ModeCfx => encode_cfx_document(
-            document.root_owned(),
-            document.assertions(),
-            document.open_tables(),
-            document.explicit_tables(),
-            limits,
-        )?,
+    let root = match document.root_owned() {
+        OwnedValue::Table(table) => table,
+        _ => return Err(unsupported("document root must be a table")),
+    };
+    let mut output = BoundedOutput::new(limits.output_bytes);
+    match document.mode() {
+        Mode::ModeConf | Mode::ModeIni => encode_line_document(root, document.mode(), &mut output)?,
+        Mode::ModeCfx => {
+            let mut context = CfxEmitContext {
+                open_tables: document.open_tables(),
+                explicit_tables: document.explicit_tables(),
+                assertions: document.assertions(),
+                used_assertions: std::collections::BTreeSet::new(),
+                output: &mut output,
+                limits,
+            };
+            emit_cfx_table(root, &[], &mut context, 0)?;
+            if context.used_assertions.len() != context.assertions.len() {
+                return Err(unsupported(
+                    "type assertion is not attached to an assignment",
+                ));
+            }
+        }
         Mode::ModeAuto => {
             return Err(Box::new(Error::new(
                 ErrorKind::InvalidMode,
                 "canonical encoding requires a concrete mode",
             )))
         }
-    };
-    if output.len() as u64 > limits.output_bytes {
-        return Err(Box::new(Error::new(
-            ErrorKind::ResourceLimit,
-            format!("output-bytes limit of {} exceeded", limits.output_bytes),
-        )));
     }
-    Ok(output)
+    output.separator("\n")?;
+    Ok(output.text.into_bytes())
+}
+
+struct BoundedOutput {
+    text: String,
+    limit: u64,
+}
+
+impl BoundedOutput {
+    fn new(limit: u64) -> Self {
+        Self {
+            text: String::new(),
+            limit,
+        }
+    }
+
+    fn push(&mut self, text: &str) -> Result<()> {
+        if text.len() as u64 > self.limit - self.text.len() as u64 {
+            return Err(output_limit(self.limit));
+        }
+        self.text.push_str(text);
+        Ok(())
+    }
+
+    fn separator(&mut self, separator: &str) -> Result<()> {
+        if !self.text.is_empty() {
+            self.push(separator)?;
+        }
+        Ok(())
+    }
+}
+
+fn output_limit(limit: u64) -> Box<Error> {
+    Box::new(Error::new(
+        ErrorKind::ResourceLimit,
+        format!("output-bytes limit of {limit} exceeded"),
+    ))
 }
 
 pub(crate) fn format_edit_value(mode: Mode, value: &OwnedValue) -> Result<String> {
     match mode {
-        Mode::ModeConf => match value {
-            OwnedValue::String(value) => format_conf_value(value),
-            _ => Err(unsupported("CONF assignments require strings")),
-        },
-        Mode::ModeIni => match value {
-            OwnedValue::String(value) => format_ini_value(value),
-            _ => Err(unsupported("INI assignments require strings")),
-        },
+        Mode::ModeConf | Mode::ModeIni => {
+            let mut output = BoundedOutput::new(u64::MAX);
+            write_line_value(value, mode, &mut output)?;
+            Ok(output.text)
+        }
         Mode::ModeCfx => format_cfx_value(value),
         Mode::ModeAuto => Err(Box::new(Error::new(
             ErrorKind::InvalidMode,
@@ -207,148 +220,96 @@ pub(crate) fn format_edit_value(mode: Mode, value: &OwnedValue) -> Result<String
     }
 }
 
-pub(crate) fn format_ini_quoted(value: &str) -> String {
-    format!("\"{}\"", escape_ini(value))
+pub(crate) fn format_ini_quoted(value: &str) -> Result<String> {
+    let mut output = BoundedOutput::new(u64::MAX);
+    write_quoted(value, QuoteStyle::Ini, &mut output)?;
+    Ok(output.text)
 }
 
-pub(crate) fn format_cfx_multiline_value(value: &str) -> String {
-    format!("\"\"\"{}\"\"\"", escape_cfx_multiline(value))
+pub(crate) fn format_cfx_multiline_value(value: &str) -> Result<String> {
+    let mut output = BoundedOutput::new(u64::MAX);
+    write_quoted(value, QuoteStyle::CfxMultiline, &mut output)?;
+    Ok(output.text)
 }
 
 pub(crate) fn format_cfx_key(key: &str) -> Result<String> {
-    if !key.is_empty()
-        && key.as_bytes()[0].is_ascii_alphabetic()
-        && key
-            .as_bytes()
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        || (!key.is_empty()
-            && matches!(key.as_bytes()[0], b'_' | b'-')
-            && key
-                .as_bytes()
+    let mut output = BoundedOutput::new(u64::MAX);
+    write_cfx_key(key, &mut output)?;
+    Ok(output.text)
+}
+
+fn write_cfx_key(key: &str, output: &mut BoundedOutput) -> Result<()> {
+    let bare = key.as_bytes().split_first().is_some_and(|(&first, rest)| {
+        (first.is_ascii_alphabetic() || matches!(first, b'_' | b'-'))
+            && rest
                 .iter()
-                .skip(1)
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
-    {
-        if key != "---" {
-            return Ok(key.to_owned());
-        }
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    });
+    if bare && key != "---" {
+        return output.push(key);
     }
-    if key.is_empty()
-        || key
-            .chars()
-            .any(|character| character == '\n' || character == '\r' || is_control(character))
-    {
+
+    if key.is_empty() || key.chars().any(is_control) {
         return Err(unsupported("key cannot be represented as a CFX key"));
     }
-    Ok(format!("\"{}\"", escape_cfx_basic(key)))
+    write_quoted(key, QuoteStyle::CfxBasic, output)
 }
 
-fn encode_line_document(root: &OwnedValue, mode: Mode) -> Result<Vec<u8>> {
-    let table = match root {
-        OwnedValue::Table(table) => table,
-        _ => return Err(unsupported("document root must be a table")),
-    };
-    let mut blocks = Vec::<String>::new();
-    let mut root_lines = Vec::new();
-    let mut sections = Vec::<(&String, &Table)>::new();
+fn encode_line_document(table: &Table, mode: Mode, output: &mut BoundedOutput) -> Result<()> {
+    // The table supplies sorted keys. Emit root assignments before sections.
     for (key, value) in table {
-        match value {
-            OwnedValue::Table(section) => sections.push((key, section)),
-            _ => {
-                let key = validate_line_key(key)?;
-                let text = match mode {
-                    Mode::ModeConf => match value {
-                        OwnedValue::String(value) => format_conf_value(value)?,
-                        _ => return Err(unsupported("CONF assignments require strings")),
-                    },
-                    Mode::ModeIni => match value {
-                        OwnedValue::String(value) => format_ini_value(value)?,
-                        _ => return Err(unsupported("INI assignments require strings")),
-                    },
-                    _ => return Err(unsupported("line-oriented mode is invalid")),
-                };
-                if text.is_empty() {
-                    root_lines.push(format!("{key} ="));
-                } else {
-                    root_lines.push(format!("{key} = {text}"));
+        if !matches!(value, OwnedValue::Table(_)) {
+            output.separator("\n")?;
+            write_line_assignment(key, value, mode, output)?;
+        }
+    }
+    for (key, value) in table {
+        if let OwnedValue::Table(section) = value {
+            output.separator("\n\n")?;
+            output.push("[")?;
+            output.push(validate_line_key(key)?)?;
+            output.push("]")?;
+            for (key, value) in section {
+                if matches!(value, OwnedValue::Table(_)) {
+                    return Err(unsupported(
+                        "line-oriented languages do not support nested sections",
+                    ));
                 }
+                output.push("\n")?;
+                write_line_assignment(key, value, mode, output)?;
             }
         }
     }
-    root_lines.sort_by(|left, right| line_key(left).cmp(line_key(right)));
-    if !root_lines.is_empty() {
-        blocks.push(root_lines.join("\n"));
-    }
-    sections.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    for (name, section) in sections {
-        let mut lines = vec![format!("[{}]", validate_line_key(name)?)];
-        for (key, value) in section {
-            if matches!(value, OwnedValue::Table(_)) {
-                return Err(unsupported(
-                    "line-oriented languages do not support nested sections",
-                ));
-            }
-            let key = validate_line_key(key)?;
-            let text = match mode {
-                Mode::ModeConf => match value {
-                    OwnedValue::String(value) => format_conf_value(value)?,
-                    _ => return Err(unsupported("CONF assignments require strings")),
-                },
-                Mode::ModeIni => match value {
-                    OwnedValue::String(value) => format_ini_value(value)?,
-                    _ => return Err(unsupported("INI assignments require strings")),
-                },
-                _ => return Err(unsupported("line-oriented mode is invalid")),
-            };
-            if text.is_empty() {
-                lines.push(format!("{key} ="));
-            } else {
-                lines.push(format!("{key} = {text}"));
-            }
-        }
-        blocks.push(lines.join("\n"));
-    }
-    if blocks.is_empty() {
-        Ok(Vec::new())
-    } else {
-        Ok(format!("{}\n", blocks.join("\n\n")).into_bytes())
-    }
+    Ok(())
 }
 
-fn encode_cfx_document(
-    root: &OwnedValue,
-    assertions: &std::collections::BTreeMap<String, String>,
-    open_tables: &std::collections::BTreeSet<Vec<String>>,
-    explicit_tables: &std::collections::BTreeSet<Vec<String>>,
-    limits: &NormalizedLimits,
-) -> Result<Vec<u8>> {
-    let table = match root {
-        OwnedValue::Table(table) => table,
-        _ => return Err(unsupported("document root must be a table")),
-    };
-    let mut blocks = Vec::new();
-    let mut used_assertions = std::collections::BTreeSet::new();
-    {
-        let mut context = CfxEmitContext {
-            open_tables,
-            explicit_tables,
-            assertions,
-            used_assertions: &mut used_assertions,
-            blocks: &mut blocks,
-            limits,
-        };
-        emit_cfx_table(table, &[], &mut context, 0)?;
+fn write_line_assignment(
+    key: &str,
+    value: &OwnedValue,
+    mode: Mode,
+    output: &mut BoundedOutput,
+) -> Result<()> {
+    output.push(validate_line_key(key)?)?;
+    output.push(" =")?;
+    if value.as_str() != Some("") {
+        output.push(" ")?;
+        write_line_value(value, mode, output)?;
     }
-    if used_assertions.len() != assertions.len() {
-        return Err(unsupported(
-            "type assertion is not attached to an assignment",
-        ));
-    }
-    if blocks.is_empty() {
-        Ok(Vec::new())
-    } else {
-        Ok(format!("{}\n", blocks.join("\n\n")).into_bytes())
+    Ok(())
+}
+
+fn write_line_value(value: &OwnedValue, mode: Mode, output: &mut BoundedOutput) -> Result<()> {
+    match mode {
+        Mode::ModeConf => match value {
+            OwnedValue::String(value) => output.push(validate_conf_value(value)?),
+            _ => Err(unsupported("CONF assignments require strings")),
+        },
+        Mode::ModeIni => match value {
+            OwnedValue::String(value) if ini_unquoted(value) => output.push(value),
+            OwnedValue::String(value) => write_quoted(value, QuoteStyle::Ini, output),
+            _ => Err(unsupported("INI assignments require strings")),
+        },
+        _ => Err(unsupported("line-oriented mode is invalid")),
     }
 }
 
@@ -356,8 +317,8 @@ struct CfxEmitContext<'a> {
     open_tables: &'a std::collections::BTreeSet<Vec<String>>,
     explicit_tables: &'a std::collections::BTreeSet<Vec<String>>,
     assertions: &'a std::collections::BTreeMap<String, String>,
-    used_assertions: &'a mut std::collections::BTreeSet<String>,
-    blocks: &'a mut Vec<String>,
+    used_assertions: std::collections::BTreeSet<String>,
+    output: &'a mut BoundedOutput,
     limits: &'a NormalizedLimits,
 }
 
@@ -367,15 +328,7 @@ fn emit_cfx_table(
     context: &mut CfxEmitContext<'_>,
     depth: u64,
 ) -> Result<()> {
-    if depth > MAX_SAFE_RECURSION_DEPTH {
-        return Err(Box::new(Error::new(
-            ErrorKind::ResourceLimit,
-            "nesting depth exceeds the safe recursion ceiling",
-        )));
-    }
-    context
-        .limits
-        .check(LimitDimension::NestingDepth, depth, 0, None)?;
+    check_depth(context.limits, depth)?;
     let mut direct = Vec::new();
     let mut children = Vec::new();
     let mut block_arrays = Vec::new();
@@ -394,27 +347,28 @@ fn emit_cfx_table(
     children.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
     block_arrays.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
 
+    let array_entry = is_array_entry_path(path);
     if !direct.is_empty() {
-        let mut lines = Vec::new();
-        for (key, value) in direct {
-            lines.push(format_cfx_assignment(key, value, path, context, depth)?);
+        // An entry's assignments follow its header or separator on the next line.
+        context.output.separator(if array_entry { "\n" } else { "\n\n" })?;
+        if !path.is_empty() && !array_entry {
+            write_header(path, false, context.output)?;
+            context.output.push("\n")?;
         }
-        if path.is_empty() || is_array_entry_path(path) {
-            context.blocks.push(lines.join("\n"));
-        } else {
-            let header = format_cfx_path(path)?;
-            let mut block = vec![format!("[{header}]")];
-            block.extend(lines);
-            context.blocks.push(block.join("\n"));
+        for (index, (key, value)) in direct.into_iter().enumerate() {
+            if index != 0 {
+                context.output.push("\n")?;
+            }
+            write_cfx_assignment(key, value, path, context, depth)?;
         }
     } else if !path.is_empty()
-        && !is_array_entry_path(path)
+        && !array_entry
         && context.explicit_tables.contains(path)
         && children.is_empty()
         && block_arrays.is_empty()
     {
-        let header = format_cfx_path(path)?;
-        context.blocks.push(format!("[{header}]"));
+        context.output.separator("\n\n")?;
+        write_header(path, false, context.output)?;
     }
 
     let mut sections = Vec::with_capacity(children.len() + block_arrays.len());
@@ -443,75 +397,16 @@ fn emit_cfx_table(
     Ok(())
 }
 
-fn emit_cfx_array_entry(
-    table: &Table,
-    path: &[String],
-    context: &mut CfxEmitContext<'_>,
-    depth: u64,
-) -> Result<()> {
-    context
-        .limits
-        .check(LimitDimension::NestingDepth, depth, 0, None)?;
-    let mut direct = Vec::new();
-    let mut children = Vec::new();
-    let mut block_arrays = Vec::new();
-    for (key, value) in table {
-        let mut child_path = path.to_vec();
-        child_path.push(key.clone());
-        if matches!(value, OwnedValue::Table(_)) && context.open_tables.contains(&child_path) {
-            children.push((key, value, child_path));
-        } else if should_emit_block_array(path, key, value, context.assertions) {
-            block_arrays.push((key, value));
-        } else {
-            direct.push((key, value));
-        }
-    }
-    direct.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    children.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    block_arrays.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    let mut direct_lines = Vec::new();
-    for (key, value) in direct {
-        direct_lines.push(format_cfx_assignment(key, value, path, context, depth)?);
-    }
-    if !direct_lines.is_empty() {
-        context.blocks.push(direct_lines.join("\n"));
-    }
-    let mut sections = Vec::with_capacity(children.len() + block_arrays.len());
-    sections.extend(
-        children
-            .into_iter()
-            .map(|(key, value, path)| (key, value, path, false)),
-    );
-    sections.extend(
-        block_arrays
-            .into_iter()
-            .map(|(key, value)| (key, value, Vec::new(), true)),
-    );
-    sections.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
-    for (key, value, child_path, is_block_array) in sections {
-        if is_block_array {
-            emit_cfx_block_array(path, key, value, context)?;
-            continue;
-        }
-        let child = match value {
-            OwnedValue::Table(child) => child,
-            _ => return Err(unsupported("invalid CFX table value")),
-        };
-        emit_cfx_table(child, &child_path, context, depth.saturating_add(1))?;
-    }
-    Ok(())
-}
-
-fn format_cfx_assignment(
+fn write_cfx_assignment(
     key: &str,
     value: &OwnedValue,
     path: &[String],
     context: &mut CfxEmitContext<'_>,
     depth: u64,
-) -> Result<String> {
+) -> Result<()> {
+    write_cfx_key(key, context.output)?;
     let mut value_path = path.to_vec();
     value_path.push(key.to_owned());
-    let mut lhs = format_cfx_key(key)?;
     let assertion_path = display_path(&value_path);
     if let Some(assertion) = context.assertions.get(&assertion_path) {
         if !known_assertion(assertion) {
@@ -521,13 +416,11 @@ fn format_cfx_assignment(
             return Err(unsupported("type assertion does not accept value"));
         }
         context.used_assertions.insert(assertion_path);
-        lhs.push(':');
-        lhs.push_str(&assertion.to_ascii_lowercase());
+        context.output.push(":")?;
+        context.output.push(&assertion.to_ascii_lowercase())?;
     }
-    Ok(format!(
-        "{lhs} = {}",
-        format_cfx_value_with_limits(value, context.limits, depth)?
-    ))
+    context.output.push(" = ")?;
+    write_cfx_value(value, context.limits, depth, context.output)
 }
 
 fn should_emit_block_array(
@@ -559,55 +452,42 @@ fn emit_cfx_block_array(
     let OwnedValue::Array(values) = value else {
         return Err(unsupported("array-section value is not an array"));
     };
-    if values.is_empty() || values.iter().any(|value| !matches!(value, OwnedValue::Table(_))) {
-        return Err(unsupported("array-section value is not an array of tables"));
-    }
     let mut array_path = path.to_vec();
     array_path.push(key.to_owned());
-    context
-        .limits
-        .check(LimitDimension::NestingDepth, array_path.len() as u64, 0, None)?;
+    let entry_depth = array_path.len() as u64 + 1;
+    check_depth(context.limits, entry_depth)?;
     context
         .limits
         .check(LimitDimension::ArrayElements, 0, values.len() as u64, None)?;
-    let header = format_cfx_path(&array_path)?;
-    let mut output = format!("[[{header}]]\n");
+    context.output.separator("\n\n")?;
+    write_header(&array_path, true, context.output)?;
     for (index, value) in values.iter().enumerate() {
         if index != 0 {
-            output.push_str("\n---\n");
+            context.output.push("\n\n---")?;
         }
         let entry = match value {
             OwnedValue::Table(table) => table,
             _ => return Err(unsupported("array-section entry is not a table")),
         };
         let entry_path = append_index(&array_path, index);
-        let before = context.blocks.len();
-        emit_cfx_array_entry(entry, &entry_path, context, entry_path.len() as u64)?;
-        let entry_blocks = context.blocks.split_off(before);
-        if !entry_blocks.is_empty() {
-            if output.ends_with('\n')
-                && entry_blocks
-                    .first()
-                    .is_some_and(|block| block.starts_with('['))
-            {
-                output.push('\n');
-            }
-            output.push_str(&entry_blocks.join("\n\n"));
-            if !output.ends_with('\n') {
-                output.push('\n');
-            }
-        }
+        emit_cfx_table(entry, &entry_path, context, entry_depth)?;
     }
-    context.blocks.push(output.trim_end_matches('\n').to_owned());
     Ok(())
 }
 
-fn format_cfx_path(path: &[String]) -> Result<String> {
-    path.iter()
+fn write_header(path: &[String], array: bool, output: &mut BoundedOutput) -> Result<()> {
+    output.push(if array { "[[" } else { "[" })?;
+    for (index, key) in path
+        .iter()
         .filter(|component| array_index_component(component).is_none())
-        .map(|key| format_cfx_key(key))
-        .collect::<Result<Vec<_>>>()
-        .map(|parts| parts.join("."))
+        .enumerate()
+    {
+        if index != 0 {
+            output.push(".")?;
+        }
+        write_cfx_key(key, output)?;
+    }
+    output.push(if array { "]]" } else { "]" })
 }
 
 fn is_array_entry_path(path: &[String]) -> bool {
@@ -620,21 +500,10 @@ fn append_index(path: &[String], index: usize) -> Vec<String> {
     output
 }
 
-fn format_conf_value(value: &str) -> Result<String> {
-    if value.is_empty() {
-        return Ok(String::new());
-    }
-    if value
-        .chars()
-        .any(|character| is_control(character) || character == '\n' || character == '\r')
-        || value
-            .as_bytes()
-            .first()
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-        || value
-            .as_bytes()
-            .last()
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+fn validate_conf_value(value: &str) -> Result<&str> {
+    if value.chars().any(is_control)
+        || value.as_bytes().first().copied().is_some_and(is_hspace)
+        || value.as_bytes().last().copied().is_some_and(is_hspace)
     {
         return Err(unsupported("CONF string is not canonically representable"));
     }
@@ -646,30 +515,20 @@ fn format_conf_value(value: &str) -> Result<String> {
     {
         return Err(unsupported("CONF string would create a comment"));
     }
-    Ok(value.to_owned())
+    Ok(value)
 }
 
-fn format_ini_value(value: &str) -> Result<String> {
-    if value.is_empty() {
-        return Ok(String::new());
-    }
-    let unquoted = !value
+fn ini_unquoted(value: &str) -> bool {
+    !value
         .as_bytes()
         .first()
         .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'"' | b'#' | b';'))
-        && !value
-            .as_bytes()
-            .last()
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        && !value.as_bytes().last().copied().is_some_and(is_hspace)
         && !value.chars().any(is_control)
         && !value
             .as_bytes()
             .windows(2)
-            .any(|window| is_hspace(window[0]) && matches!(window[1], b'#' | b';'));
-    if unquoted {
-        return Ok(value.to_owned());
-    }
-    Ok(format!("\"{}\"", escape_ini(value)))
+            .any(|window| is_hspace(window[0]) && matches!(window[1], b'#' | b';'))
 }
 
 fn format_cfx_value(value: &OwnedValue) -> Result<String> {
@@ -684,51 +543,69 @@ fn format_cfx_value(value: &OwnedValue) -> Result<String> {
         retained_comment_bytes: u64::MAX,
         output_bytes: u64::MAX,
     };
-    format_cfx_value_with_limits(value, &limits, 0)
+    let mut output = BoundedOutput::new(limits.output_bytes);
+    write_cfx_value(value, &limits, 0, &mut output)?;
+    Ok(output.text)
 }
 
-fn format_cfx_value_with_limits(
-    value: &OwnedValue,
-    limits: &NormalizedLimits,
-    depth: u64,
-) -> Result<String> {
+fn check_depth(limits: &NormalizedLimits, depth: u64) -> Result<()> {
     if depth > MAX_SAFE_RECURSION_DEPTH {
         return Err(Box::new(Error::new(
             ErrorKind::ResourceLimit,
             "nesting depth exceeds the safe recursion ceiling",
         )));
     }
-    limits.check(LimitDimension::NestingDepth, depth, 0, None)?;
+    limits.check(LimitDimension::NestingDepth, depth, 0, None)
+}
+
+fn write_cfx_value(
+    value: &OwnedValue,
+    limits: &NormalizedLimits,
+    depth: u64,
+    output: &mut BoundedOutput,
+) -> Result<()> {
     match value {
         OwnedValue::String(value) => {
-            if value.contains('\n') {
-                Ok(format!("\"\"\"{}\"\"\"", escape_cfx_multiline(value)))
+            let style = if value.contains('\n') {
+                QuoteStyle::CfxMultiline
             } else {
-                Ok(format!("\"{}\"", escape_cfx_basic(value)))
-            }
+                QuoteStyle::CfxBasic
+            };
+            write_quoted(value, style, output)
         }
-        OwnedValue::Integer(value) => Ok(value.to_string()),
-        OwnedValue::Float(value) => format_float(*value),
-        OwnedValue::Boolean(value) => Ok(value.to_string()),
-        OwnedValue::Null => Ok("null".to_owned()),
-        OwnedValue::Array(values) => values
-            .iter()
-            .map(|value| format_cfx_value_with_limits(value, limits, depth.saturating_add(1)))
-            .collect::<Result<Vec<_>>>()
-            .map(|values| format!("[{}]", values.join(", "))),
+        OwnedValue::Integer(value) => output.push(&value.to_string()),
+        OwnedValue::Float(value) => output.push(&format_float(*value)?),
+        OwnedValue::Boolean(value) => output.push(if *value { "true" } else { "false" }),
+        OwnedValue::Null => output.push("null"),
+        OwnedValue::Array(values) => {
+            let depth = depth + 1;
+            check_depth(limits, depth)?;
+            limits.check(LimitDimension::ArrayElements, 0, values.len() as u64, None)?;
+            output.push("[")?;
+            for (index, value) in values.iter().enumerate() {
+                if index != 0 {
+                    output.push(", ")?;
+                }
+                write_cfx_value(value, limits, depth, output)?;
+            }
+            output.push("]")
+        }
         OwnedValue::Table(table) => {
+            let depth = depth + 1;
+            check_depth(limits, depth)?;
             if table.is_empty() {
-                return Ok("{}".to_owned());
+                return output.push("{}");
             }
-            let mut parts = Vec::new();
-            for (key, value) in table {
-                parts.push(format!(
-                    "{} = {}",
-                    format_cfx_key(key)?,
-                    format_cfx_value_with_limits(value, limits, depth.saturating_add(1))?
-                ));
+            output.push("{ ")?;
+            for (index, (key, value)) in table.iter().enumerate() {
+                if index != 0 {
+                    output.push(", ")?;
+                }
+                write_cfx_key(key, output)?;
+                output.push(" = ")?;
+                write_cfx_value(value, limits, depth, output)?;
             }
-            Ok(format!("{{ {} }}", parts.join(", ")))
+            output.push(" }")
         }
     }
 }
@@ -801,62 +678,38 @@ fn format_float(value: f64) -> Result<String> {
     Ok(output)
 }
 
-fn escape_ini(value: &str) -> String {
-    let mut output = String::new();
-    for character in value.chars() {
-        match character {
-            '\\' => output.push_str("\\\\"),
-            '"' => output.push_str("\\\""),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            character if is_control(character) => {
-                output.push_str(&format!("\\u{:04X}", character as u32));
-            }
-            character => output.push(character),
-        }
-    }
-    output
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuoteStyle {
+    Ini,
+    CfxBasic,
+    CfxMultiline,
 }
 
-fn escape_cfx_basic(value: &str) -> String {
-    let mut output = String::new();
+fn write_quoted(value: &str, style: QuoteStyle, output: &mut BoundedOutput) -> Result<()> {
+    let delimiter = if style == QuoteStyle::CfxMultiline {
+        "\"\"\""
+    } else {
+        "\""
+    };
+    output.push(delimiter)?;
+    let mut bytes = [0; 4];
     for character in value.chars() {
         match character {
-            '\\' => output.push_str("\\\\"),
-            '"' => output.push_str("\\\""),
-            '\u{0008}' => output.push_str("\\b"),
-            '\u{000c}' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
+            '\\' => output.push("\\\\")?,
+            '"' => output.push("\\\"")?,
+            '\u{0008}' if style != QuoteStyle::Ini => output.push("\\b")?,
+            '\u{000c}' if style != QuoteStyle::Ini => output.push("\\f")?,
+            '\n' if style == QuoteStyle::CfxMultiline => output.push("\n")?,
+            '\n' => output.push("\\n")?,
+            '\r' => output.push("\\r")?,
+            '\t' => output.push("\\t")?,
             character if is_control(character) => {
-                output.push_str(&format!("\\u{:04X}", character as u32));
+                output.push(&format!("\\u{:04X}", character as u32))?;
             }
-            character => output.push(character),
+            character => output.push(character.encode_utf8(&mut bytes))?,
         }
     }
-    output
-}
-
-fn escape_cfx_multiline(value: &str) -> String {
-    let mut output = String::new();
-    for character in value.chars() {
-        match character {
-            '\\' => output.push_str("\\\\"),
-            '"' => output.push_str("\\\""),
-            '\u{0008}' => output.push_str("\\b"),
-            '\u{000c}' => output.push_str("\\f"),
-            '\n' => output.push('\n'),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            character if is_control(character) => {
-                output.push_str(&format!("\\u{:04X}", character as u32));
-            }
-            character => output.push(character),
-        }
-    }
-    output
+    output.push(delimiter)
 }
 
 fn validate_line_key(key: &str) -> Result<&str> {
@@ -872,10 +725,6 @@ fn validate_line_key(key: &str) -> Result<&str> {
         ));
     }
     Ok(key)
-}
-
-fn line_key(line: &str) -> &str {
-    line.split_once(" =").map_or(line, |(key, _)| key)
 }
 
 fn is_control(character: char) -> bool {

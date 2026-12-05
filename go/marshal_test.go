@@ -145,6 +145,43 @@ func TestMarshalCfxArrayEntryAssertionsUseIndexedPaths(t *testing.T) {
 	}
 }
 
+func TestMarshalCfxKeepsInlineTablesWhenPromotingArrayEntries(t *testing.T) {
+	const source = "items = [{ inner = { x = 1 } }]\n"
+	const want = "[[items]]\ninner = { x = 1 }\n"
+	opts := Options{Mode: ModeCfx}
+	doc, err := Parse(strings.NewReader(source), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Marshal(*doc, opts)
+	if err != nil || string(got) != want {
+		t.Fatalf("Marshal = %q, %v; want %q", got, err, want)
+	}
+	reparsed, err := Parse(bytes.NewReader(got), opts)
+	if err != nil || !doc.Equal(reparsed) {
+		t.Fatalf("canonical round trip = %#v, %v", reparsed, err)
+	}
+}
+
+func TestMarshalAcceptsOverlappingSliceViews(t *testing.T) {
+	host := []any{1, nil}
+	host[1] = host[:1]
+	semantic := []Value{Int{I: 1}, nil}
+	semantic[1] = Array{V: semantic[:1]}
+
+	for name, input := range map[string]any{
+		"host":     map[string]any{"items": host},
+		"semantic": Table{"items": Array{V: semantic}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Marshal(input, Options{Mode: ModeCfx})
+			if err != nil || string(got) != "items = [1, [1]]\n" {
+				t.Fatalf("Marshal = %q, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestMarshalFloatFormattingAndNonFiniteRejection(t *testing.T) {
 	cases := []struct {
 		value float64

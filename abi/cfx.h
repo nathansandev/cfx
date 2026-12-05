@@ -7,7 +7,7 @@
  * c/ is the sole provider; C++, Rust, and Go native parsers must not use
  * this ABI.  Secondary bindings consume only this header.  ABI changes require
  * a synchronized version, C implementation, bindings, and tests.  Normative
- * prose: docs/abi-specification.md.
+ * prose: docs/c-abi-specification.md.
  */
 
 #include <stdint.h>
@@ -24,7 +24,7 @@ extern "C" {
     (((major) << 16) | ((minor) & UINT32_C(0xffff)))
 #define CFX_ABI_VERSION CFX_ABI_VERSION_ENCODE(CFX_ABI_VERSION_MAJOR, CFX_ABI_VERSION_MINOR)
 
-#include "version.h"
+#include "cfx_version.h"
 
 /* All of these are fixed-width integer pseudo-enums, not C enum types. */
 typedef uint32_t cfx_status_t;

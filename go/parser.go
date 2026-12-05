@@ -84,13 +84,14 @@ type cfxParser struct {
 	d      *CST
 	tokens []CSTToken
 	index  int
+	// Ambiguous numeric tokens are split in key context. Keep the original
+	// stream for position scans and collect the resolved stream for CST users.
+	resolved []CSTToken
+	pending  []CSTToken
 
 	currentSection []string
 	openArrays     map[string]bool
 	arrayScope     *cfxArrayScope
-	// closed records semantic tables introduced by inline-table values.
-	// Tables introduced by sections and dotted assignments remain open.
-	closed map[string]bool
 }
 
 type cfxArrayScope struct {
@@ -114,7 +115,7 @@ type keyLocation struct {
 
 func (d *CST) parseCFX() error {
 	d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
-	p := &cfxParser{d: d, tokens: d.tokens, closed: make(map[string]bool), openArrays: make(map[string]bool)}
+	p := &cfxParser{d: d, tokens: d.tokens, openArrays: make(map[string]bool)}
 	if p.peek().Kind == CSTTokenBOM {
 		p.take()
 	}
@@ -122,6 +123,9 @@ func (d *CST) parseCFX() error {
 		p.skipFullTrivia(p.d.state.rootNode)
 		tok := p.peek()
 		if tok.Kind == CSTTokenEOF {
+			if p.resolved != nil {
+				d.tokens = append(p.resolved, tok)
+			}
 			return nil
 		}
 		var err error
@@ -156,11 +160,7 @@ func (d *CST) parseCFX() error {
 				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
 			}
 		case CSTTokenInteger, CSTTokenFloat:
-			if validBareKey(tok.Text) {
-				err = p.parseAssignment()
-			} else {
-				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
-			}
+			err = p.parseAssignment()
 		default:
 			err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a section or assignment")
 		}
@@ -171,6 +171,9 @@ func (d *CST) parseCFX() error {
 }
 
 func (p *cfxParser) peek() CSTToken {
+	if len(p.pending) != 0 {
+		return p.pending[0]
+	}
 	if p.index >= len(p.tokens) {
 		return CSTToken{Kind: CSTTokenEOF, Start: len(p.d.source), End: len(p.d.source),
 			Line: lineAt(p.d.source, len(p.d.source)), Column: columnAt(p.d.source, len(p.d.source))}
@@ -180,8 +183,13 @@ func (p *cfxParser) peek() CSTToken {
 
 func (p *cfxParser) take() CSTToken {
 	tok := p.peek()
-	if p.index < len(p.tokens) {
+	if len(p.pending) != 0 {
+		p.pending = p.pending[1:]
+	} else if p.index < len(p.tokens) {
 		p.index++
+	}
+	if p.resolved != nil {
+		p.resolved = append(p.resolved, tok)
 	}
 	return tok
 }
@@ -713,6 +721,7 @@ func looksLikeNumericCandidate(text string) bool {
 }
 
 func (p *cfxParser) parseKey(parent *nodeData) (parsedKey, error) {
+	p.splitNumericKeyPath()
 	tok := p.peek()
 	switch tok.Kind {
 	case CSTTokenBareKey, CSTTokenBoolean, CSTTokenNull:
@@ -764,6 +773,61 @@ func (p *cfxParser) parseKey(parent *nodeData) (parsedKey, error) {
 	default:
 		return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "expected a key")
 	}
+}
+
+// splitNumericKeyPath reclassifies a hyphen-start numeric token and its path
+// suffix when the grammar expects a key. Number scanning in value position
+// still consumes the full numeric candidate, including decimal points.
+func (p *cfxParser) splitNumericKeyPath() {
+	if len(p.pending) != 0 {
+		return
+	}
+	tok := p.peek()
+	if tok.Kind != CSTTokenFloat || !strings.HasPrefix(tok.Text, "-") {
+		return
+	}
+	source := p.d.source
+	keyEnd := scanCFXBareToken(source, tok.Start)
+	if keyEnd >= tok.End || source[keyEnd] != '.' {
+		return
+	}
+	end := keyEnd
+	for end < len(source) && (isBareChar(source[end]) || source[end] == '.') {
+		end++
+	}
+	next := p.index
+	for p.tokens[next].Start < end {
+		next++
+	}
+	if p.tokens[next-1].End != end {
+		return
+	}
+	if p.resolved == nil {
+		p.resolved = make([]CSTToken, p.index, len(p.tokens))
+		copy(p.resolved, p.tokens[:p.index])
+	}
+	for start := tok.Start; start < end; {
+		stop, kind := start+1, CSTTokenPunctuation
+		if source[start] != '.' {
+			stop = scanCFXBareToken(source, start)
+			kind = CSTTokenBareKey
+			if !isBareStart(source[start]) {
+				kind = CSTTokenInteger // A digit-start component remains invalid.
+			}
+		}
+		component := tokenAtPosition(source, kind, start, stop, tok.Line, tok.Column+start-tok.Start)
+		switch component.Text {
+		case "---":
+			component.Kind = CSTTokenPunctuation
+		case "true", "false":
+			component.Kind = CSTTokenBoolean
+		case "null":
+			component.Kind = CSTTokenNull
+		}
+		p.pending = append(p.pending, component)
+		start = stop
+	}
+	p.index = next
 }
 
 type valueParseError struct {
@@ -1029,9 +1093,6 @@ func (p *cfxParser) installAssignment(path []string, locations []keyLocation, va
 		return err
 	}
 	parent[leaf] = value
-	if _, isTable := value.(TableValue); isTable {
-		p.closed[pathKey(path)] = true
-	}
 	if err := p.registerNestedValues(path, value, valueNode); err != nil {
 		return err
 	}
@@ -1098,7 +1159,7 @@ func (p *cfxParser) ensureOpenTable(path []string, locations []keyLocation, offs
 				return nil, p.d.conflictError(ErrorCategoryScalarTableConflict, diagnosticOffset,
 					fmt.Sprintf("path component %q is not a table", part), prior)
 			}
-			if p.closed[pathKey(prefix)] {
+			if p.d.semantic.closedTables[pathKey(prefix)] {
 				prior := p.d.decls[pathKey(prefix)]
 				return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, diagnosticOffset,
 					fmt.Sprintf("path component %q targets a closed inline table", part), prior)
@@ -1170,9 +1231,6 @@ func (p *cfxParser) registerSyntheticTable(path []string, offset int, location k
 	}
 	p.d.decls[key] = &statement{path: append([]string(nil), path...), section: true,
 		keyStart: offset, keyEnd: keyEnd, sectionPath: append([]string(nil), path...)}
-	// The table was created by a path transition, not by an inline-table
-	// value, and is therefore explicitly open for later path extensions.
-	p.closed[key] = false
 }
 
 func (p *cfxParser) selectSection(path []string, locations []keyLocation, offset int) ([]string, bool, error) {
@@ -1183,7 +1241,7 @@ func (p *cfxParser) selectSection(path []string, locations []keyLocation, offset
 	if err != nil {
 		return nil, false, err
 	}
-	if p.closed[pathKey(selected)] {
+	if p.d.semantic.closedTables[pathKey(selected)] {
 		prior := p.d.decls[pathKey(selected)]
 		sectionOffset := pathStartOffset(path, locations, offset)
 		return nil, false, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, sectionOffset,
@@ -1208,7 +1266,7 @@ func (p *cfxParser) resolveSectionPath(path []string, locations []keyLocation, o
 		}
 		if tv, ok := value.(TableValue); ok {
 			prefix := append(append([]string(nil), selected...), part)
-			if p.closed[pathKey(prefix)] {
+			if p.d.semantic.closedTables[pathKey(prefix)] {
 				return nil, p.d.conflictError(ErrorCategoryDuplicateOrConflictingSection, diagnosticOffset,
 					fmt.Sprintf("path component %q targets a closed inline table", part), p.d.decls[pathKey(prefix)])
 			}
@@ -1336,6 +1394,12 @@ func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeD
 	}
 	switch v := value.(type) {
 	case TableValue:
+		if node.kind == CSTNodeInlineTable {
+			if p.d.semantic.closedTables == nil {
+				p.d.semantic.closedTables = make(map[string]bool)
+			}
+			p.d.semantic.closedTables[pathKey(path)] = true
+		}
 		for key, childValue := range v.T {
 			childPath := append(append([]string(nil), path...), key)
 			childNode := findChildValueNode(node, key)

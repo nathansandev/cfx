@@ -1,0 +1,7 @@
+table	/record	
+assertion	/record	table
+table	/inline	
+string	/inline/key	"value"
+table	/-1	
+table	/-1/child	
+integer	/-1/child/x	1

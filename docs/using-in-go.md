@@ -54,6 +54,47 @@ Byte and reader APIs require a concrete mode. `ParseFile` and `UnmarshalFile` ca
 to select from a `.conf`, `.ini`, or `.cfx` extension. `Marshal` emits canonical text, while
 `ParseCST` and CST transforms support lossless source edits.
 
+When canonicalizing parsed CFX, pass the full `*Document` to `Marshal` to keep type assertions
+and the distinction between inline tables and sections.
+
+## Edit a value without rewriting the file
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/nathansandev/cfx/go"
+)
+
+func main() {
+	source := []byte("[service]\nport  = 8080 # HTTP listener\n")
+	syntax, err := cfx.ParseCST(source, cfx.Options{Mode: cfx.ModeCfx})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := syntax.ReplaceScalar("service.port", int64(9000)); err != nil {
+		log.Fatal(err)
+	}
+	updated, err := syntax.Render()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(string(updated))
+}
+```
+
+The value changes and the spacing and comment are preserved.
+
+```cfx
+[service]
+port  = 9000 # HTTP listener
+```
+
+## Version metadata
+
 The root Git tag controls the Go module release version. To make a checkout-specific development
 build report the same version as C, C++, and Rust, generate the ignored module and use its build tag:
 
@@ -66,3 +107,17 @@ go test -tags cfx_version_generated ./go/...
 The generated module is not tracked. Without it, the package uses Go module metadata when available
 and otherwise reports the committed fallback `v0.0.0-dev`. The approved CONF and INI specifications
 define closed syntax and semantics, and their release labels follow the same repository tag.
+
+## Upgrading from v0.1.0
+
+- Change the import from `github.com/nathansandev/cfx` to `github.com/nathansandev/cfx/go`.
+  The module path used for `go get` remains `github.com/nathansandev/cfx`.
+- Use `ModeConf` in place of `ModeClassic` and `ModeCfx` in place of `ModeExtended`.
+  Use `ModeIni` for the new `.ini` grammar. Keep `ModeAuto` for filename-based APIs.
+- Recheck existing configuration files against the [CONF](conf-language-specification.md) and
+  [CFX](cfx-language-specification.md) specifications. For example, a CONF `#` embedded in a raw
+  value such as `a#b` stays in the value, and bare carriage returns are rejected. CFX adds quoted
+  keys, dotted assignments, and stricter number syntax.
+- Review callers using resource limits or structured errors. The current Go API exposes
+  configurable limits and stable error categories through `Options` and `Error`.
+- When constructing a `Document` directly, use named fields, such as `cfx.Document{Root: table}`.

@@ -6,21 +6,31 @@
  * public header. The parser owns its input, builds an independent semantic
  * tree, and retains the original source only for lossless documents. No other
  * language runtime is involved. Handle create/release pairs and borrowed-view
- * lifetimes are defined in docs/abi-specification.md.
+ * lifetimes are defined in docs/c-abi-specification.md.
  */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "cfx.h"
 
 #include <ctype.h>
 #include <errno.h>
+#include <fenv.h>
 #include <float.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <locale.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+_Static_assert(sizeof(double) == sizeof(uint64_t) && FLT_RADIX == 2 &&
+                   DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024,
+               "CFX requires an IEEE 754 binary64 double");
 
 #define CFX_MAGIC UINT64_C(0x43465848414e444c)
 typedef struct cfx_object cfx_object;
@@ -369,7 +379,68 @@ static cfx_status_t account_line_comment(parser *p, uint64_t start) {
     return p->document->layer==CFX_DOCUMENT_LAYER_LOSSLESS ? (limit_add(p,&p->comments,end-start,p->limits.retained_comment_bytes,start,&st)?CFX_STATUS_OK:st) : CFX_STATUS_OK;
 }
 static int numeric_candidate_char(uint8_t b) { return (b >= '0' && b <= '9') || b == '.' || b == 'e' || b == 'E' || b == '+' || b == '-'; }
-static int all_zero_number(const uint8_t *s, uint64_t n) { for (uint64_t i=0;i<n;i++) if (s[i] >= '1' && s[i] <= '9') return 0; return 1; }
+static int nonzero_significand(const char *text) {
+    for (; *text && *text != 'e' && *text != 'E'; ++text) {
+        if (*text >= '1' && *text <= '9') return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    fenv_t environment;
+#if defined(_WIN32)
+    _locale_t locale;
+#else
+    locale_t locale;
+    locale_t previous_locale;
+#endif
+} float_conversion;
+
+/* Decimal syntax and rounding are fixed by CFX. Limit the temporary settings
+ * to libc conversions so callers and allocator callbacks see their own state. */
+static void float_conversion_end(float_conversion *conversion) {
+#if defined(_WIN32)
+    if (conversion->locale) _free_locale(conversion->locale);
+#else
+    if (conversion->previous_locale) uselocale(conversion->previous_locale);
+    if (conversion->locale) freelocale(conversion->locale);
+#endif
+    fesetenv(&conversion->environment);
+}
+
+static int float_conversion_begin(float_conversion *conversion) {
+    if (feholdexcept(&conversion->environment) != 0) return 0;
+#if defined(_WIN32)
+    conversion->locale = _create_locale(LC_NUMERIC, "C");
+    const int have_locale = conversion->locale != NULL;
+#else
+    conversion->locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    conversion->previous_locale = conversion->locale ? uselocale(conversion->locale) : (locale_t)0;
+    const int have_locale = conversion->previous_locale != (locale_t)0;
+#endif
+    if (have_locale && fesetround(FE_TONEAREST) == 0) return 1;
+    float_conversion_end(conversion);
+    return 0;
+}
+
+static double float_conversion_parse(const float_conversion *conversion, const char *text, char **end) {
+#if defined(_WIN32)
+    return _strtod_l(text, end, conversion->locale);
+#else
+    (void)conversion;
+    return strtod(text, end);
+#endif
+}
+
+static int float_conversion_format(const float_conversion *conversion, char *text, size_t size,
+                                   int precision, double value) {
+#if defined(_WIN32)
+    return _snprintf_l(text, size, "%.*g", conversion->locale, precision, value);
+#else
+    (void)conversion;
+    return snprintf(text, size, "%.*g", precision, value);
+#endif
+}
 static int nonfinite_token(const uint8_t *s, uint64_t n) {
     return (n==3 && (!memcmp(s,"NaN",3)||!memcmp(s,"nan",3))) ||
            (n==3 && (!memcmp(s,"Inf",3)||!memcmp(s,"inf",3))) ||
@@ -389,11 +460,72 @@ static int valid_float(const uint8_t *s, uint64_t n) {
     uint64_t body_end=exp==UINT64_MAX?n:exp; uint64_t integer_end=dot==UINT64_MAX?body_end:dot; if(body_end<=begin||integer_end<=begin||(integer_end-begin>1&&s[begin]=='0'))return 0; if(dot!=UINT64_MAX&&dot+1>=body_end)return 0; if(exp!=UINT64_MAX){if(exp+1>=n)return 0;if((s[exp+1]=='+'||s[exp+1]=='-')&&exp+2>=n)return 0;} return dot!=UINT64_MAX||exp!=UINT64_MAX;
 }
 static cfx_status_t parse_number(parser *p, cfx_node **out) {
-    uint64_t start=p->p; while(p->p<p->n&&numeric_candidate_char(p->s[p->p]))p->p++; uint64_t n=p->p-start; if(!n)return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INVALID_NUMBER,"invalid number",start);
-     if(nonfinite_token(p->s+start,n))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_NONFINITE_FLOAT,"non-finite float",start);
-     if(memchr(p->s+start,'.',n)||memchr(p->s+start,'e',n)||memchr(p->s+start,'E',n)) { if(!valid_float(p->s+start,n))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INVALID_NUMBER,"invalid number",start); char tmp[256];if(n>=sizeof(tmp))return fail(p->instance,CFX_STATUS_UNSUPPORTED_REPRESENTATION,"float representation is too long",0,0,0,p->error);memcpy(tmp,p->s+start,(size_t)n);tmp[n]=0;errno=0;char *end=NULL;double value=strtod(tmp,&end);if(errno==ERANGE&&value==0.0&&!all_zero_number(p->s+start,n))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_FLOAT_UNDERFLOW,"float underflow",start);if(!end||*end||!isfinite(value))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_NONFINITE_FLOAT,"non-finite float",start);cfx_node *node=new_node(p->instance,CFX_VALUE_KIND_FLOAT);if(!node)return CFX_STATUS_OUT_OF_MEMORY;memcpy(&node->float_bits,&value,sizeof(value));*out=node; }
-    else { if(!valid_integer(p->s+start,n))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INVALID_NUMBER,"invalid number",start);char tmp[64];if(n>=sizeof(tmp))return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INTEGER_OVERFLOW,"integer overflow",start);memcpy(tmp,p->s+start,(size_t)n);tmp[n]=0;errno=0;char *end=NULL;int64_t value=strtoll(tmp,&end,10);if(errno==ERANGE||!end||*end)return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INTEGER_OVERFLOW,"integer overflow",start);cfx_node *node=new_node(p->instance,CFX_VALUE_KIND_INTEGER);if(!node)return CFX_STATUS_OUT_OF_MEMORY;node->integer=value;*out=node; }
-    cfx_status_t st=CFX_STATUS_OK;if(!limit_add(p,&p->total,1,p->limits.total_values,start,&st)){destroy_node(p->instance,*out);*out=NULL;return st;}return CFX_STATUS_OK;
+    const uint64_t start = p->p;
+    while (p->p < p->n && numeric_candidate_char(p->s[p->p])) ++p->p;
+    const uint64_t n = p->p - start;
+    if (!n) return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_NUMBER, "invalid number", start);
+    const uint8_t *number = p->s + start;
+    if (nonfinite_token(number, n)) {
+        return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_NONFINITE_FLOAT, "non-finite float", start);
+    }
+
+    if (memchr(number, '.', (size_t)n) || memchr(number, 'e', (size_t)n) || memchr(number, 'E', (size_t)n)) {
+        if (!valid_float(number, n)) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_NUMBER, "invalid number", start);
+        }
+        char text[256];
+        if (n >= sizeof(text)) {
+            return fail(p->instance, CFX_STATUS_UNSUPPORTED_REPRESENTATION,
+                        "float representation is too long", 0, 0, 0, p->error);
+        }
+        memcpy(text, number, (size_t)n);
+        text[n] = '\0';
+        float_conversion conversion;
+        if (!float_conversion_begin(&conversion)) {
+            return fail(p->instance, CFX_STATUS_UNSUPPORTED_REPRESENTATION,
+                        "could not configure float conversion", 0, 0, 0, p->error);
+        }
+        char *end = NULL;
+        const double value = float_conversion_parse(&conversion, text, &end);
+        float_conversion_end(&conversion);
+        if (end != text + n || !isfinite(value)) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_NONFINITE_FLOAT, "non-finite float", start);
+        }
+        if (value == 0.0 && nonzero_significand(text)) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_FLOAT_UNDERFLOW, "float underflow", start);
+        }
+        cfx_node *node = new_node(p->instance, CFX_VALUE_KIND_FLOAT);
+        if (!node) return CFX_STATUS_OUT_OF_MEMORY;
+        memcpy(&node->float_bits, &value, sizeof(value));
+        *out = node;
+    } else {
+        if (!valid_integer(number, n)) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_NUMBER, "invalid number", start);
+        }
+        char text[64];
+        if (n >= sizeof(text)) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INTEGER_OVERFLOW, "integer overflow", start);
+        }
+        memcpy(text, number, (size_t)n);
+        text[n] = '\0';
+        char *end = NULL;
+        errno = 0;
+        const int64_t value = strtoll(text, &end, 10);
+        if (errno == ERANGE || end != text + n) {
+            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INTEGER_OVERFLOW, "integer overflow", start);
+        }
+        cfx_node *node = new_node(p->instance, CFX_VALUE_KIND_INTEGER);
+        if (!node) return CFX_STATUS_OUT_OF_MEMORY;
+        node->integer = value;
+        *out = node;
+    }
+
+    cfx_status_t status = CFX_STATUS_OK;
+    if (!limit_add(p, &p->total, 1, p->limits.total_values, start, &status)) {
+        destroy_node(p->instance, *out);
+        *out = NULL;
+    }
+    return status;
 }
 static cfx_status_t parse_value(parser *p, cfx_node **out, uint64_t depth) {
     *out=NULL;if(depth>p->limits.nesting_depth)return parse_fail(p,CFX_STATUS_RESOURCE_LIMIT,CFX_ERROR_RESOURCE_LIMIT,"nesting depth exceeded",p->p);uint64_t start=p->p;
@@ -1318,7 +1450,87 @@ static int entry_compare(const void*x,const void*y){const cfx_entry*a=*(const cf
  static int sorted_entries(const cfx_node*n,cfx_entry***out,uint64_t*count){*count=n->entry_count;*out=NULL;if(!n->entry_count)return 1;uint64_t bytes;if(!mul_u64(n->entry_count,sizeof(cfx_entry*),&bytes))return 0;cfx_entry**a=(cfx_entry**)mem_alloc(n->instance,bytes);if(!a)return 0;for(uint64_t i=0;i<n->entry_count;i++)a[i]=&n->entries[i];qsort(a,(size_t)n->entry_count,sizeof(cfx_entry*),entry_compare);*out=a;return 1;}
 static int ini_raw(const uint8_t*s,uint64_t n){if(!n||s[0]=='"'||s[0]=='#'||s[0]==';')return 0;uint64_t used;uint32_t r;for(uint64_t i=0;i<n;){if(!utf8_decode(s+i,n-i,&used,&r))return 0;if(control_scalar(r)||r=='\n'||r=='\r'||((r=='#'||r==';')&&i>0&&(s[i-1]==' '||s[i-1]=='\t')))return 0;i+=used;}return s[n-1]!=' '&&s[n-1]!='\t';}
 static int conf_raw(const uint8_t*s,uint64_t n){if(!n||s[0]==' '||s[0]=='\t'||s[0]=='#')return 0;uint64_t used;uint32_t r;for(uint64_t i=0;i<n;){if(!utf8_decode(s+i,n-i,&used,&r))return 0;if(control_scalar(r)||r=='\n'||r=='\r'||(r=='#'&&i>0&&(s[i-1]==' '||s[i-1]=='\t')))return 0;i+=used;}return 1;}
-static int out_float(outbuf*o,uint64_t bits){double value;memcpy(&value,&bits,sizeof(value));if(!isfinite(value))return 0;if(value==0.0)return out_str(o,(bits>>63)?"-0.0":"0.0");int negative=signbit(value)!=0;if(negative)value=-value;uint64_t target_bits;memcpy(&target_bits,&value,sizeof(target_bits));char best[128]={0},candidate[128];size_t best_len=SIZE_MAX;for(int precision=1;precision<=17;precision++){int n=snprintf(candidate,sizeof(candidate),"%.*g",precision,value);if(n<=0||(size_t)n>=sizeof(candidate))continue;char*end=NULL;double parsed=strtod(candidate,&end);uint64_t parsed_bits;memcpy(&parsed_bits,&parsed,sizeof(parsed));if(end&&*end==0&&parsed_bits==target_bits){size_t len=(size_t)n;if(len<best_len){memcpy(best,candidate,len+1);best_len=len;}}}if(best_len==SIZE_MAX)return 0;char*ep=strchr(best,'e');if(!ep)ep=strchr(best,'E');int exponent=0;char mantissa[128];if(ep){*ep=0;exponent=(int)strtol(ep+1,NULL,10);}memcpy(mantissa,best,strlen(best)+1);char*dot=strchr(mantissa,'.');int integer_digits=dot?(int)(dot-mantissa):(int)strlen(mantissa);char digits[128];size_t di=0;for(size_t i=0;i<strlen(mantissa);i++)if(mantissa[i]!='.')digits[di++]=mantissa[i];while(di>1&&digits[di-1]=='0')di--;digits[di]=0;int decimal_position=integer_digits+exponent;int decimal_exponent=decimal_position-1;if(negative&&!out_ch(o,'-'))return 0;if(decimal_exponent>=-6&&decimal_exponent<=20){if(decimal_position<=0){if(!out_str(o,"0."))return 0;for(int i=0;i<-decimal_position;i++)if(!out_ch(o,'0'))return 0;if(!out_append(o,(const uint8_t*)digits,(uint64_t)di))return 0;}else if(decimal_position>=(int)di){if(!out_append(o,(const uint8_t*)digits,(uint64_t)di))return 0;for(int i=(int)di;i<decimal_position;i++)if(!out_ch(o,'0'))return 0;if(!out_ch(o,'.')||!out_ch(o,'0'))return 0;}else{if(!out_append(o,(const uint8_t*)digits,(uint64_t)decimal_position)||!out_ch(o,'.')||!out_append(o,(const uint8_t*)(digits+decimal_position),(uint64_t)(di-(size_t)decimal_position)))return 0;}return 1;}if(!out_ch(o,digits[0]))return 0;if(di>1&&!out_ch(o,'.'))return 0;if(di>1&&!out_append(o,(const uint8_t*)(digits+1),(uint64_t)(di-1)))return 0;if(!out_ch(o,'e'))return 0;char eb[32];snprintf(eb,sizeof(eb),"%d",decimal_exponent);return out_str(o,eb);}
+static int shortest_float_text(double value, char *best, size_t size) {
+    float_conversion conversion;
+    if (!float_conversion_begin(&conversion)) return 0;
+
+    uint64_t target_bits;
+    memcpy(&target_bits, &value, sizeof(target_bits));
+    size_t best_len = SIZE_MAX;
+    for (int precision = 1; precision <= DBL_DECIMAL_DIG; ++precision) {
+        char candidate[128];
+        const int length = float_conversion_format(&conversion, candidate, sizeof(candidate),
+                                                   precision, value);
+        if (length <= 0 || (size_t)length >= sizeof(candidate) || (size_t)length >= size) continue;
+        if ((size_t)length >= best_len) continue;
+        char *end = NULL;
+        const double parsed = float_conversion_parse(&conversion, candidate, &end);
+        uint64_t parsed_bits;
+        memcpy(&parsed_bits, &parsed, sizeof(parsed_bits));
+        if (end == candidate + length && parsed_bits == target_bits) {
+            best_len = (size_t)length;
+            memcpy(best, candidate, best_len + 1);
+        }
+    }
+    float_conversion_end(&conversion);
+    return best_len != SIZE_MAX;
+}
+
+static int out_float(outbuf *o, uint64_t bits) {
+    double value;
+    memcpy(&value, &bits, sizeof(value));
+    if (!isfinite(value)) return 0;
+    if (value == 0.0) return out_str(o, (bits >> 63) ? "-0.0" : "0.0");
+    const int negative = signbit(value) != 0;
+    if (negative) value = -value;
+
+    char text[128];
+    if (!shortest_float_text(value, text, sizeof(text))) return 0;
+    char *exponent_marker = strpbrk(text, "eE");
+    int exponent = 0;
+    if (exponent_marker) {
+        *exponent_marker = '\0';
+        exponent = (int)strtol(exponent_marker + 1, NULL, 10);
+    }
+    const char *dot = strchr(text, '.');
+    const int integer_digits = dot ? (int)(dot - text) : (int)strlen(text);
+    char digits[128];
+    size_t digit_count = 0;
+    for (const char *p = text; *p; ++p) {
+        if (*p != '.') digits[digit_count++] = *p;
+    }
+    while (digit_count > 1 && digits[digit_count - 1] == '0') --digit_count;
+
+    const int decimal_position = integer_digits + exponent;
+    const int decimal_exponent = decimal_position - 1;
+    if (negative && !out_ch(o, '-')) return 0;
+    if (decimal_exponent >= -6 && decimal_exponent <= 20) {
+        if (decimal_position <= 0) {
+            if (!out_str(o, "0.")) return 0;
+            for (int i = 0; i < -decimal_position; ++i) {
+                if (!out_ch(o, '0')) return 0;
+            }
+            return out_append(o, (const uint8_t *)digits, (uint64_t)digit_count);
+        }
+        if ((size_t)decimal_position >= digit_count) {
+            if (!out_append(o, (const uint8_t *)digits, (uint64_t)digit_count)) return 0;
+            for (size_t i = digit_count; i < (size_t)decimal_position; ++i) {
+                if (!out_ch(o, '0')) return 0;
+            }
+            return out_str(o, ".0");
+        }
+        return out_append(o, (const uint8_t *)digits, (uint64_t)decimal_position) &&
+               out_ch(o, '.') &&
+               out_append(o, (const uint8_t *)digits + decimal_position,
+                          (uint64_t)(digit_count - (size_t)decimal_position));
+    }
+    if (!out_ch(o, (uint8_t)digits[0])) return 0;
+    if (digit_count > 1 &&
+        (!out_ch(o, '.') || !out_append(o, (const uint8_t *)digits + 1, (uint64_t)(digit_count - 1)))) return 0;
+    char exponent_text[32];
+    snprintf(exponent_text, sizeof(exponent_text), "e%d", decimal_exponent);
+    return out_str(o, exponent_text);
+}
   static int node_to_text(outbuf*o,const cfx_node*n,cfx_mode_t mode,uint64_t depth){if(depth>o->limit)return 0;char num[128];switch(n->kind){case CFX_VALUE_KIND_STRING:if(n->string_size==0&&(mode==CFX_MODE_INI||mode==CFX_MODE_CONF))return 1;if(mode==CFX_MODE_INI&&ini_raw(n->string,n->string_size))return out_append(o,n->string,n->string_size);if(mode==CFX_MODE_CONF&&conf_raw(n->string,n->string_size))return out_append(o,n->string,n->string_size);return mode==CFX_MODE_INI?out_quoted(o,n->string,n->string_size,1,0):mode==CFX_MODE_CFX?out_quoted(o,n->string,n->string_size,0,n->string_size&&memchr(n->string,'\n',(size_t)n->string_size)!=NULL):0;case CFX_VALUE_KIND_INTEGER:snprintf(num,sizeof(num),"%" PRId64,n->integer);return out_str(o,num);case CFX_VALUE_KIND_FLOAT:return out_float(o,n->float_bits);case CFX_VALUE_KIND_BOOLEAN:return out_str(o,n->boolean?"true":"false");case CFX_VALUE_KIND_NULL:return out_str(o,"null");case CFX_VALUE_KIND_ARRAY:if(!out_ch(o,'['))return 0;for(uint64_t i=0;i<n->array.count;i++){if(i&&!out_str(o,", "))return 0;if(!node_to_text(o,n->array.items[i],mode,depth+1))return 0;}return out_ch(o,']');case CFX_VALUE_KIND_TABLE:{if(!out_ch(o,'{'))return 0;cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(n,&a,&count))return 0;if(count&&!out_ch(o,' ')){mem_free(o->instance,a);return 0;}for(uint64_t i=0;i<count;i++){if(i&&!out_str(o,", ")){mem_free(o->instance,a);return 0;}if(mode==CFX_MODE_CFX){if(cfx_bare_key(a[i]->key,a[i]->key_size)){if(!out_append(o,a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}}else if(!out_quoted(o,a[i]->key,a[i]->key_size,0,0)){mem_free(o->instance,a);return 0;}}else if(!out_append(o,a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}if(!out_str(o," = ")||!node_to_text(o,a[i]->value,mode,depth+1)){mem_free(o->instance,a);return 0;}}mem_free(o->instance,a);return count?out_str(o," }"):out_ch(o,'}');}default:return 0;}}
  static int canonical_line(outbuf*o,const cfx_node*root,cfx_mode_t mode){cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(root,&a,&count))return 0;int wrote=0;for(uint64_t i=0;i<count;i++)if(a[i]->value->kind!=CFX_VALUE_KIND_TABLE){if(wrote&&!out_ch(o,'\n')){mem_free(o->instance,a);return 0;}if(!bare_key(a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}const char*sep=(a[i]->value->kind==CFX_VALUE_KIND_STRING&&a[i]->value->string_size==0)?" =":" = ";if(!out_append(o,a[i]->key,a[i]->key_size)||!out_str(o,sep)||!node_to_text(o,a[i]->value,mode,0)){mem_free(o->instance,a);return 0;}wrote=1;}for(uint64_t i=0;i<count;i++)if(a[i]->value->kind==CFX_VALUE_KIND_TABLE){cfx_node*t=a[i]->value;if(t->closed)continue;if(wrote&&!out_str(o,"\n\n")){mem_free(o->instance,a);return 0;}if(!bare_key(a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}if(!out_ch(o,'[')||!out_append(o,a[i]->key,a[i]->key_size)||!out_str(o,"]")){mem_free(o->instance,a);return 0;}cfx_entry**b=NULL;uint64_t bc=0;if(!sorted_entries(t,&b,&bc)){mem_free(o->instance,a);return 0;}for(uint64_t j=0;j<bc;j++){if(!out_ch(o,'\n')||!bare_key(b[j]->key,b[j]->key_size)){mem_free(o->instance,b);mem_free(o->instance,a);return 0;}const char*s=(b[j]->value->kind==CFX_VALUE_KIND_STRING&&b[j]->value->string_size==0)?" =":" = ";if(!out_append(o,b[j]->key,b[j]->key_size)||!out_str(o,s)||!node_to_text(o,b[j]->value,mode,0)){mem_free(o->instance,b);mem_free(o->instance,a);return 0;}}mem_free(o->instance,b);wrote=1;}mem_free(o->instance,a);return wrote?out_ch(o,'\n'):1;}
   static int canonical_cfx_table_legacy(outbuf*o,const cfx_node*root,uint8_t **path,uint64_t *sizes,uint64_t depth){cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(root,&a,&count))return 0;int wrote=0;for(uint64_t i=0;i<count;i++)if(a[i]->value->kind!=CFX_VALUE_KIND_TABLE||a[i]->value->closed){if(depth&&wrote==0){if(!out_ch(o,'['))goto bad;for(uint64_t k=0;k<depth;k++){if(k&&!out_ch(o,'.'))goto bad;if(bare_key(path[k],sizes[k])){if(!out_append(o,path[k],sizes[k]))goto bad;}else if(!out_quoted(o,path[k],sizes[k],0,0))goto bad;}if(!out_ch(o,']'))goto bad;}if(wrote||depth){if(!out_ch(o,'\n'))goto bad;}if(!bare_key(a[i]->key,a[i]->key_size)){if(!out_quoted(o,a[i]->key,a[i]->key_size,0,0))goto bad;}else if(!out_append(o,a[i]->key,a[i]->key_size))goto bad;if(a[i]->value->has_assertion){if(!out_ch(o,':')||!out_append(o,a[i]->value->assertion,a[i]->value->assertion_size))goto bad;}if(!out_str(o," = ")||!node_to_text(o,a[i]->value,CFX_MODE_CFX,depth))goto bad;wrote=1;}

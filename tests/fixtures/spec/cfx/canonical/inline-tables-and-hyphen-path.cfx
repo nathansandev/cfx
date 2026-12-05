@@ -1,0 +1,4 @@
+record : TABLE = {}
+inline = { key = "value" }
+["-1".child]
+x = 1

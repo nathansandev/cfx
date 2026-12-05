@@ -1,0 +1,5 @@
+inline = { key = "value" }
+record:table = {}
+
+[-1.child]
+x = 1

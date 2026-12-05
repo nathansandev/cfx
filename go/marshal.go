@@ -122,7 +122,8 @@ func (s *marshalState) writeByte(c byte) error {
 
 // Marshal serializes v into canonical configuration text. The target v must
 // be a struct, map, Document, or pointer to one of those; values from a
-// parsed Document (such as doc.Root) are accepted as-is. opts.Mode selects
+// parsed Document (such as doc.Root) are accepted as-is. Pass the Document
+// itself to retain type assertions and inline-table placement. opts.Mode selects
 // CONF, INI, or CFX. ModeAuto is rejected because a byte slice has no
 // filename. Output is deterministic: keys are emitted in sorted order.
 //
@@ -139,11 +140,11 @@ func Marshal(v any, opts Options) ([]byte, error) {
 		return nil, err
 	}
 	state := newMarshalState(limits)
-	root, assertions, err := marshalInput(v, state)
+	document, err := marshalInput(v, state)
 	if err != nil {
 		return nil, err
 	}
-	if err := marshalCanonical(root, assertions, opts.Mode, state); err != nil {
+	if err := marshalCanonical(document, opts.Mode, state); err != nil {
 		return nil, err
 	}
 	if state.buf == nil {
@@ -198,8 +199,9 @@ func validateMarshalMode(mode Mode) error {
 // converted or emitted. Tracking only the active recursion path permits
 // shared values while rejecting cycles.
 type marshalVisitKey struct {
-	kind reflect.Kind
-	ptr  uintptr
+	typ    reflect.Type
+	ptr    uintptr
+	length int // A shorter slice can share a start address without being cyclic.
 }
 
 type marshalReflectState struct {
@@ -207,11 +209,14 @@ type marshalReflectState struct {
 	active map[marshalVisitKey]struct{}
 }
 
-func enterMarshalVisit(active map[marshalVisitKey]struct{}, kind reflect.Kind, ptr uintptr) (func(), error) {
-	if ptr == 0 {
+func enterMarshalVisit(active map[marshalVisitKey]struct{}, value reflect.Value) (func(), error) {
+	key := marshalVisitKey{typ: value.Type(), ptr: value.Pointer()}
+	if key.ptr == 0 {
 		return func() {}, nil
 	}
-	key := marshalVisitKey{kind: kind, ptr: ptr}
+	if value.Kind() == reflect.Slice {
+		key.length = value.Len()
+	}
 	if _, exists := active[key]; exists {
 		return nil, marshalUnsupported("cyclic value cannot be represented")
 	}
@@ -219,61 +224,55 @@ func enterMarshalVisit(active map[marshalVisitKey]struct{}, kind reflect.Kind, p
 	return func() { delete(active, key) }, nil
 }
 
-func marshalInput(v any, state *marshalState) (Table, map[string]string, error) {
+func marshalInput(v any, state *marshalState) (*Document, error) {
 	switch value := v.(type) {
 	case Document:
-		return value.Root, copyAssertions(value.Assertions), nil
+		return &value, nil
 	case *Document:
 		if value == nil {
-			return nil, nil, marshalUnsupported("top-level value must be a struct, map, or Document")
+			return nil, marshalUnsupported("top-level value must be a struct, map, or Document")
 		}
-		return value.Root, copyAssertions(value.Assertions), nil
+		return value, nil
 	}
 
 	reflectState := &marshalReflectState{
 		limits: state.limits,
 		active: make(map[marshalVisitKey]struct{}),
 	}
-	value, err := marshalReflectValue(reflect.ValueOf(v), reflectState, 0)
+	value, err := marshalReflectValue(reflect.ValueOf(v), reflectState, -1)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	table, ok, err := marshalTable(value)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !ok {
-		return nil, nil, marshalUnsupported("top-level value must be a struct, map, or Document")
+		return nil, marshalUnsupported("top-level value must be a struct, map, or Document")
 	}
-	return table, nil, nil
-}
-
-func copyAssertions(src map[string]string) map[string]string {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]string, len(src))
-	for path, assertion := range src {
-		dst[path] = assertion
-	}
-	return dst
+	return &Document{Root: table}, nil
 }
 
 // marshalReflectValue converts a reflected Go value into the root Value
 // model. Root Value implementations pass through unchanged, while ordinary
 // Go values are converted recursively. Nesting is checked here to bound
-// conversion recursion; remaining dimensions are enforced during canonical
-// emission so all inputs share the same accounting path.
+// conversion recursion. Depth is the enclosing container's depth and grows
+// only when a container is reached after visiting its wrappers. Remaining
+// dimensions are enforced during canonical emission.
 func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int) (Value, error) {
-	if err := checkReflectNesting(state.limits, depth); err != nil {
-		return nil, err
-	}
 	if !rv.IsValid() {
 		return Null{}, nil
 	}
 	if rv.CanInterface() {
 		if value, ok := rv.Interface().(Value); ok {
 			return value, nil
+		}
+	}
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.Struct:
+		depth++
+		if err := checkReflectNesting(state.limits, depth); err != nil {
+			return nil, err
 		}
 	}
 
@@ -283,7 +282,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 			return Null{}, nil
 		}
 		if rv.Kind() == reflect.Ptr {
-			leave, err := enterMarshalVisit(state.active, rv.Kind(), rv.Pointer())
+			leave, err := enterMarshalVisit(state.active, rv)
 			if err != nil {
 				return nil, err
 			}
@@ -319,7 +318,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		var leave func()
 		if rv.Kind() == reflect.Slice && n > 0 {
 			var err error
-			leave, err = enterMarshalVisit(state.active, rv.Kind(), rv.Pointer())
+			leave, err = enterMarshalVisit(state.active, rv)
 			if err != nil {
 				return nil, err
 			}
@@ -327,7 +326,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		}
 		values := make([]Value, 0, n)
 		for i := 0; i < n; i++ {
-			value, err := marshalReflectValue(rv.Index(i), state, reflectValueDepth(rv.Index(i), depth))
+			value, err := marshalReflectValue(rv.Index(i), state, depth)
 			if err != nil {
 				return nil, err
 			}
@@ -348,7 +347,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		if rv.IsNil() {
 			return TableValue{T: make(Table)}, nil
 		}
-		leave, err := enterMarshalVisit(state.active, rv.Kind(), rv.Pointer())
+		leave, err := enterMarshalVisit(state.active, rv)
 		if err != nil {
 			return nil, err
 		}
@@ -356,7 +355,7 @@ func marshalReflectValue(rv reflect.Value, state *marshalReflectState, depth int
 		table := make(Table, rv.Len())
 		iter := rv.MapRange()
 		for iter.Next() {
-			value, err := marshalReflectValue(iter.Value(), state, reflectValueDepth(iter.Value(), depth))
+			value, err := marshalReflectValue(iter.Value(), state, depth)
 			if err != nil {
 				return nil, err
 			}
@@ -388,34 +387,6 @@ func checkReflectNesting(lim limits, depth int) error {
 	return nil
 }
 
-func reflectValueDepth(rv reflect.Value, depth int) int {
-	for rv.IsValid() && (rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface) {
-		if rv.IsNil() {
-			return depth
-		}
-		rv = rv.Elem()
-	}
-	if !rv.IsValid() {
-		return depth
-	}
-	if rv.CanInterface() {
-		if value, ok := rv.Interface().(Value); ok {
-			switch value.(type) {
-			case Array, TableValue:
-				return depth + 1
-			default:
-				return depth
-			}
-		}
-	}
-	switch rv.Kind() {
-	case reflect.Slice, reflect.Array, reflect.Map, reflect.Struct:
-		return depth + 1
-	default:
-		return depth
-	}
-}
-
 // marshalStructToTable maps exported struct fields to table keys. Fields are
 // matched by cfx:"key" first, then by lowercased field name.
 func marshalStructToTable(rv reflect.Value, state *marshalReflectState, depth int) (Value, error) {
@@ -436,7 +407,7 @@ func marshalStructToTable(rv reflect.Value, state *marshalReflectState, depth in
 				Message:  fmt.Sprintf("struct field collision for key %q", key),
 			}
 		}
-		value, err := marshalReflectValue(rv.Field(i), state, reflectValueDepth(rv.Field(i), depth))
+		value, err := marshalReflectValue(rv.Field(i), state, depth)
 		if err != nil {
 			return nil, err
 		}
@@ -481,10 +452,9 @@ func normalizeMarshalValue(value Value) (Value, error) {
 	return normalized, nil
 }
 
-// marshalTableEntries separates direct scalar values from child tables while
-// preserving the root Value model. Keys are sorted by their decoded bytes by
-// the callers after the mode-specific key rules have been checked.
-func marshalTableEntries(tbl Table) (
+// marshalTableEntries sorts direct assignments and child tables by key.
+// CFX passes an inline predicate to retain table-valued assignments.
+func marshalTableEntries(tbl Table, path []string, document *Document) (
 	[]string,
 	[]string,
 	map[string]Value,
@@ -500,7 +470,7 @@ func marshalTableEntries(tbl Table) (
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
-		if table, ok := value.(TableValue); ok {
+		if table, ok := value.(TableValue); ok && !marshalInlineTable(document, path, key) {
 			tableKeys = append(tableKeys, key)
 			tables[key] = table.T
 			continue
@@ -511,6 +481,23 @@ func marshalTableEntries(tbl Table) (
 	sort.Strings(scalarKeys)
 	sort.Strings(tableKeys)
 	return scalarKeys, tableKeys, scalars, tables, nil
+}
+
+func marshalInlineTable(document *Document, path []string, key string) bool {
+	if document == nil || (len(document.closedTables) == 0 && len(document.Assertions) == 0) {
+		return false
+	}
+	fullPath := append(path, key)
+	if len(document.closedTables) != 0 && document.closedTables[pathKey(fullPath)] {
+		return true
+	}
+	// A section header cannot carry an assertion. This also supports a
+	// manually constructed Document whose asserted table has no provenance.
+	if len(document.Assertions) == 0 {
+		return false
+	}
+	_, asserted := document.Assertions[displayPath(fullPath)]
+	return asserted
 }
 
 func sortedMarshalKeys(tbl Table) []string {
@@ -527,20 +514,20 @@ func marshalUnsupported(message string) *Error {
 }
 
 // marshalCanonical is the single language dispatch for semantic encoding.
-func marshalCanonical(root Table, assertions map[string]string, mode Mode, state *marshalState) error {
+func marshalCanonical(document *Document, mode Mode, state *marshalState) error {
 	switch mode {
 	case ModeConf:
-		if len(assertions) != 0 {
+		if len(document.Assertions) != 0 {
 			return marshalUnsupported("CONF cannot represent CFX type assertions")
 		}
-		return marshalCONF(root, state)
+		return marshalCONF(document.Root, state)
 	case ModeIni:
-		if len(assertions) != 0 {
+		if len(document.Assertions) != 0 {
 			return marshalUnsupported("INI cannot represent CFX type assertions")
 		}
-		return marshalINI(root, state)
+		return marshalINI(document.Root, state)
 	case ModeCfx:
-		return marshalCFX(root, assertions, state)
+		return marshalCFX(document, state)
 	default:
 		return &Error{
 			Category: ErrorCategoryInvalidMode,
@@ -580,7 +567,7 @@ func marshalLineDocument(
 		blocks = append(blocks, block{lines: rootLines})
 	}
 
-	_, sectionKeys, _, sections, err := marshalTableEntries(root)
+	_, sectionKeys, _, sections, err := marshalTableEntries(root, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -639,7 +626,7 @@ func marshalLineBlockLines(
 	language string,
 	state *marshalState,
 ) ([]string, error) {
-	scalarKeys, tableKeys, scalars, _, err := marshalTableEntries(tbl)
+	scalarKeys, tableKeys, scalars, _, err := marshalTableEntries(tbl, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -798,23 +785,23 @@ func quoteCanonicalINI(s string) string {
 }
 
 type cfxMarshalWriter struct {
-	state      *marshalState
-	assertions map[string]string
-	used       map[string]bool
-	active     map[marshalVisitKey]struct{}
+	state    *marshalState
+	document *Document
+	used     map[string]bool
+	active   map[marshalVisitKey]struct{}
 }
 
-func marshalCFX(root Table, assertions map[string]string, state *marshalState) error {
+func marshalCFX(document *Document, state *marshalState) error {
 	writer := &cfxMarshalWriter{
-		state:      state,
-		assertions: assertions,
-		used:       make(map[string]bool),
-		active:     make(map[marshalVisitKey]struct{}),
+		state:    state,
+		document: document,
+		used:     make(map[string]bool),
+		active:   make(map[marshalVisitKey]struct{}),
 	}
-	if err := writer.emitTable(root, nil); err != nil {
+	if err := writer.emitTable(document.Root, nil); err != nil {
 		return err
 	}
-	for path := range assertions {
+	for path := range document.Assertions {
 		if !writer.used[path] {
 			return marshalUnsupported(
 				fmt.Sprintf("type assertion %q is not attached to an assignment", path),
@@ -828,21 +815,17 @@ func (w *cfxMarshalWriter) emitTable(tbl Table, path []string) error {
 	if err := w.state.checkNesting(len(path)); err != nil {
 		return err
 	}
-	leave, err := enterMarshalVisit(
-		w.active,
-		reflect.Map,
-		reflect.ValueOf(tbl).Pointer(),
-	)
+	leave, err := enterMarshalVisit(w.active, reflect.ValueOf(tbl))
 	if err != nil {
 		return err
 	}
 	defer leave()
 
-	scalarKeys, tableKeys, scalars, tables, err := marshalTableEntries(tbl)
+	scalarKeys, tableKeys, scalars, tables, err := marshalTableEntries(tbl, path, w.document)
 	if err != nil {
 		return err
 	}
-	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.assertions)
+	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.document.Assertions)
 	sectionKeys, blockArrays := mergeSectionKeys(blockArrayKeys, tableKeys)
 	if len(path) == 0 {
 		if len(directKeys) > 0 {
@@ -982,11 +965,7 @@ func (w *cfxMarshalWriter) emitBlockArray(path []string, key string, value Value
 }
 
 func (w *cfxMarshalWriter) emitArraySection(arrayPath []string, array Array) error {
-	leave, err := enterMarshalVisit(
-		w.active,
-		reflect.Slice,
-		reflect.ValueOf(array.V).Pointer(),
-	)
+	leave, err := enterMarshalVisit(w.active, reflect.ValueOf(array.V))
 	if err != nil {
 		return err
 	}
@@ -1037,20 +1016,16 @@ func (w *cfxMarshalWriter) emitArrayEntry(tbl Table, path []string) error {
 	if err := w.state.checkNesting(len(path)); err != nil {
 		return err
 	}
-	leave, err := enterMarshalVisit(
-		w.active,
-		reflect.Map,
-		reflect.ValueOf(tbl).Pointer(),
-	)
+	leave, err := enterMarshalVisit(w.active, reflect.ValueOf(tbl))
 	if err != nil {
 		return err
 	}
 	defer leave()
-	scalarKeys, tableKeys, scalars, tables, err := marshalTableEntries(tbl)
+	scalarKeys, tableKeys, scalars, tables, err := marshalTableEntries(tbl, path, w.document)
 	if err != nil {
 		return err
 	}
-	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.assertions)
+	directKeys, blockArrayKeys := splitBlockArrayKeys(scalarKeys, scalars, path, w.document.Assertions)
 	sectionKeys, blockArrays := mergeSectionKeys(blockArrayKeys, tableKeys)
 	for _, key := range directKeys {
 		if err := w.writeAssignment(path, key, scalars[key]); err != nil {
@@ -1161,7 +1136,7 @@ func (w *cfxMarshalWriter) writeAssignment(path []string, key string, value Valu
 }
 
 func (w *cfxMarshalWriter) takeAssertion(path string, value Value) (string, error) {
-	name, ok := w.assertions[path]
+	name, ok := w.document.Assertions[path]
 	if !ok {
 		return "", nil
 	}
@@ -1246,11 +1221,7 @@ func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
 			return "", err
 		}
 		if len(v.V) > 0 {
-			leave, err := enterMarshalVisit(
-				w.active,
-				reflect.Slice,
-				reflect.ValueOf(v.V).Pointer(),
-			)
+			leave, err := enterMarshalVisit(w.active, reflect.ValueOf(v.V))
 			if err != nil {
 				return "", err
 			}
@@ -1276,11 +1247,7 @@ func (w *cfxMarshalWriter) formatValue(value Value, depth int) (string, error) {
 		if len(v.T) == 0 {
 			return "{}", nil
 		}
-		leave, err := enterMarshalVisit(
-			w.active,
-			reflect.Map,
-			reflect.ValueOf(v.T).Pointer(),
-		)
+		leave, err := enterMarshalVisit(w.active, reflect.ValueOf(v.T))
 		if err != nil {
 			return "", err
 		}

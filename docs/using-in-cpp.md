@@ -44,8 +44,8 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-cpp-static-install
 cmake --build build
 ```
 
-For the v0.2.0 release, use the exact installed package version and imported target in the consumer's
-`CMakeLists.txt`:
+Build CFX from the `v0.2.0` tag or [stamp the source archive](versioning.md#source-archives)
+to use the exact package version in the consumer's `CMakeLists.txt`.
 
 ```cmake
 find_package(CFXCpp 0.2.0 EXACT CONFIG REQUIRED)

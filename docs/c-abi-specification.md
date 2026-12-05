@@ -10,8 +10,8 @@ header-only exception: it returns a NUL-terminated compile-time string.
 
 | Role | Owner |
 |---|---|
-| Public header | `abi/cfx.h` only; bindings and C consumers include this header alone |
-| Normative prose | this document (`docs/abi-specification.md`) |
+| Public header | `abi/cfx.h`; it includes `abi/cfx_version.h` for the compile-time release version |
+| Normative prose | this document (`docs/c-abi-specification.md`) |
 | Implementation / sole provider | independent C library in `c/` (`c/src/cfx.c`, `c/CMakeLists.txt`) |
 | Non-consumers | C++, Rust, and Go **native** parsers must not call or link this ABI |
 | Future bindings | secondary-language wrappers consume this ABI only; they must not re-parse grammar |
@@ -27,10 +27,10 @@ not a separate CFX project release version. `cfx_instance_create` continues to r
 match with this token.
 
 The CFX project release version is the single Git-tag-derived SemVer used throughout the project.
-CMake consumers receive it as the `CFX_VERSION_STRING` target compile definition, and
-`cfx_version_string()` is a header-only accessor for that same release display. It does not change
-the compatibility token or add a linked ABI symbol. The approved CONF and INI specifications define
-closed syntax and semantics, and their release labels follow the CFX Git tag.
+CMake consumers receive the generated version header through the `CFX_USE_GENERATED_VERSION`
+target compile definition. `cfx_version_string()` returns `CFX_VERSION_STRING` from the version
+header. The accessor is header-only. The CONF and INI specifications define closed syntax and
+semantics and use the CFX Git tag as their release label.
 
 ---
 

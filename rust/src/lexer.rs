@@ -313,19 +313,13 @@ fn advance_position(source: &[u8], line: &mut usize, column: &mut usize) {
 }
 
 fn char_width(source: &[u8]) -> usize {
-    std::str::from_utf8(source)
-        .ok()
-        .and_then(|text| text.chars().next())
-        .map_or(1, char::len_utf8)
+    crate::parser::next_char(source, 0).map_or(1, |(_, width)| width)
 }
 
 fn is_forbidden_control(source: &[u8], offset: usize) -> bool {
-    let character = std::str::from_utf8(&source[offset..])
-        .ok()
-        .and_then(|text| text.chars().next());
-    match character {
-        Some('\t' | '\n' | '\r') => false,
-        Some(character) => {
+    match crate::parser::next_char(source, offset) {
+        Some(('\t' | '\n' | '\r', _)) => false,
+        Some((character, _)) => {
             (character <= '\u{001f}') || ('\u{007f}'..='\u{009f}').contains(&character)
         }
         None => true,

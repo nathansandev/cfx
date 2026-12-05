@@ -9,7 +9,7 @@ STAGE=$(mktemp -d "${TMPDIR:-/tmp}/cfx-version-check.XXXXXXXX")
 WATCH_ROOT_MARKER="$REPO_ROOT/.cfx-version-watch-root-$$"
 WATCH_RUST_MARKER="$REPO_ROOT/rust/.cfx-version-watch-rust-$$"
 GENERATED_PATHS=(
-	"$REPO_ROOT/abi/version_generated.h"
+	"$REPO_ROOT/abi/cfx_version_generated.h"
 	"$REPO_ROOT/cpp/include/cfx/version_generated.hpp"
 	"$REPO_ROOT/rust/src/version_generated.rs"
 	"$REPO_ROOT/go/version_generated.go"

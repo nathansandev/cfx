@@ -5,6 +5,8 @@ use crate::limits::{LimitDimension, LimitTracker, NormalizedLimits, Options};
 use crate::mode::{resolve_memory_mode, Mode};
 use crate::value::{OwnedValue, Table};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 pub fn parse(source: &[u8], mode: Mode) -> Result<Document> {
@@ -59,8 +61,14 @@ fn parse_with_filename_inner(
 pub fn parse_file(path: impl AsRef<Path>, options: &Options) -> Result<Document> {
     let path = path.as_ref();
     let mode = crate::mode::resolve_file_mode(path, options.mode)?;
-    let source = std::fs::read(path).map_err(Error::from)?;
-    parse_with_filename(&source, mode, path.to_str(), options)
+    let filename = path.to_str();
+    let limit = options.normalize_limits()?.input_bytes;
+    let mut source = Vec::new();
+    // Read one byte beyond the limit so the parser can locate the overflow.
+    File::open(path)
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut source))
+        .map_err(Error::from)?;
+    parse_with_filename(&source, mode, filename, options)
 }
 
 pub(crate) struct ParseBudget<'source> {
@@ -76,8 +84,6 @@ impl<'source> ParseBudget<'source> {
         options: &Options,
         filename: Option<&str>,
     ) -> Result<Self> {
-        validate_utf8(source, filename)?;
-        validate_line_endings(source, filename)?;
         let limits = options.normalize_limits()?;
         let mut budget = Self {
             source,
@@ -85,8 +91,12 @@ impl<'source> ParseBudget<'source> {
             tracker: LimitTracker::new(limits),
             filename: filename.map(str::to_owned),
         };
-        let position = source.len().min(limits.input_bytes as usize);
-        budget.reserve_at(LimitDimension::InputBytes, source.len() as u64, position)?;
+        let position = source
+            .len()
+            .min(usize::try_from(limits.input_bytes).unwrap_or(usize::MAX));
+        budget.reserve(LimitDimension::InputBytes, source.len() as u64, position)?;
+        validate_utf8(source, filename)?;
+        validate_line_endings(source, filename)?;
         Ok(budget)
     }
 
@@ -96,13 +106,9 @@ impl<'source> ParseBudget<'source> {
         amount: u64,
         offset: usize,
     ) -> Result<()> {
-        self.reserve_at(dimension, amount, offset)
-    }
-
-    fn reserve_at(&mut self, dimension: LimitDimension, amount: u64, offset: usize) -> Result<()> {
-        let position = self.position(offset);
-        let result = self.tracker.reserve(dimension, amount, Some(position));
-        result.map_err(|error| self.decorate(error))
+        self.tracker
+            .reserve(dimension, amount, None)
+            .map_err(|error| self.decorate_at(error, offset))
     }
 
     pub(crate) fn check(
@@ -113,8 +119,8 @@ impl<'source> ParseBudget<'source> {
         offset: usize,
     ) -> Result<()> {
         self.limits
-            .check(dimension, current, additional, Some(self.position(offset)))
-            .map_err(|error| self.decorate(error))
+            .check(dimension, current, additional, None)
+            .map_err(|error| self.decorate_at(error, offset))
     }
 
     pub(crate) fn comment(&mut self, start: usize, end: usize) -> Result<()> {
@@ -153,14 +159,15 @@ impl<'source> ParseBudget<'source> {
         offset: usize,
         message: impl Into<String>,
     ) -> Box<Error> {
-        self.decorate(Box::new(Error::at(kind, self.position(offset), message)))
+        self.decorate_at(Box::new(Error::new(kind, message)), offset)
     }
 
     pub(crate) fn position(&self, offset: usize) -> Position {
         position_at(self.source, offset.min(self.source.len()))
     }
 
-    fn decorate(&self, mut error: Box<Error>) -> Box<Error> {
+    fn decorate_at(&self, mut error: Box<Error>, offset: usize) -> Box<Error> {
+        error.position = Some(self.position(offset));
         if let Some(filename) = &self.filename {
             error.filename = Some(filename.clone());
         }
@@ -169,11 +176,17 @@ impl<'source> ParseBudget<'source> {
 }
 
 pub(crate) fn next_char(source: &[u8], offset: usize) -> Option<(char, usize)> {
-    std::str::from_utf8(source.get(offset..)?)
-        .ok()?
-        .chars()
-        .next()
-        .map(|character| (character, character.len_utf8()))
+    let tail = source.get(offset..)?;
+    let first = *tail.first()?;
+    let width = match first {
+        0..=0x7f => return Some((char::from(first), 1)),
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => return None,
+    };
+    let character = std::str::from_utf8(tail.get(..width)?).ok()?.chars().next()?;
+    Some((character, width))
 }
 
 pub(crate) fn is_control(character: char) -> bool {
@@ -213,7 +226,7 @@ pub(crate) fn parse_line(
     let mut statements = Vec::new();
     let mut open_tables = BTreeSet::new();
     let mut explicit_tables = BTreeSet::new();
-    let mut first_positions = BTreeMap::<Vec<String>, crate::Position>::new();
+    let mut first_offsets = BTreeMap::<Vec<String>, usize>::new();
     let mut current_section: Option<String> = None;
     let mut offset = if source.starts_with(&crate::encode::UTF8_BOM) {
         crate::encode::UTF8_BOM.len()
@@ -261,7 +274,7 @@ pub(crate) fn parse_line(
                 full_end,
                 open: cursor,
                 root: &mut root,
-                first_positions: &mut first_positions,
+                first_offsets: &mut first_offsets,
                 open_tables: &mut open_tables,
                 explicit_tables: &mut explicit_tables,
             })?;
@@ -280,7 +293,7 @@ pub(crate) fn parse_line(
             cursor,
             current_section.as_deref(),
             &mut root,
-            &mut first_positions,
+            &mut first_offsets,
         )?;
         statements.push(statement);
     }
@@ -307,7 +320,7 @@ struct SectionContext<'source, 'state> {
     full_end: usize,
     open: usize,
     root: &'state mut Table,
-    first_positions: &'state mut BTreeMap<Vec<String>, crate::Position>,
+    first_offsets: &'state mut BTreeMap<Vec<String>, usize>,
     open_tables: &'state mut BTreeSet<Vec<String>>,
     explicit_tables: &'state mut BTreeSet<Vec<String>>,
 }
@@ -322,7 +335,7 @@ fn parse_section<'source, 'state>(context: SectionContext<'source, 'state>) -> R
         full_end,
         open,
         root,
-        first_positions,
+        first_offsets,
         open_tables,
         explicit_tables,
     } = context;
@@ -379,7 +392,7 @@ fn parse_section<'source, 'state>(context: SectionContext<'source, 'state>) -> R
 
     let path = vec![key.clone()];
     budget.reserve(LimitDimension::KeyBytes, key.len() as u64, key_start)?;
-    let first = first_positions.get(&path).copied();
+    let first = first_offsets.get(&path).copied();
     match root.get(&key) {
         Some(OwnedValue::String(_))
         | Some(OwnedValue::Integer(_))
@@ -393,7 +406,7 @@ fn parse_section<'source, 'state>(context: SectionContext<'source, 'state>) -> R
                 "section conflicts with a scalar",
             );
             if let Some(first) = first {
-                error = error.with_first_position(first);
+                error = error.with_first_position(budget.position(first));
             }
             return Err(error.into());
         }
@@ -402,7 +415,7 @@ fn parse_section<'source, 'state>(context: SectionContext<'source, 'state>) -> R
     if !root.contains_key(&key) {
         budget.reserve(LimitDimension::TableEntries, 1, key_start)?;
         root.insert(key.clone(), OwnedValue::table(Table::new()));
-        first_positions.insert(path.clone(), budget.position(key_start));
+        first_offsets.insert(path.clone(), key_start);
     }
     open_tables.insert(path.clone());
     explicit_tables.insert(path.clone());
@@ -430,7 +443,7 @@ fn parse_assignment(
     key_start: usize,
     current_section: Option<&str>,
     root: &mut Table,
-    first_positions: &mut BTreeMap<Vec<String>, crate::Position>,
+    first_offsets: &mut BTreeMap<Vec<String>, usize>,
 ) -> Result<Statement> {
     let key_end = scan_line_key(source, key_start, content_end);
     if key_end == key_start || !valid_line_key(&source[key_start..key_end]) {
@@ -503,14 +516,14 @@ fn parse_assignment(
             ErrorKind::DuplicateKey
         };
         let mut error = *budget.error(kind, key_start, "duplicate or conflicting assignment");
-        if let Some(first) = first_positions.get(&path).copied() {
-            error = error.with_first_position(first);
+        if let Some(first) = first_offsets.get(&path).copied() {
+            error = error.with_first_position(budget.position(first));
         }
         return Err(error.into());
     }
     budget.reserve(LimitDimension::TableEntries, 1, key_start)?;
     table.insert(key, value);
-    first_positions.insert(path.clone(), budget.position(key_start));
+    first_offsets.insert(path.clone(), key_start);
 
     let mut comment_start = value_end;
     while comment_start < content_end && is_hspace(source[comment_start]) {

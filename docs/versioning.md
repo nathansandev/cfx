@@ -26,9 +26,23 @@ sh tools/generate-version.sh go
 go build -tags cfx_version_generated ./go/...
 ```
 
-Generated artifacts are `abi/version_generated.h`, `cpp/include/cfx/version_generated.hpp`,
+Generated artifacts are `abi/cfx_version_generated.h`, `cpp/include/cfx/version_generated.hpp`,
 `rust/src/version_generated.rs`, and `go/version_generated.go`. They are ignored and can be removed
 without affecting clean source builds. Each committed fallback reports `v0.0.0-dev`. Rust package
 metadata uses a temporary staged manifest populated by the resolver, leaving the tracked
 `rust/Cargo.toml` unchanged. See [`tools/test-versioning.sh`](../tools/test-versioning.sh) for the
 deterministic version-contract checks.
+
+## Source archives
+
+A GitHub-generated source archive lacks Git metadata. To build an archive downloaded from the
+`v0.2.0` tag with its release version, run this command from the extracted repository root before
+configuring CMake or building with Cargo.
+
+```sh
+printf '%s\n' v0.2.0 > VERSION
+```
+
+The `VERSION` stamp uses the full tag with its leading `v`. A release archive prepared for reuse
+can include this file so consumers can use exact CMake package versions immediately. Unstamped
+archives use the development fallback. Go module consumers get their version from module metadata.

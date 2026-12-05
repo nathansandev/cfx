@@ -1103,10 +1103,10 @@ fn format_edit_replacement(
 ) -> crate::error::Result<String> {
     match (mode, value) {
         (Mode::ModeIni, OwnedValue::String(value)) if old_source.first() == Some(&b'"') => {
-            Ok(crate::encode::format_ini_quoted(value))
+            crate::encode::format_ini_quoted(value)
         }
         (Mode::ModeCfx, OwnedValue::String(value)) if old_source.starts_with(b"\"\"\"") => {
-            Ok(crate::encode::format_cfx_multiline_value(value))
+            crate::encode::format_cfx_multiline_value(value)
         }
         _ => crate::encode::format_edit_value(mode, value),
     }

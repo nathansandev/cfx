@@ -27,7 +27,7 @@ write_if_different() {
 for language in "$@"; do
   case "$language" in
     c)
-      write_if_different "$REPO_ROOT/abi/version_generated.h" "#ifndef CFX_VERSION_GENERATED_H_INCLUDED
+      write_if_different "$REPO_ROOT/abi/cfx_version_generated.h" "#ifndef CFX_VERSION_GENERATED_H_INCLUDED
 #define CFX_VERSION_GENERATED_H_INCLUDED
 #define CFX_VERSION_STRING \"$VERSION\"
 #endif"

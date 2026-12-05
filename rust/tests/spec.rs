@@ -92,10 +92,12 @@ fn run_language(language: Language) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_case(language, &id, &case);
         }));
+        // The verifier expects each record at the start of a line. With
+        // --nocapture, libtest can print progress without a trailing newline.
         match outcome {
-            Ok(()) => println!("CFX_CASE {case_id} passed"),
+            Ok(()) => println!("\nCFX_CASE {case_id} passed"),
             Err(_) => {
-                println!("CFX_CASE {case_id} failed");
+                println!("\nCFX_CASE {case_id} failed");
                 failures += 1;
             }
         }

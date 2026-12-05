@@ -3,9 +3,8 @@
 //
 // # Project identity
 //
-// The CFX project is a configuration-language library family. CONF (.conf) and
-// INI (.ini) syntax and semantics are closed at language version v0.1.0. CFX
-// (.cfx, Config Extended) is the typed configuration data language. Each
+// CONF (.conf) and INI (.ini) each have a closed grammar. CFX (.cfx, Config
+// Extended) is the typed configuration data language. Each
 // language specification under docs/ is complete and authoritative for that
 // language. This package implements those specifications.
 //
@@ -13,9 +12,8 @@
 // ModeAuto, ModeConf, ModeIni, and ModeCfx.
 //
 // Version reports the CFX project release version from the Go module version
-// or Git build metadata. CONF and INI syntax and semantics remain closed at
-// language version v0.1.0; their specification document release labels follow
-// the CFX repository Git tag.
+// or Git build metadata. The CONF and INI specifications use the CFX repository
+// Git tag as their release label.
 //
 // # Native API notes
 //

@@ -26,7 +26,7 @@ struct CfxParser<'source> {
     budget: ParseBudget<'source>,
     root: Table,
     assertions: BTreeMap<String, String>,
-    first_positions: BTreeMap<Vec<String>, crate::Position>,
+    first_offsets: BTreeMap<Vec<String>, usize>,
     statements: Vec<Statement>,
     open_tables: BTreeSet<Vec<String>>,
     open_arrays: BTreeSet<Vec<String>>,
@@ -67,7 +67,7 @@ impl<'source> CfxParser<'source> {
             budget: ParseBudget::new(source, options, filename)?,
             root: Table::new(),
             assertions: BTreeMap::new(),
-            first_positions: BTreeMap::new(),
+            first_offsets: BTreeMap::new(),
             statements: Vec::new(),
             open_tables: BTreeSet::new(),
             open_arrays: BTreeSet::new(),
@@ -748,7 +748,7 @@ impl<'source> CfxParser<'source> {
         self.position += 1;
         self.budget.reserve(LimitDimension::TotalValues, 1, start)?;
         let mut table = Table::new();
-        let mut first = BTreeMap::<String, crate::Position>::new();
+        let mut first = BTreeMap::<String, usize>::new();
         self.skip_trivia()?;
         if self.peek() == Some(b'}') {
             self.position += 1;
@@ -775,13 +775,13 @@ impl<'source> CfxParser<'source> {
                         .budget
                         .error(ErrorKind::DuplicateKey, key_offset, "duplicate inline key");
                 if let Some(first) = first.get(&key) {
-                    error = error.with_first_position(*first);
+                    error = error.with_first_position(self.budget.position(*first));
                 }
                 return Err(error.into());
             }
             self.budget
                 .reserve(LimitDimension::TableEntries, 1, key_offset)?;
-            first.insert(key.clone(), self.budget.position(key_offset));
+            first.insert(key.clone(), key_offset);
             table.insert(key, value);
             self.skip_trivia()?;
             if self.peek() == Some(b',') {
@@ -841,13 +841,13 @@ impl<'source> CfxParser<'source> {
             let mut error = *self
                 .budget
                 .error(kind, source_start, "duplicate or conflicting key");
-            if let Some(first) = self.first_positions.get(path).copied() {
-                error = error.with_first_position(first);
+            if let Some(first) = self.first_offsets.get(path).copied() {
+                error = error.with_first_position(self.budget.position(first));
             }
             return Err(error.into());
         }
-        self.first_positions
-            .insert(path.to_vec(), self.budget.position(source_start));
+        self.first_offsets
+            .insert(path.to_vec(), source_start);
         if matches!(value, OwnedValue::Table(_)) {
             self.table_kinds.insert(path.to_vec(), TableKind::Closed);
         }
@@ -892,8 +892,8 @@ impl<'source> CfxParser<'source> {
                             diagnostic_offset,
                             "section enters a closed table",
                         );
-                        if let Some(first) = self.first_positions.get(prefix).copied() {
-                            error = error.with_first_position(first);
+                        if let Some(first) = self.first_offsets.get(prefix).copied() {
+                            error = error.with_first_position(self.budget.position(first));
                         }
                         return Err(error.into());
                     }
@@ -911,8 +911,8 @@ impl<'source> CfxParser<'source> {
                         diagnostic_offset,
                         "path requires a table",
                     );
-                    if let Some(first) = self.first_positions.get(prefix).copied() {
-                        error = error.with_first_position(first);
+                    if let Some(first) = self.first_offsets.get(prefix).copied() {
+                        error = error.with_first_position(self.budget.position(first));
                     }
                     return Err(error.into());
                 }
@@ -945,8 +945,8 @@ impl<'source> CfxParser<'source> {
                     table.insert(key.clone(), OwnedValue::table(Table::new()));
                     self.open_tables.insert(prefix.to_vec());
                     self.table_kinds.insert(prefix.to_vec(), TableKind::Open);
-                    self.first_positions
-                        .insert(prefix.to_vec(), self.budget.position(offset));
+                    self.first_offsets
+                        .insert(prefix.to_vec(), offset);
                 }
             }
         }
@@ -978,8 +978,8 @@ impl<'source> CfxParser<'source> {
                             path_start,
                             "section enters a closed table",
                         );
-                        if let Some(first) = self.first_positions.get(&selected).copied() {
-                            error = error.with_first_position(first);
+                        if let Some(first) = self.first_offsets.get(&selected).copied() {
+                            error = error.with_first_position(self.budget.position(first));
                         }
                         return Err(error.into());
                     }
@@ -991,8 +991,8 @@ impl<'source> CfxParser<'source> {
                             path_start,
                             "path component is not an open table",
                         );
-                        if let Some(first) = self.first_positions.get(&selected).copied() {
-                            error = error.with_first_position(first);
+                        if let Some(first) = self.first_offsets.get(&selected).copied() {
+                            error = error.with_first_position(self.budget.position(first));
                         }
                         return Err(error.into());
                     }
@@ -1012,8 +1012,8 @@ impl<'source> CfxParser<'source> {
                         path_start,
                         "path component is not a table",
                     );
-                    if let Some(first) = self.first_positions.get(&selected).copied() {
-                        error = error.with_first_position(first);
+                    if let Some(first) = self.first_offsets.get(&selected).copied() {
+                        error = error.with_first_position(self.budget.position(first));
                     }
                     return Err(error.into());
                 }
@@ -1072,8 +1072,8 @@ impl<'source> CfxParser<'source> {
                     path_start,
                     "array section conflicts with an existing value",
                 );
-                if let Some(first) = self.first_positions.get(&base).copied() {
-                    error = error.with_first_position(first);
+                if let Some(first) = self.first_offsets.get(&base).copied() {
+                    error = error.with_first_position(self.budget.position(first));
                 }
                 return Err(error.into());
             }
@@ -1093,8 +1093,8 @@ impl<'source> CfxParser<'source> {
                 })?;
                 table.insert(leaf, OwnedValue::array(Vec::new()));
                 self.open_arrays.insert(base.clone());
-                self.first_positions
-                    .insert(base.clone(), self.budget.position(path_start));
+                self.first_offsets
+                    .insert(base.clone(), path_start);
             }
         }
         let index = self.append_array_entry(&base, leaf_offset)?;
@@ -1133,8 +1133,8 @@ impl<'source> CfxParser<'source> {
         self.open_tables.insert(entry_path.clone());
         self.table_kinds
             .insert(entry_path.clone(), TableKind::Open);
-        self.first_positions
-            .insert(entry_path, self.budget.position(offset));
+        self.first_offsets
+            .insert(entry_path, offset);
         Ok(current_len)
     }
 

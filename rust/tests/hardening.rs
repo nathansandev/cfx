@@ -79,6 +79,110 @@ fn canonical_cfx_encoding_retains_type_assertions() {
 }
 
 #[test]
+fn canonical_array_limits_apply_per_array_including_inline_values() {
+    let options = Options {
+        mode: Mode::ModeCfx,
+        max_array_elements: 1,
+        ..Options::default()
+    };
+    for source in [
+        "values = [1, 2]\n",
+        "values = [[1, 2]]\n",
+        "values: ARRAY = [{ a = 1 }, { a = 2 }]\n",
+        "[[values]]\na = 1\n---\na = 2\n",
+    ] {
+        let document = cfx::parse_cfx(source.as_bytes()).unwrap();
+        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        assert!(error.message.contains("array-elements"));
+    }
+
+    let document = cfx::parse_cfx(b"a = [[1]]\nb = [2]\nempty = []\n").unwrap();
+    let output = cfx::encode_document_with_options(&document, &options).unwrap();
+    assert!(parse_with_options(&output, &options).is_ok());
+}
+
+#[test]
+fn canonical_nesting_charges_empty_containers_at_their_opening_depth() {
+    let mut options = Options {
+        mode: Mode::ModeCfx,
+        max_nesting_depth: 1,
+        ..Options::default()
+    };
+    for source in [
+        "[a]\nvalue = []\n",
+        "value = { inner = {} }\n",
+        "[[empty]]\n",
+    ] {
+        let document = cfx::parse_cfx(source.as_bytes()).unwrap();
+        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        assert!(error.message.contains("nesting-depth"));
+
+        options.max_nesting_depth = 2;
+        let output = cfx::encode_document_with_options(&document, &options).unwrap();
+        assert!(parse_with_options(&output, &options).is_ok());
+        options.max_nesting_depth = 1;
+    }
+}
+
+#[test]
+fn canonical_output_limit_counts_utf8_escapes_and_layout_bytes() {
+    let cases = [
+        (Mode::ModeConf, "name = é\n\n[empty]\n"),
+        (Mode::ModeIni, "name = \" é\\n\"\n\n[empty]\n"),
+        (Mode::ModeCfx, "name = \"é\\t\"\n\n[[empty]]\n\n---\n"),
+    ];
+    for (mode, source) in cases {
+        let document = cfx::parse(source.as_bytes(), mode).unwrap();
+        let mut options = Options {
+            mode,
+            max_output_bytes: source.len() as i64,
+            ..Options::default()
+        };
+        let output = cfx::encode_document_with_options(&document, &options).unwrap();
+        assert_eq!(output, source.as_bytes());
+        options.max_output_bytes -= 1;
+        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+        assert!(error.message.contains("output-bytes"));
+    }
+}
+
+#[test]
+fn file_input_limit_reports_the_first_excluded_byte() {
+    let path = std::env::temp_dir().join(format!("cfx-input-limit-{}.cfx", std::process::id()));
+    let first_line = "\u{feff}name = \"é\"\r\n";
+    let input = format!("{first_line}z = 1\n");
+    std::fs::write(&path, &input).unwrap();
+    let mut options = Options {
+        max_input_bytes: first_line.len() as i64,
+        ..Options::default()
+    };
+    let rejected = cfx::parse_file(&path, &options);
+    options.max_input_bytes = input.len() as i64;
+    let accepted = cfx::parse_file(&path, &options);
+    std::fs::remove_file(&path).unwrap();
+
+    let error = rejected.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ResourceLimit);
+    assert_eq!(
+        error.position(),
+        Some(cfx::Position::new(first_line.len(), 2, 1))
+    );
+    assert_eq!(error.filename(), path.to_str());
+    assert!(accepted.is_ok());
+}
+
+#[test]
+fn duplicate_errors_resolve_both_source_positions_after_accounting() {
+    let error = cfx::parse_cfx("a = \"é\"\r\na = 1\n".as_bytes()).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::DuplicateKey);
+    assert_eq!(error.position(), Some(cfx::Position::new(10, 2, 1)));
+    assert_eq!(error.first_position(), Some(cfx::Position::new(0, 1, 1)));
+}
+
+#[test]
 fn cfx_rejects_invalid_numbers_and_non_inline_assignment_trivia() {
     let invalid_number = cfx::parse_cfx(b"value = 1.e10\n").unwrap_err();
     assert_eq!(invalid_number.kind(), ErrorKind::InvalidNumber);

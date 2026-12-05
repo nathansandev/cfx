@@ -1,6 +1,7 @@
 package cfx
 
 import (
+	"maps"
 	"math"
 )
 
@@ -197,6 +198,10 @@ func SplitPath(path string) []string {
 type Document struct {
 	Root       Table
 	Assertions map[string]string
+
+	// Closed tables were introduced by inline assignments. Their paths are
+	// retained so Marshal can preserve their assignment syntax.
+	closedTables map[string]bool
 }
 
 // Assertion returns the normalized assertion attached to path.
@@ -219,7 +224,11 @@ func cloneSemantic(src *Document) *Document {
 	if src == nil {
 		return nil
 	}
-	dst := &Document{Root: cloneTable(src.Root), Assertions: make(map[string]string, len(src.Assertions))}
+	dst := &Document{
+		Root:         cloneTable(src.Root),
+		Assertions:   make(map[string]string, len(src.Assertions)),
+		closedTables: maps.Clone(src.closedTables),
+	}
 	for key, value := range src.Assertions {
 		dst.Assertions[key] = value
 	}

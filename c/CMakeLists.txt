@@ -23,6 +23,9 @@ target_include_directories(cfx PUBLIC
 )
 target_compile_definitions(cfx PUBLIC CFX_USE_GENERATED_VERSION=1)
 target_compile_options(cfx PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+if(UNIX)
+  target_link_libraries(cfx PRIVATE m)
+endif()
 if(CFX_ENABLE_SANITIZERS)
   target_compile_options(cfx PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
   target_link_options(cfx PUBLIC -fsanitize=address,undefined)
@@ -35,8 +38,8 @@ install(TARGETS cfx EXPORT CFXCTargets
 )
 install(FILES
   ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/version.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/version_generated.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx_version.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../abi/cfx_version_generated.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 install(EXPORT CFXCTargets
@@ -71,6 +74,15 @@ if(BUILD_TESTING)
   target_include_directories(cfx_api_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
   target_compile_definitions(cfx_api_test PRIVATE "CFX_EXPECT_VERSION=\"${CFX_VERSION}\"")
   add_test(NAME cfx_api COMMAND cfx_api_test)
+
+  add_executable(cfx_numeric_test tests/numeric_test.c)
+  target_link_libraries(cfx_numeric_test PRIVATE cfx)
+  if(UNIX)
+    target_link_libraries(cfx_numeric_test PRIVATE m)
+  endif()
+  add_test(NAME cfx_numeric COMMAND cfx_numeric_test)
+  add_test(NAME cfx_numeric_locale COMMAND cfx_numeric_test --comma-locale)
+  set_tests_properties(cfx_numeric_locale PROPERTIES SKIP_RETURN_CODE 77)
 
   add_executable(cfx_alloc_failure_test tests/alloc_failure_test.c)
   target_link_libraries(cfx_alloc_failure_test PRIVATE cfx)
