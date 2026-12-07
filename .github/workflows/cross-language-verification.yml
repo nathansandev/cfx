@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: Shared CFX corpus conformance
+    name: CFX cross-language verification
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
