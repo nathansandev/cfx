@@ -27,9 +27,8 @@ type Options struct {
 	// Other values are invalid and cause the operation to return an error.
 	Mode Mode
 
-	// Strict, when true, causes Unmarshal to return an error if the document
-	// contains keys not mapped to a struct field. Strict is ignored when
-	// decoding into a generic Document, Table, or map.
+	// Strict rejects keys with no matching struct field during unmarshaling.
+	// It has no effect on map decoding.
 	Strict bool
 
 	// The following finite limits are consumed by the lossless syntax API and

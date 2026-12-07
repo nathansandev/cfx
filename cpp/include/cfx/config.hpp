@@ -11,10 +11,10 @@
 
 namespace cfx {
 
-class document {
+class config {
  public:
-  document();
-  explicit document(value root);
+  config();
+  explicit config(value root);
 
   [[nodiscard]] const value& root() const noexcept { return root_; }
   [[nodiscard]] value& mutable_root() noexcept { return root_; }
@@ -27,7 +27,7 @@ class document {
   }
   [[nodiscard]] bool is_open_table(std::string_view path_key) const noexcept;
   void mark_open_table(std::string path_key);
-  [[nodiscard]] bool equal(const document& other) const noexcept;
+  [[nodiscard]] bool equal(const config& other) const noexcept;
   void set_assertion(std::string path, std::string name);
 
  private:
@@ -37,12 +37,11 @@ class document {
 
   friend class syntax_document;
   friend struct parse_state;
-  friend bool document_equal(const document&, const document&) noexcept;
-  friend result<document> parse_document(std::string_view, const options&);
-  friend result<std::string> encode(const document&, const options&);
+  friend bool config_equal(const config&, const config&) noexcept;
+  friend result<std::string> encode(const config&, const options&);
 };
 
-[[nodiscard]] bool document_equal(const document& left,
-                                  const document& right) noexcept;
+[[nodiscard]] bool config_equal(const config& left,
+                                const config& right) noexcept;
 
 }  // namespace cfx

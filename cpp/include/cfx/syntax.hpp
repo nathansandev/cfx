@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cfx/document.hpp"
+#include "cfx/config.hpp"
 #include "cfx/error.hpp"
 #include "cfx/options.hpp"
 
@@ -28,8 +28,8 @@ class syntax_document;
 
 class syntax_node_view {
  public:
-  // This is a non-owning handle. Keep its syntax_document owner alive and
-  // reacquire it after an edit when a current range is required.
+  // Keep the owning syntax_document alive. Reacquire this view after an edit
+  // to get the node's current range.
   syntax_node_view() noexcept = default;
   [[nodiscard]] bool valid() const noexcept;
   [[nodiscard]] bool removed() const noexcept;
@@ -62,8 +62,8 @@ class syntax_document {
 
   [[nodiscard]] mode language() const noexcept;
   [[nodiscard]] std::string_view source() const noexcept;
-  [[nodiscard]] const document& values() const noexcept;
-  [[nodiscard]] document copy_values() const;
+  [[nodiscard]] const config& values() const noexcept;
+  [[nodiscard]] config copy_values() const;
   [[nodiscard]] syntax_node_view root() const noexcept;
   [[nodiscard]] syntax_node_view lookup(std::string_view dotted_path) const noexcept;
 
@@ -71,12 +71,12 @@ class syntax_document {
   result<void> replace_scalar(std::string_view path, const value& replacement);
   result<void> insert_assignment(std::string_view path, const value& replacement);
   result<void> remove_assignment(std::string_view path);
-  result<void> create_table(std::string_view path);
-  result<void> remove_table(std::string_view path);
-  result<void> append_array(std::string_view path, const value& replacement);
+  result<void> create_section(std::string_view path);
+  result<void> remove_section(std::string_view path);
+  result<void> append_array_element(std::string_view path, const value& replacement);
   result<void> remove_array_element(std::string_view path, std::size_t index);
-  result<void> append_array_entry(std::string_view path, const value& replacement);
-  result<void> remove_array_entry(std::string_view path, std::size_t index);
+  result<void> append_array_table_entry(std::string_view path, const value& replacement);
+  result<void> remove_array_table_entry(std::string_view path, std::size_t index);
   result<void> set_assertion(std::string_view path, std::string_view assertion);
   result<void> remove_assertion(std::string_view path);
 
@@ -85,7 +85,7 @@ class syntax_document {
 
   explicit syntax_document(implementation* implementation) noexcept
       : impl_(implementation) {}
-  friend result<syntax_document> parse_syntax(std::string_view, const options&);
+  friend result<syntax_document> parse_syntax_text(std::string_view, const options&);
   friend result<syntax_document> parse_syntax_file(std::string_view, const options&);
   friend class syntax_node_view;
 };

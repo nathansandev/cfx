@@ -1,161 +1,146 @@
----
-title: "CONF Language Specification"
-status: Approved
-created: 2026-08-29
-last_updated: 2026-09-24
-author: cfx team
-language: CONF
-version: CFX repository Git tag
----
+______________________________________________________________________
+
+## title: "CONF Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: CONF
 
 # CONF Language Specification
 
-This document defines the repository-owned CONF language. It is a conservative, line-oriented
-configuration language and does not define application-specific directive languages.
+CONF is a line-oriented configuration language for `.conf` files. A document
+contains raw string assignments in a root table or in named sections one level
+below it.
 
-The specification is **Approved** and is the complete, self-contained authority for the closed and
-current CONF language content. Its release label follows the CFX repository Git tag. Its executable
-specification fixtures are the flat files in
-`tests/fixtures/spec/conf/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
-semantic changes require a separately approved version.
+This specification describes how to write a document, what values it produces,
+how errors are reported, and how a document is written back to text. It also
+defines how to count input and output against configured limits.
 
-This document contains the CONF grammar, lexical rules, semantic values and declaration rules,
-diagnostics, resource accounting, and textual encodings. It is complete for CONF. It does not
-define host-language APIs or application behavior.
+## Reading guide
 
-## Scope and identity
+### Words used in rules
 
-- The language name is **CONF**.
-- CONF is a repository-owned closed configuration language for `.conf` files.
-- CONF is not a profile of CFX and not an alias for any external `.conf` dialect.
-- CONF values are strings and tables only.
-- The root is a string-keyed table.
-- Sections select one level of named tables. A section may be reopened to add new assignments.
-- CONF has no typed values, arrays, nested or dotted sections, includes, interpolation, execution,
-  or schema declarations.
+- **MUST** means you are required to do it.
+- **MUST NOT** means it is forbidden.
+- **SHOULD** means you are expected to do it unless you have a good reason to
+  skip it.
+- **SHOULD NOT** means you are expected to avoid it unless you have a good
+  reason to do it.
+- **MAY** means it is optional.
 
-CONF is intentionally narrower than application-specific directive, shell, server, and registry
-configuration languages. There is no universal `.conf` grammar and no claim of compatibility with
-Apache, NGINX, or other external families. The compatibility boundary is summarized in the
-compatibility section below.
+Consider the consequences before departing from a recommendation. Rules stated
+without these words still apply.
 
-## Implementation evidence (non-normative)
+### Glossary
 
-The pre-baseline Go implementation was inspected on 2026-08-29. Its behavior is evidence for
-decisions, not a compatibility requirement for CONF.
+| Term | Meaning | |---|---| | Source | The original text of the document. | |
+EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
+Parser | Software that checks the source and reads its structure and values. | |
+Assignment | A statement that sets a key to a value, such as `name = Ada`. | |
+Root table | The top-level collection of keys and values. | | UTF-8 byte order |
+Compare the bytes from left to right. At the first difference, the smaller byte
+sorts first. If one sequence is a prefix of the other, the shorter one sorts
+first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
+ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
+return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
+three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
+| | Unicode scalar value | A Unicode code point outside the surrogate range
+U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
+| The number of bytes from the start of the file to a position. The first byte
+is at offset 0. | | Error code | The fixed name for a type of error, such as
+`duplicate-key`. | | Parsed result | The tables and values read from the
+document. | | Canonical output | Text written in a standard form, with
+prescribed ordering and formatting. | | Source-preserving output | A copy of the
+original text, including its formatting and comments. | | Resource limits |
+Configured maximums for quantities such as input bytes or table entries. | | Raw
+value | Value text read without quote or escape processing. Spaces and tabs at
+the edges are removed. |
 
-| Area | Observed pre-baseline behavior | CONF decision | Evidence |
-|---|---|---|---|
-| Encoding | A leading BOM is rejected and invalid UTF-8 is not completely rejected. | One leading BOM is accepted with the rules above; invalid UTF-8 fails at its first invalid byte. | `go/lexer.go`; `go/lexer_test.go` |
-| Newlines | LF, CRLF, and bare CR are treated as line endings. | LF and CRLF are accepted; bare CR is rejected. | `go/lexer.go` |
-| Inline comments | Every `#` truncates a raw value, including `a#b`. | Only `#` preceded by horizontal whitespace starts an inline comment; `a#b` remains raw text. | `go/lexer.go`; `go/parser.go` |
-| Values and keys | Values are trimmed raw strings; quoted keys and dotted paths are not supported. | The exact raw-string and bare-key rules in this document are normative; quoted keys and dotted paths remain rejected. | `go/parser.go`; `go/parser_test.go` |
-| Diagnostics and limits | Diagnostics and resource accounting are implementation-specific and incomplete. | Stable categories, positions, configurable dimensions, and failure positions are defined above. | `go/errors.go`; `go/options.go`; `go/parser.go` |
-| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `go/cst.go`; `go/cst_test.go` |
+## Values and tables
 
-## Conformance terms
+### Value types
 
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
-**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
-state recommendations that may be set aside only when the consequences are understood and a valid
-reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
-is normative.
+Implementations MUST use the identifiers below when naming value types in
+portable APIs, error reports, test fixtures, or saved forms of the parsed
+result.
 
-The grammar and all CONF language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, resource
-accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
-are outside the language definition.
+| Stable identifier | Meaning | Produced by CONF | |---|---|---| | `string` | A
+valid UTF-8 sequence representing Unicode scalars. | yes | | `table` | A
+string-keyed collection of values. | structural |
 
-The grammar's `document` production treats a final statement without a line ending as `final-line`.
-The `end-of-input` terminal is a zero-width marker used only at the end of that production; it is not
-an input character and is never placed inside a repetition.
+CONF assignments produce `string` values only. The root and each named section
+are tables.
 
-## Semantic model
+### Parsed result
 
-### Permitted value kinds
+The parsed result is the root table, including its string values and named
+sections. Entries in a table have no required order.
 
-The following lowercase ASCII identifiers are the stable CONF value-kind spellings. They are
-identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
-internally, but any portable API, diagnostic, fixture, or serialized semantic result that names a
-CONF value kind MUST use one of these spellings.
+Comments, whitespace, source order, and source spelling are not part of CONF
+parsed values. A source-preserving representation MAY retain those details, but
+this specification does not define its data structures or editing operations.
 
-| Stable identifier | Meaning | Produced by CONF |
-|---|---|---|
-| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
-| `table` | A string-keyed collection of values. | structural |
+### When values are equal
 
-CONF assignments produce `string` values only. The root table and the one-level section tables
-exist in the semantic projection but are not values produced by a CONF assignment.
+Compare strings and tables as follows.
 
-CONF does not produce `integer`, `float`, `boolean`, `null`, or `array` values. Those identifiers
-are not CONF value kinds. The model is deliberately finite. It has no date, duration, bytes,
-expression, schema, executable, or implementation-defined custom kind. A later kind requires a
-governed language change.
+- Two `string` values are equal only when their decoded Unicode scalar sequences
+  are identical.
+- Two `table` values are equal when they have the same set of decoded keys and
+  each corresponding value is equal. The order of the entries does not affect
+  equality.
 
-### Semantic result
+Compare strings as written after parsing, with no conversion to numbers or
+booleans.
 
-The semantic result of a valid CONF document is a root `table` containing the string values and
-table structure defined by this specification. Tables have no semantic order.
+### When documents are equivalent
 
-Comments, whitespace, source order, and source spelling are not part of CONF semantic values. A
-source-preserving representation MAY retain those details, but this specification does not define
-its data structures or editing operations.
+Two valid CONF documents are equivalent if they produce equal root tables.
 
-### Equality
-
-CONF value equality is recursive and type-sensitive:
-
-- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
-- Two `table` values are equal when they have the same decoded key set and each corresponding
-  value is equal. Table insertion or source order is ignored.
-
-There is no coercion in value equality. A CONF value is never compared as a number, Boolean, or
-other non-string kind.
-
-### Semantic equivalence
-
-Two valid CONF documents are semantically equivalent when their semantic results compare equal:
-
-- The root tables and all values are compared using the rules above.
-- Whitespace, comments, line endings, statement order, and other source trivia are ignored.
-- Application context and host implementation are not part of the semantic result.
+Formatting, comments, and source spelling do not affect this comparison.
+Statement order matters only insofar as it determines which table receives each
+assignment.
 
 ## Encoding and source positions
 
 ### Input encoding
 
 1. Input MUST be valid UTF-8.
-2. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is excluded from
-    semantic content, retained by source-preserving rendering, and omitted by canonical encoding.
-3. LF and CRLF line endings are accepted. A bare CR is not a line ending and is rejected.
-4. A final line MAY omit its line ending.
-5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
-   Raw control scalars are rejected except U+0009 when matched as horizontal whitespace. LF and
-   CRLF are permitted only as line endings. Other Unicode scalars are permitted where the surrounding
-   production permits text.
+1. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is
+   excluded from semantic content, retained by source-preserving output, and
+   omitted by canonical output.
+1. LF and CRLF line endings are accepted. A bare CR is not a line ending and is
+   rejected.
+1. A final line MAY omit its line ending.
+1. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it
+   includes NUL and DEL. Raw control scalars are rejected except U+0009 when
+   matched as horizontal whitespace. LF and CRLF are permitted only as line
+   endings. Other Unicode scalars are permitted where the surrounding production
+   permits text.
 
 ### Positions
 
-Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
-and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
-cells. A position is either present with all three values or absent.
+A location has three fields. Count byte offsets from 0. Count lines and columns
+from 1, with one column per Unicode scalar. If an error has no location, omit
+all three fields.
 
-Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
-line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
-CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
-at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
-column is the next scalar position after the complete valid scalars on that line.
+Byte offsets include an accepted three-byte UTF-8 BOM. The first scalar after
+the BOM is at line 1, column 1. Each LF or CRLF advances the line by one and
+resets the column to 1. The byte offset at end of input equals the input length.
+An invalid UTF-8 byte takes the column immediately after the preceding valid
+scalars on its line.
 
-The first offending position is selected from the original source, before semantic trimming.
-An error is positioned at the first byte or scalar that makes the current production impossible.
-A duplicate or conflict is positioned at the second declaration's key or section name, not the
-first; the source position of the first declaration is retained when one exists. A resource-profile
-failure is positioned before the source range whose accounting would exceed the selected profile.
+Use the original text to locate an error. Report the first byte or character
+that violates the rule. For a duplicate or conflict, report the second key or
+section name and also report the first declaration’s location if available. See
+[Resource limits](#resource-limits) for the location of a limit error.
 
 ## Grammar
 
-The following grammar is repository EBNF v1. Terminals are Unicode scalar values unless stated
-otherwise. `end-of-input` is a zero-width marker and is not an input character.
+Each grammar rule defines a named pattern. Quoted text matches itself. A comma
+joins items in order, `|` separates alternatives, `[ ]` marks an optional item,
+and `{ }` allows zero or more repetitions. Parentheses group items. Text between
+two question marks describes a pattern in words. A rule ends with a semicolon.
+
+The `%x` notation gives a Unicode character or inclusive range in hexadecimal.
+Inside quotes, `\t`, `\n`, and `\r` stand for tab, LF, and CR. The
+`end-of-input` rule checks that no input remains.
 
 ```ebnf
 (* CONF grammar. *)
@@ -176,12 +161,12 @@ nonempty-hspace = hspace-char, { hspace-char } ;
 key-start = ascii-letter | "_" | "-" ;
 key-char = ascii-letter | digit | "_" | "-" ;
 key = key-start, { key-char } ;
-raw-value = { value-char } ;
+raw-value = value-char, { value-char } ;
 blank-body = hspace ;
 comment-body = hspace, "#", { comment-char } ;
 inline-comment = nonempty-hspace, "#", { comment-char } ;
-section-body = hspace, "[", hspace, key, hspace, "]", [ inline-comment ] ;
-assignment-body = hspace, key, hspace, "=", hspace, [ raw-value ], [ inline-comment ] ;
+section-body = hspace, "[", hspace, key, hspace, "]", ( hspace | inline-comment ) ;
+assignment-body = hspace, key, hspace, "=", hspace, [ raw-value ], ( hspace | inline-comment ) ;
 line-body = blank-body | comment-body | section-body | assignment-body ;
 line = line-body, line-end ;
 final-line = nonempty-hspace | comment-body | section-body | assignment-body ;
@@ -192,199 +177,189 @@ document = [ bom ], { line }, [ final-line ], end-of-input ;
    positions are defined by this specification. *)
 ```
 
-## Lexical rules
+## Whitespace, comments, and text
 
 ### Keys
 
-A bare key MUST contain one or more ASCII characters. The first character MUST be an ASCII letter,
-underscore, or hyphen. Remaining characters MUST be ASCII letters, decimal digits, underscores, or
-hyphens. Keys are case-sensitive. CONF does not reserve the spellings `true`, `false`, or `null`.
+A bare key MUST contain one or more ASCII characters. The first character MUST
+be an ASCII letter, underscore, or hyphen. Remaining characters MUST be ASCII
+letters, decimal digits, underscores, or hyphens. Keys are case-sensitive. CONF
+does not reserve the spellings `true`, `false`, or `null`.
 
-Quoted keys are not part of CONF. A quote at key position is an `invalid-key` error rather
-than an alternate spelling. Dots are not key characters and therefore cannot form nested paths.
+Quoted keys are not part of CONF. A quote at key position is an `invalid-key`
+error rather than an alternate spelling. Dots are not key characters and
+therefore cannot form nested paths.
 
 ### Whitespace
 
-Horizontal whitespace MAY precede a statement, surround a key, surround the assignment separator,
-and surround a section name inside brackets. Horizontal whitespace at both edges of a raw value is
-removed semantically. Internal horizontal whitespace is preserved.
+Horizontal whitespace MAY precede a statement, surround a key, surround the
+assignment separator, and surround a section name inside brackets. Horizontal
+whitespace at both edges of a raw value is removed before the string is stored.
+Interior spaces are preserved. A tab inside the raw value after trimming is an
+`unexpected-token` error.
 
-Blank lines contain only horizontal whitespace and a line ending, or only horizontal whitespace at
-end of input. Blank lines have no semantic effect and may be retained by a source-preserving
-representation.
+Blank lines contain only horizontal whitespace and a line ending, or only
+horizontal whitespace at end of input. Blank lines have no semantic effect and
+may be retained by a source-preserving representation.
 
 ### Comments
 
 - A `#` after optional indentation starts a full-line comment.
-- An inline `#` starts a comment only when it is preceded immediately by horizontal whitespace.
+- An inline `#` starts a comment only when it is preceded immediately by
+  horizontal whitespace.
 - A `#` without preceding horizontal whitespace is part of the raw value.
-- A comment continues through the next LF, the CRLF line ending, or end of input.
-- The comment marker, text, indentation, line ending, and placement may be retained by a
-  source-preserving representation.
+- A comment ends before LF, CRLF, or at end of input.
+- The comment marker, text, indentation, line ending, and placement may be
+  retained by a source-preserving representation.
 
-The inline rule is evaluated against the original source. Thus, the `#` in a raw value that is
-adjacent to a non-whitespace character remains part of that value. In an otherwise empty value,
-the marker after separator whitespace is an inline comment and the semantic value is empty; a
-marker immediately following `=` is raw text.
+Apply the inline-comment rule to the original source before trimming. In
+`key= #note`, the value is empty. In `key=#note`, the value is `#note`.
 
-The grammar permits the raw-value and inline-comment alternatives to meet at the same source
-characters. Implementations MUST resolve that boundary by scanning left to right: the first `#`
-whose immediately preceding source scalar is horizontal whitespace begins the comment, and all
-preceding source characters belong to raw-value. A `#` without that boundary remains raw text.
-
-## Syntax and semantics
+## Document structure
 
 ### Document
 
-A document is an ordered sequence of blank lines, comments, section declarations, and assignments.
-Statements are processed from left to right.
+A document is an ordered sequence of blank lines, comments, section
+declarations, and assignments. Assignments belong to the root table until the
+first section header. Each section header selects the table for subsequent
+assignments. Statements are processed from left to right.
 
 ### Assignments
 
-An assignment has a key, an equals sign, and an optional raw value. The key and equals sign are
-required. A missing value is the empty string. A raw value ends at the first line ending or at an
-inline comment marker. After comment removal, its horizontal edge whitespace is removed; all
-remaining characters and internal whitespace are preserved exactly as the semantic string.
+An assignment has a key, an equals sign, and an optional raw value. The key and
+equals sign are required. A missing value is the empty string. A raw value ends
+at the first line ending or at an inline comment marker. After comment removal,
+its horizontal edge whitespace is removed; all remaining characters and internal
+whitespace are preserved exactly as the semantic string.
 
-Quotes, backslashes, brackets, braces, commas, colons, and numeric-looking text have no special
-value meaning in CONF. They are ordinary raw characters unless they are rejected by the encoding or
-control-character rules.
+Quotes, backslashes, brackets, braces, commas, colons, and numeric-looking text
+have no special value meaning in CONF. They are ordinary raw characters unless
+they are rejected by the encoding or control-character rules.
 
 ### Sections
 
-A section declaration consists of a non-empty bare key enclosed in brackets. The section name is
-trimmed of horizontal whitespace inside the brackets. A section name cannot contain a dot, quote,
-bracket, line ending, or control character.
+A section declaration consists of a non-empty bare key enclosed in brackets. The
+section name is trimmed of horizontal whitespace inside the brackets. A section
+name cannot contain a dot, quote, bracket, line ending, or control character.
 
-The root table exists before parsing begins. A root assignment adds a key to it. A section selects a
-single-level child table. Reopening the same section extends that table. An assignment whose key
-already names a table, or a section whose name already names a scalar, fails with
-`scalar-table-conflict`.
+The root table exists before parsing begins. A root assignment adds a key to it.
+A section selects a single-level child table. Reopening the same section extends
+that table. An assignment whose key already names a table, or a section whose
+name already names a scalar, fails with `scalar-table-conflict`.
 
 ### Duplicates
 
-Two assignments with the same key in the same table are a `duplicate-key` error, regardless of
-whether their source spelling differs in whitespace. The same key may appear once in the root and
-once in a section. Repeated section declarations are not duplicates; they select the existing
-section and permit new keys. Repeating an assignment in a reopened section is still a duplicate.
+Two assignments with the same key in the same table are a `duplicate-key` error,
+regardless of whether their source spelling differs in whitespace. The same key
+may appear once in the root and once in a section. Repeated section declarations
+are not duplicates; they select the existing section and permit new keys.
+Repeating an assignment in a reopened section is still a duplicate.
 
-## Stable diagnostics
+## Error codes and locations
 
-CONF implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
-identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
-these categories is portable. The category names below are the exact CONF spellings.
+For a parse error with a location, implementations MUST report the error code,
+byte offset, line, and column. See
+[Encoding and source positions](#encoding-and-source-positions) for how to count
+each position. Implementations MAY phrase the accompanying error message
+differently. Compare errors by the code shown in the table, regardless of
+message text or any number an implementation assigns to the code.
 
-| Stable category | Use | Required source target or position |
-|---|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
-| `unexpected-token` | A token cannot begin the required production. | The first token or scalar that makes the production impossible. |
-| `invalid-key` | A key or section name violates the key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
-| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
-| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. | The second conflicting key or section name. The first declaration position is required when it exists. |
-| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, declaration, token, or source range whose accounting would exceed the profile. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its CONF string value. | No source position is required. |
+| Error code | When it occurs | Where to report it | |---|---|---| |
+`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
+`unexpected-token` | The input does not match the grammar at this point. | The
+first token or character that violates the rule. | | `invalid-key` | A key or
+section name violates the key rules. | The first invalid byte or character, or
+the quote or bracket specified by the relevant rule. | | `duplicate-key` | An
+assignment duplicates a key in its table. | The second declaration's key. The
+first declaration position is required in the diagnostic when it exists. | |
+`scalar-table-conflict` | A name in the root table is used for both a value and
+a section. | The second conflicting key or section name. The first declaration
+position is required when it exists. | | `resource-limit` | The input or output
+exceeds a configured limit. | The first byte, declaration, token, or source
+range that would put the count over the limit. | | `unsupported-representation`
+| Writing a value would change its CONF string value. | No source position is
+required. |
 
-A CONF parser MUST NOT emit any other category spelling. In particular, CONF has no quoted-string
-production, so `invalid-string` and `invalid-escape` do not apply.
+A CONF parser MUST use the category spellings above.
 
-Error messages MUST NOT be used for specification comparison.
+## Resource limits
 
-## Resource accounting
+An implementation may enforce configured limits on input or output. These limits
+affect whether an operation succeeds. The grammar and the values it defines stay
+the same.
 
-Resource limits do not change CONF grammar or semantic values. An explicit specification profile MAY
-impose finite limits. This specification defines the logical accounting and failure positions used
-when such a profile is selected; profile defaults and configuration interfaces are not language
-rules.
+### What counts toward each limit
 
-### Accounting rules
+Use the counts below regardless of how much memory an implementation uses.
 
-The following counters are logical counters, not host allocation sizes:
-
-- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
-  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
-  independent of decoded string or key expansion.
-- **Nesting depth** does not apply. CONF rejects constructs beyond the specified root plus one
-  section level and does not use this dimension.
-- **Total values** count each semantic value node once, before it is stored. Each assignment
-  contributes one `string`; the root and one-level section tables are structural and do not
-  contribute a value node. Comments, whitespace, and source delimiters do not count.
-- **Table entries** count each key/value member inserted into any semantic table once, in one
-  global document counter. Reopening a section adds only new members. A duplicate does not create
-  a successful member. The root table itself is not an entry.
+- **Input bytes** count the complete original input, including an accepted BOM.
+  A parser with an input limit stops at the first input byte that would exceed
+  the limit. Count the original bytes before decoding strings or keys.
+- **Nesting depth** does not apply. CONF rejects constructs beyond the specified
+  root plus one section level and does not use this dimension.
+- **Total values** count one string per assignment, before storing it. The root
+  table, section tables, comments, whitespace, and punctuation add nothing to
+  this count.
+- **Table entries** count each key/value member inserted into any semantic table
+  once, in one global document counter. Reopening a section adds only new
+  members. A rejected duplicate adds no entry. The root table itself is not an
+  entry.
 - **Array elements** do not apply. CONF has no arrays.
-- **String bytes** count UTF-8 bytes in decoded semantic string values after CONF edge trimming.
-  The count is global across the document; an empty string contributes zero.
-- **Key bytes** count UTF-8 bytes in decoded semantic key components, including section names.
-  The count is global; brackets and other structural delimiters are not decoded key bytes.
-- **Retained comment bytes** count source bytes of comments retained by a source-preserving
-  representation, including the marker, comment text, and its source line-ending bytes. A parse
-  that discards comments does not charge this counter.
-- **Output bytes** count emitted UTF-8/source bytes in the canonical or source-preserving result.
-  If a selected profile would be exceeded, the result is unsuccessful. Output accounting is based
-  on bytes, not characters.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after
+  CONF edge trimming. The count is global across the document; an empty string
+  contributes zero.
+- **Key bytes** count UTF-8 bytes in decoded keys and key components, including
+  section names. The count is global; brackets and other structural delimiters
+  are not decoded key bytes.
+- **Retained comment bytes** count source bytes of comments retained by a
+  source-preserving representation, including the marker, comment text, and its
+  source line-ending bytes. A parse that discards comments does not charge this
+  counter.
+- **Output bytes** count emitted UTF-8/source bytes in the canonical or
+  source-preserving result. If a configured limit would be exceeded, the result
+  is unsuccessful. Output accounting is based on bytes, not characters.
 
-When a selected profile rejects input, the failure is positioned before the source range whose
-accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
-inclusion would exceed the limit. For the other limits, it is the declaration or source range
-whose accounting would exceed the profile.
+Report a limit error where the input first puts the count over the limit. For an
+input-byte limit, report the first byte that would exceed it. For the other
+limits, it is the declaration or source range that would put the count over the
+limit.
 
-The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`, and
-`too-large.limits` sets `input-bytes=1`.
+## Canonical output
 
-## Canonical encoding
-
-Canonical encoding serializes the semantic result without comments or source trivia.
+Canonical output writes the parsed result in a standard form and omits comments.
 
 1. The output is valid UTF-8 with LF line endings.
-2. Root assignments are emitted before sections.
-3. Root keys and section names are sorted by decoded UTF-8 bytes in lexicographic order.
-4. Assignments within each section are sorted by decoded UTF-8 bytes.
-5. Non-empty assignments use exactly one ASCII space on each side of `=`. An empty assignment is
-   emitted as `key =` with no trailing horizontal whitespace. Section headers contain no interior
-   padding (`[name]`).
-6. Root assignments and sections are separated by exactly one empty LF line. Consecutive sections
-   are separated by exactly one empty LF line. No leading or trailing empty line is emitted.
-7. An empty semantic result encodes as zero bytes. A non-empty document ends with exactly one
-   LF.
-8. A value is emitted as raw text without quoting or escaping. If that would change the semantic
-   string because of edge whitespace, a comment boundary, a line ending, a forbidden control, or
-   another unrepresentable byte, canonical encoding fails with `unsupported-representation`.
+1. Root assignments are emitted before sections.
+1. Root keys and section names are sorted by the UTF-8 bytes of the decoded
+   names.
+1. Assignments within each section are sorted by decoded UTF-8 bytes.
+1. Non-empty assignments use exactly one ASCII space on each side of `=`. An
+   empty assignment is emitted as `key =` with no trailing horizontal
+   whitespace. Section headers contain no interior padding (`[name]`).
+1. Emit exactly one blank line between the root assignments and the first
+   section when both are present, and between consecutive sections. Omit leading
+   and trailing blank lines.
+1. An empty root table encodes as zero bytes. Nonempty output ends with exactly
+   one LF.
+1. A value is emitted as raw text without quoting or escaping. A leading `#`
+   would start a comment because canonical assignments place a space after `=`.
+   Canonical encoding fails with `unsupported-representation` if a value begins
+   with `#`, has edge whitespace, contains an inline comment boundary or a
+   control character, or contains invalid UTF-8.
 
-Canonical output MUST reparse to an equivalent semantic result. Comments are never emitted by
-semantic canonical encoding.
+Canonical output MUST reparse to an equivalent parsed result.
 
-## Source-preserving rendering
+## Source-preserving output
 
-Source-preserving rendering is separate from the semantic result. If an implementation provides it,
-rendering an unmodified valid CONF source MUST reproduce the input byte-for-byte,
-including BOM, line endings, final-newline state, indentation, blank lines, comments, raw value
-spelling, and statement order.
+Source-preserving rendering is separate from the parsed result. If an
+implementation provides it, rendering an unmodified valid CONF source MUST
+reproduce the input byte-for-byte, including BOM, line endings, final-newline
+state, indentation, blank lines, comments, raw value spelling, and statement
+order.
 
-The semantic result does not include source trivia. This specification does not define
-source-preserving data structures or editing operations.
+Host APIs and editing operations are outside this specification.
 
-## Executable examples and coverage
-
-The executable fixture corpus is the five flat category directories under
-[`tests/fixtures/spec/conf/`](../tests/fixtures/spec/conf/). A source file and its artifacts are
-sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
-`<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
-ordinary lossless cases use expected output, and limits cases use `<stem>.limits` plus expected
-values or an expected error. An optional lossless modification case also carries
-`<stem>.changes` together with post-change `<stem>.expected.values` and
-`<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
-instructions for a host configuration-modification API; it is not CONF grammar. The Go
-language-local specification test scans these directories deterministically; there is no separate
-index or validator command.
-
-The specification corpus covers root and section assignments, empty and raw values, whitespace,
-comments, literal comment markers, duplicates, conflicts, repeated sections, valid and invalid UTF-8,
-BOM handling, final-line handling, canonical ordering, source-preserving identity, optional
-configuration-modification cases under lossless, and accepted/rejected limit settings. Every source
-has its expected artifact beside it.
-
-## Explicit non-features
+## Features outside this format
 
 CONF does not define:
 
@@ -396,17 +371,16 @@ CONF does not define:
 - last-write-wins duplicate handling;
 - implicit conversion to numbers, booleans, dates, or null.
 
-## Compatibility evidence and versioning
+## Dialect compatibility
 
-There is no universal `.conf` grammar. The reviewed sources are evidence for the compatibility
-boundary, not CONF syntax:
+CONF is independent of CFX and application-specific `.conf` formats such as
+Apache and NGINX configuration.
 
-| Source | Owner | Scope and relevant behavior | Disposition and rationale | Review date |
-|---|---|---|---|---|
-| [Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html) | Apache Software Foundation | Apache server directives, line continuation, quoting, includes, and expansion. | Adopted only as evidence of one `.conf` family; directive, continuation, include, and expansion semantics are rejected because CONF is a bounded data language. | 2026-08-29 |
-| [NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX / F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts, and hash comments. | Adopted only as evidence of a distinct `.conf` family; directives, semicolons, blocks, and server contexts are rejected because they are application-specific. | 2026-08-29 |
-
-CONF is closed after approval. Later changes may correct contradictions or clarify text, but
-changes to accepted syntax or semantics require a separately approved version.
-
-Last reviewed: 2026-09-22
+| Source | Owner | Scope and relevant behavior | Review date | |---|---|---|---|
+|
+[Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html)
+| Apache Software Foundation | Apache server directives, line continuation,
+quoting, includes, and expansion. | 2026-08-29 | |
+[NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX
+/ F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts,
+and hash comments. | 2026-08-29 |

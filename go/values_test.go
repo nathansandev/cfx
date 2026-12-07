@@ -101,50 +101,50 @@ func TestTablePathAndSplitPath(t *testing.T) {
 func TestValueTypesAndNames(t *testing.T) {
 	cases := []struct {
 		value Value
-		kind  Type
+		kind  ValueKind
 		name  string
 	}{
-		{String{S: "x"}, StringType, "string"},
-		{Int{I: 1}, IntType, "integer"},
-		{Float{F: 1}, FloatType, "float"},
-		{Bool{B: true}, BoolType, "boolean"},
-		{Null{}, NullType, "null"},
-		{Array{}, ArrayType, "array"},
-		{TableValue{T: Table{}}, TableType, "table"},
+		{String{S: "x"}, KindString, "string"},
+		{Int{I: 1}, KindInt, "integer"},
+		{Float{F: 1}, KindFloat, "float"},
+		{Bool{B: true}, KindBool, "boolean"},
+		{Null{}, KindNull, "null"},
+		{Array{}, KindArray, "array"},
+		{TableValue{T: Table{}}, KindTable, "table"},
 	}
 	for _, tc := range cases {
-		if got := tc.value.Type(); got != tc.kind || got.String() != tc.name {
-			t.Errorf("%T Type() = %q (%d), want %q (%d)", tc.value, got.String(), got, tc.name, tc.kind)
+		if got := tc.value.Kind(); got != tc.kind || got.String() != tc.name {
+			t.Errorf("%T Kind() = %q (%d), want %q (%d)", tc.value, got.String(), got, tc.name, tc.kind)
 		}
 	}
-	if got := Type(99).String(); got != "unknown" {
-		t.Errorf("unknown Type.String() = %q", got)
+	if got := ValueKind(99).String(); got != "unknown" {
+		t.Errorf("unknown ValueKind.String() = %q", got)
 	}
 }
 
 func TestDocumentAssertionsAndEquality(t *testing.T) {
-	first := &Document{
+	first := &Config{
 		Root: Table{
 			"value":  Float{F: math.Copysign(0, -1)},
 			"nested": TableValue{T: Table{"ok": Bool{B: true}}},
 		},
 		Assertions: map[string]string{"value": "float"},
 	}
-	second := &Document{
+	second := &Config{
 		Root: Table{
 			"value":  Float{F: math.Copysign(0, -1)},
 			"nested": TableValue{T: Table{"ok": Bool{B: true}}},
 		},
 		Assertions: map[string]string{"value": "float"},
 	}
-	if !DocumentEqual(first, second) || !first.Equal(second) {
+	if !ConfigEqual(first, second) || !first.Equal(second) {
 		t.Fatal("equal documents were not equal")
 	}
 	if got, ok := first.Assertion("value"); !ok || got != "float" {
 		t.Fatalf("Assertion(value) = (%q, %v)", got, ok)
 	}
 	second.Root["value"] = Float{F: 0}
-	if DocumentEqual(first, second) {
+	if ConfigEqual(first, second) {
 		t.Fatal("signed zeroes were treated as equal")
 	}
 	if _, ok := first.Assertion(""); ok {

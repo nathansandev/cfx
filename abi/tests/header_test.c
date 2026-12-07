@@ -18,21 +18,22 @@ void cfx_header_compile_surface(void) {
                           const uint8_t *,
                           uint64_t,
                           const cfx_parse_options_t *,
-                          cfx_document_t **,
+                          cfx_config_t **,
                           cfx_error_t **) = cfx_parse_bytes;
-    cfx_status_t (*write)(const cfx_document_t *,
-                          cfx_output_format_t,
-                          cfx_write_fn,
-                          void *,
-                          cfx_error_t **) = cfx_document_write;
-    cfx_status_t (*edit)(cfx_document_t *,
-                         const cfx_path_t *,
-                         const cfx_value_builder_t *,
-                         uint64_t,
-                         cfx_error_t **) = cfx_document_insert_assignment;
-
+    cfx_status_t (*parse_file)(cfx_instance_t *,
+                               cfx_mode_t,
+                               const char *,
+                               const cfx_parse_options_t *,
+                               cfx_config_t **,
+                               cfx_error_t **) = cfx_parse_file;
+    cfx_status_t (*write)(const cfx_config_t *, cfx_write_fn, void *,
+                          cfx_error_t **) = cfx_config_encode;
+    cfx_status_t (*edit)(cfx_syntax_document_t *, const cfx_path_t *,
+                          const cfx_value_builder_t *, uint64_t,
+                          cfx_error_t **) = cfx_syntax_document_insert_assignment;
     (void)create;
     (void)parse;
+    (void)parse_file;
     (void)write;
     (void)edit;
     (void)cfx_abi_version;

@@ -10,6 +10,31 @@ import (
 	"testing"
 )
 
+func TestEncodePreservesDistinctAssertionPaths(t *testing.T) {
+	const source = "\"a.b\": int = 1\n\"[0]\": bool = true\n[a]\nb: string = \"text\"\n"
+	opts := Options{Mode: ModeCfx}
+	doc, err := ParseReader(strings.NewReader(source), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{`"a.b"`: "int", `"[0]"`: "bool", "a.b": "string"} {
+		if got, ok := doc.Assertion(path); !ok || got != want {
+			t.Errorf("Assertion(%q) = (%q, %v), want %q", path, got, ok, want)
+		}
+	}
+	encoded, err := Encode(doc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundTrip, err := ParseReader(bytes.NewReader(encoded), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ConfigEqual(doc, roundTrip) {
+		t.Fatalf("canonical encoding changed values or assertions: %s", encoded)
+	}
+}
+
 func TestMarshalConfCanonicalDocument(t *testing.T) {
 	input := map[string]any{
 		"z": "last",
@@ -67,7 +92,7 @@ func TestMarshalCfxCanonicalValues(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("CFX output = %q, want %q", got, want)
 	}
-	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes(got, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatalf("canonical output did not parse: %v", err)
 	}
@@ -91,7 +116,7 @@ func TestMarshalCfxHostArrayOfTables(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("array-of-tables output = %q, want %q", got, want)
 	}
-	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes(got, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatalf("array-of-tables output did not parse: %v", err)
 	}
@@ -120,7 +145,7 @@ func TestMarshalCfxNestedArrayOfTablesRemainInline(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("nested array-of-tables output = %q, want %q", got, want)
 	}
-	doc, err := ParseCST(got, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes(got, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatalf("nested array-of-tables output did not parse: %v", err)
 	}
@@ -130,7 +155,7 @@ func TestMarshalCfxNestedArrayOfTablesRemainInline(t *testing.T) {
 }
 
 func TestMarshalCfxArrayEntryAssertionsUseIndexedPaths(t *testing.T) {
-	document := &Document{
+	document := &Config{
 		Root: Table{"products": Array{V: []Value{
 			TableValue{T: Table{"name": String{S: "Hammer"}}},
 		}}},
@@ -149,7 +174,7 @@ func TestMarshalCfxKeepsInlineTablesWhenPromotingArrayEntries(t *testing.T) {
 	const source = "items = [{ inner = { x = 1 } }]\n"
 	const want = "[[items]]\ninner = { x = 1 }\n"
 	opts := Options{Mode: ModeCfx}
-	doc, err := Parse(strings.NewReader(source), opts)
+	doc, err := ParseReader(strings.NewReader(source), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +182,7 @@ func TestMarshalCfxKeepsInlineTablesWhenPromotingArrayEntries(t *testing.T) {
 	if err != nil || string(got) != want {
 		t.Fatalf("Marshal = %q, %v; want %q", got, err, want)
 	}
-	reparsed, err := Parse(bytes.NewReader(got), opts)
+	reparsed, err := ParseReader(bytes.NewReader(got), opts)
 	if err != nil || !doc.Equal(reparsed) {
 		t.Fatalf("canonical round trip = %#v, %v", reparsed, err)
 	}
@@ -229,7 +254,7 @@ func TestMarshalStructTagsAndParsedAssertions(t *testing.T) {
 		t.Fatalf("pointer struct output = %q, err=%v", got, err)
 	}
 
-	doc, err := ParseCST([]byte("value: INT = 1\n"), Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes([]byte("value: INT = 1\n"), Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +269,7 @@ func TestMarshalStructTagsAndParsedAssertions(t *testing.T) {
 
 func TestMarshalRoundTripAndDeterminism(t *testing.T) {
 	source := []byte("[server]\nhost = \"localhost\"\nport = 8080\nitems = [1, 2]\n")
-	doc, err := ParseCST(source, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes(source, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,11 +284,11 @@ func TestMarshalRoundTripAndDeterminism(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("marshal output was not deterministic: %q vs %q", first, second)
 	}
-	roundTrip, err := ParseCST(first, Options{Mode: ModeCfx})
+	roundTrip, err := ParseSyntaxBytes(first, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !DocumentEqual(doc.Values(), roundTrip.Values()) {
+	if !ConfigEqual(doc.Values(), roundTrip.Values()) {
 		t.Fatalf("round-trip values differ: %#v vs %#v", doc.Values(), roundTrip.Values())
 	}
 }
@@ -567,7 +592,7 @@ func TestMarshalCanonicalIdempotenceAndRepresentability(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatalf("not deterministic: %q vs %q", first, second)
 	}
-	doc, err := ParseCST(first, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxBytes(first, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatalf("canonical output not parseable: %v", err)
 	}
@@ -625,7 +650,7 @@ func TestMarshalFileResolvesModes(t *testing.T) {
 	if err := MarshalFile(confPath, map[string]any{"name": "demo"}, Options{Mode: ModeAuto}); err != nil {
 		t.Fatal(err)
 	}
-	conf, err := ParseCSTFile(confPath, Options{Mode: ModeAuto})
+	conf, err := ParseSyntaxFile(confPath, Options{Mode: ModeAuto})
 	if err != nil || conf.Mode() != ModeConf {
 		t.Fatalf("CONF file round-trip = doc=%#v, err=%v", conf, err)
 	}
@@ -634,7 +659,7 @@ func TestMarshalFileResolvesModes(t *testing.T) {
 	if err := MarshalFile(iniPath, map[string]any{"name": "demo"}, Options{Mode: ModeAuto}); err != nil {
 		t.Fatal(err)
 	}
-	ini, err := ParseCSTFile(iniPath, Options{Mode: ModeAuto})
+	ini, err := ParseSyntaxFile(iniPath, Options{Mode: ModeAuto})
 	if err != nil || ini.Mode() != ModeIni {
 		t.Fatalf("INI file round-trip = doc=%#v, err=%v", ini, err)
 	}
@@ -643,7 +668,7 @@ func TestMarshalFileResolvesModes(t *testing.T) {
 	if err := MarshalFile(cfxPath, map[string]any{"port": 8080}, Options{Mode: ModeAuto}); err != nil {
 		t.Fatal(err)
 	}
-	cfxDoc, err := ParseCSTFile(cfxPath, Options{Mode: ModeAuto})
+	cfxDoc, err := ParseSyntaxFile(cfxPath, Options{Mode: ModeAuto})
 	if err != nil || cfxDoc.Mode() != ModeCfx {
 		t.Fatalf("CFX file round-trip = doc=%#v, err=%v", cfxDoc, err)
 	}

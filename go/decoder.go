@@ -116,10 +116,12 @@ func (d *Decoder) decodeTableToMap(tbl Table, dst reflect.Value, depth int) erro
 	valType := dst.Type().Elem()
 
 	for key, val := range tbl {
-		// Convert key to the map's key type.
 		mk := reflect.ValueOf(key)
 		if !mk.Type().AssignableTo(keyType) {
-			return decodeErrorf("decode: map key type %s cannot hold string %q", keyType, key)
+			if keyType.Kind() != reflect.String {
+				return decodeErrorf("decode: map key type %s cannot hold string %q", keyType, key)
+			}
+			mk = mk.Convert(keyType)
 		}
 
 		// Create a new value of the map's value type and decode into it.

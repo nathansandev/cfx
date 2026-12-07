@@ -66,8 +66,8 @@ class value {
 
 class value_view {
  public:
-  // A value_view borrows the value storage. It is valid only while the owning
-  // document/value remains alive and is not replaced by an edit.
+  // A value_view borrows its value. Keep the owning config or value alive, and
+  // reacquire the view after an edit replaces that value.
   value_view() noexcept = default;
   explicit value_view(const value* owner) noexcept : owner_(owner) {}
 

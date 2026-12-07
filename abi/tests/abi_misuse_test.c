@@ -16,17 +16,15 @@ static void test_deallocate(void *user_data, void *pointer) {
 }
 
 /*
- * This executable is intentionally provider-facing: Plan 100 supplies the
- * implementation and build target.  It records the required negative ABI
- * behavior without depending on parser-private types or test hooks.
+ * Tests invalid ABI usage without depending on parser internals or test hooks.
  */
 int main(void) {
     cfx_instance_t *first = NULL;
     cfx_instance_t *second = NULL;
     cfx_parse_options_t *options = NULL;
-    cfx_document_t *document = NULL;
-    cfx_document_t *lossless_document = NULL;
-    cfx_document_t *mode_document = NULL;
+    cfx_config_t *document = NULL;
+    cfx_syntax_document_t *lossless_document = NULL;
+    cfx_config_t *mode_document = NULL;
     cfx_path_t *first_path = NULL;
     cfx_path_t *second_path = NULL;
     cfx_value_t *root = NULL;
@@ -48,7 +46,7 @@ int main(void) {
     const uint64_t component_sizes[] = {sizeof(key) - 1};
     uint64_t revision = 0;
 
-    /* An unsupported requested ABI version is explicit and non-negotiable. */
+    /* Reject unsupported ABI versions. */
     cfx_instance_t *unsupported = NULL;
     assert(cfx_instance_create(CFX_ABI_VERSION + UINT32_C(1),
                                NULL,
@@ -77,7 +75,7 @@ int main(void) {
            CFX_STATUS_OK);
     assert(error == NULL);
 
-    /* AUTO is not content sniffing, and all concrete modes have entry points. */
+    /* Byte parsing rejects CFX_MODE_AUTO and accepts explicit language modes. */
     assert(cfx_parse_bytes(first,
                            CFX_MODE_AUTO,
                            NULL,
@@ -96,7 +94,7 @@ int main(void) {
                            NULL,
                            &mode_document,
                            &error) == CFX_STATUS_OK);
-    assert(cfx_document_release(mode_document) == CFX_STATUS_OK);
+    assert(cfx_config_release(mode_document) == CFX_STATUS_OK);
     mode_document = NULL;
     assert(cfx_parse_bytes(first,
                            CFX_MODE_CFX,
@@ -105,7 +103,7 @@ int main(void) {
                            NULL,
                            &mode_document,
                            &error) == CFX_STATUS_OK);
-    assert(cfx_document_release(mode_document) == CFX_STATUS_OK);
+    assert(cfx_config_release(mode_document) == CFX_STATUS_OK);
     mode_document = NULL;
 
     /* Limits are explicit and checked before the parser grows its document. */
@@ -127,8 +125,6 @@ int main(void) {
     options = NULL;
 
     assert(cfx_parse_options_create(first, &options, &error) == CFX_STATUS_OK);
-    assert(cfx_parse_options_set_layer(options, CFX_DOCUMENT_LAYER_SEMANTIC, &error) ==
-           CFX_STATUS_OK);
     assert(cfx_parse_bytes(first,
                            CFX_MODE_INI,
                            source,
@@ -151,34 +147,23 @@ int main(void) {
                            1,
                            &second_path,
                            &error) == CFX_STATUS_OK);
-    assert(cfx_document_lookup(document, second_path, &value, &error) ==
+    assert(cfx_config_lookup(document, second_path, &value, &error) ==
            CFX_STATUS_ABI_MISUSE);
     assert(error != NULL);
     assert(cfx_error_release(error) == CFX_STATUS_OK);
     error = NULL;
 
-    assert(cfx_document_root(document, &root) == CFX_STATUS_OK);
+    assert(cfx_config_root(document, &root) == CFX_STATUS_OK);
     assert(cfx_value_table_lookup(root, key, key_size, &value, &error) == CFX_STATUS_OK);
     assert(cfx_value_get_string(value, &borrowed, &borrowed_size) == CFX_STATUS_OK);
     assert(borrowed != NULL && borrowed_size == 5);
 
-    /* Semantic documents expose reads but reject source-preserving edits. */
-    assert(cfx_value_builder_create(first, CFX_VALUE_KIND_STRING, &builder, &error) ==
-           CFX_STATUS_OK);
-    assert(cfx_value_builder_set_string(builder, key, key_size, &error) == CFX_STATUS_OK);
-    assert(cfx_document_replace_scalar(document,
-                                       first_path,
-                                       builder,
-                                       CFX_REVISION_INITIAL,
-                                       &error) == CFX_STATUS_UNSUPPORTED_REPRESENTATION);
-    assert(error != NULL);
-    assert(cfx_error_release(error) == CFX_STATUS_OK);
-    error = NULL;
-    assert(cfx_value_builder_release(builder) == CFX_STATUS_OK);
-    builder = NULL;
+    /* Each owning handle is accepted only by the matching API. */
+    assert(cfx_syntax_document_root((cfx_syntax_document_t *)document, &root) ==
+           CFX_STATUS_ABI_MISUSE);
 
     /* The value and its borrowed bytes both expire with their document. */
-    assert(cfx_document_release(document) == CFX_STATUS_OK);
+    assert(cfx_config_release(document) == CFX_STATUS_OK);
     document = NULL;
     assert(cfx_value_kind(value, &stale_kind) == CFX_STATUS_ABI_MISUSE);
     (void)borrowed;
@@ -188,9 +173,7 @@ int main(void) {
     assert(cfx_instance_release(first) == CFX_STATUS_ABI_MISUSE);
 
     assert(cfx_parse_options_create(first, &options, &error) == CFX_STATUS_OK);
-    assert(cfx_parse_options_set_layer(options, CFX_DOCUMENT_LAYER_LOSSLESS, &error) ==
-           CFX_STATUS_OK);
-    assert(cfx_parse_bytes(first,
+    assert(cfx_parse_syntax_bytes(first,
                            CFX_MODE_INI,
                            lossless_source,
                            sizeof(lossless_source) - 1,
@@ -200,13 +183,13 @@ int main(void) {
     assert(cfx_parse_options_release(options) == CFX_STATUS_OK);
     options = NULL;
 
-    assert(cfx_document_root(lossless_document, &root) == CFX_STATUS_OK);
+    assert(cfx_syntax_document_root(lossless_document, &root) == CFX_STATUS_OK);
     assert(cfx_table_iterator_create(root, &iterator, &error) == CFX_STATUS_OK);
-    assert(cfx_document_revision(lossless_document, &revision) == CFX_STATUS_OK);
+    assert(cfx_syntax_document_revision(lossless_document, &revision) == CFX_STATUS_OK);
     assert(cfx_value_builder_create(first, CFX_VALUE_KIND_STRING, &builder, &error) ==
            CFX_STATUS_OK);
     assert(cfx_value_builder_set_string(builder, key, key_size, &error) == CFX_STATUS_OK);
-    assert(cfx_document_insert_assignment(lossless_document,
+    assert(cfx_syntax_document_insert_assignment(lossless_document,
                                           first_path,
                                           builder,
                                           revision,
@@ -227,7 +210,7 @@ int main(void) {
     assert(cfx_iterator_destroy(iterator) == CFX_STATUS_OK);
     iterator = NULL;
 
-    assert(cfx_document_release(lossless_document) == CFX_STATUS_OK);
+    assert(cfx_syntax_document_release(lossless_document) == CFX_STATUS_OK);
     lossless_document = NULL;
     assert(cfx_path_release(first_path) == CFX_STATUS_OK);
     first_path = NULL;

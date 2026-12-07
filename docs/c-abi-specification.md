@@ -1,94 +1,109 @@
 # CFX C ABI
 
-The C ABI for the CFX library has a public surface of only `abi/cfx.h`
-(C17). Opaque handles, fixed-width integers, no struct layouts, no C `enum`
-types, no exceptions across the boundary. Input and text-data outputs are byte
-views and are not necessarily NUL-terminated. `cfx_version_string()` is the
-header-only exception: it returns a NUL-terminated compile-time string.
+`abi/cfx.h` is the public C17 header for the CFX ABI. It exposes opaque handles
+and fixed-width integer types. The public signatures omit structure layouts and
+C `enum` types. Exceptions must never cross the ABI boundary. A byte view
+consists of a pointer and a length. Input and output byte views may lack a
+terminating NUL. The header-only `cfx_version_string()` returns a NUL-terminated
+compile-time string.
 
-## ABI ownership
+## Where the ABI is defined
 
-| Role | Owner |
-|---|---|
-| Public header | `abi/cfx.h`; it includes `abi/cfx_version.h` for the compile-time release version |
-| Normative prose | this document (`docs/c-abi-specification.md`) |
-| Implementation / sole provider | independent C library in `c/` (`c/src/cfx.c`, `c/CMakeLists.txt`) |
-| Non-consumers | C++, Rust, and Go **native** parsers must not call or link this ABI |
-| Future bindings | secondary-language wrappers consume this ABI only; they must not re-parse grammar |
+The public C ABI is declared in `abi/cfx.h`, which includes `abi/cfx_version.h`
+for the compile-time release version. This specification defines the ABI's
+behavior. The C library in `c/` is its sole implementation.
 
-The C implementation owns every ABI allocation path it exposes: instance
-allocators, owned handles, and release functions. ABI changes require a
-synchronized header, C provider, bindings, and tests, with `CFX_ABI_VERSION`
-updated.
+The native C++, Rust, and Go parsers must neither call nor link against the C
+ABI. For other languages, we recommend using the C ABI.
 
-`CFX_ABI_VERSION` is the numeric binary-compatibility negotiation token: major in the high 16 bits,
-minor in the low 16. Its current value is `0.1`, and `cfx_abi_version()` returns that token. It is
-not a separate CFX project release version. `cfx_instance_create` continues to require an exact
-match with this token.
+The C implementation manages allocations through its instance allocators and
+exposes release functions for owned handles. Update the header,
+`CFX_ABI_VERSION`, the C implementation, bindings, and tests together when a
+change breaks binary compatibility.
 
-The CFX project release version is the single Git-tag-derived SemVer used throughout the project.
-CMake consumers receive the generated version header through the `CFX_USE_GENERATED_VERSION`
-target compile definition. `cfx_version_string()` returns `CFX_VERSION_STRING` from the version
-header. The accessor is header-only. The CONF and INI specifications define closed syntax and
-semantics and use the CFX Git tag as their release label.
+The current ABI version is 0.2. `CFX_ABI_VERSION` encodes the major version in
+the high 16 bits and the minor version in the low 16 bits of a `uint32_t`.
+`cfx_abi_version()` returns this token. The `requested_version` argument to
+`cfx_instance_create` must match it exactly.
 
----
+The CFX project derives its release version from Git tags using SemVer. CMake
+consumers receive the generated version header through the
+`CFX_USE_GENERATED_VERSION` target compile definition. The header-only
+`cfx_version_string()` returns `CFX_VERSION_STRING` from the version header. The
+CONF and INI specifications define closed syntax and semantics and use the CFX
+Git tag as their release label.
+
+______________________________________________________________________
 
 ## Status and errors
 
-Every operational call returns `cfx_status_t`. The exceptions are `cfx_abi_version()` (`uint32_t`)
-and the header-only `cfx_version_string()` (`const char *`).
+All ABI functions return `cfx_status_t` except the two version accessors.
+`cfx_abi_version()` returns `uint32_t`, and `cfx_version_string()` returns
+`const char *`.
 
-| Status | Meaning |
-| --- | --- |
-| `CFX_STATUS_OK` | success |
-| `CFX_STATUS_INVALID_ARGUMENT` | bad null output pointer or byte view, kind, path, index, layer, limit id, format, etc. |
-| `CFX_STATUS_OUT_OF_MEMORY` | allocation failed |
-| `CFX_STATUS_INVALID_MODE` | mode not CONF/INI/CFX for `cfx_parse_bytes` |
-| `CFX_STATUS_PARSE_ERROR` | language/parse failure (see error code) |
-| `CFX_STATUS_ABI_MISUSE` | null/dead/stale handle, cross-instance mix, live children on instance release |
-| `CFX_STATUS_UNSUPPORTED_ABI_VERSION` | `requested_version != CFX_ABI_VERSION` |
-| `CFX_STATUS_UNSUPPORTED_REPRESENTATION` | e.g. edit/lossless output on semantic doc; unrepresentable value |
-| `CFX_STATUS_RESOURCE_LIMIT` | a configured limit was hit |
-| `CFX_STATUS_IO_FAILURE` | write callback returned non-OK |
-| `CFX_STATUS_BUFFER_TOO_SMALL` | copy destination capacity too small |
-| `CFX_STATUS_STALE_REVISION` | edit `expected_revision` mismatch |
-| `CFX_STATUS_ITERATOR_INVALIDATED` | iterator after invalidating edit |
-| `CFX_STATUS_END` | iterator finished (not an error) |
+| Status | Meaning | | --- | --- | | `CFX_STATUS_OK` | The operation succeeded.
+| | `CFX_STATUS_INVALID_ARGUMENT` | A required output pointer is null, or an
+argument such as a byte view, value kind, path, index, or limit identifier is
+invalid. | | `CFX_STATUS_OUT_OF_MEMORY` | Memory allocation failed. | |
+`CFX_STATUS_INVALID_MODE` | The parse mode is unsupported or automatic detection
+could not identify the file format. | | `CFX_STATUS_PARSE_ERROR` | Parsing
+failed. An error code can identify the specific failure. | |
+`CFX_STATUS_ABI_MISUSE` | Examples include null or stale handles, handles from
+another instance where disallowed, and attempts to release an instance with live
+children. | | `CFX_STATUS_UNSUPPORTED_ABI_VERSION` |
+`requested_version != CFX_ABI_VERSION` | |
+`CFX_STATUS_UNSUPPORTED_REPRESENTATION` | The requested value or operation
+cannot be represented in the selected format. | | `CFX_STATUS_RESOURCE_LIMIT` |
+The operation exceeded a configured limit. | | `CFX_STATUS_IO_FAILURE` | A file
+could not be opened, read, or closed, or the write callback returned a failure.
+| | `CFX_STATUS_BUFFER_TOO_SMALL` | The destination capacity was too small for
+the copy. | | `CFX_STATUS_STALE_REVISION` | The edit supplied an
+`expected_revision` that differs from the current revision. | |
+`CFX_STATUS_ITERATOR_INVALIDATED` | The iterator predates an edit that changed
+the document revision. | | `CFX_STATUS_END` | The iterator reached the end
+successfully. |
 
-Structured categories are `cfx_error_code_t` values (`CFX_ERROR_*`), including
-`CFX_ERROR_INVALID_ARGUMENT`. Numeric order of codes is not API behavior.
-Message text is diagnostic only.
+Use the returned status to determine whether the call succeeded. When an error
+handle is available, use its `cfx_error_code_t` value (`CFX_ERROR_*`) for
+structured handling. Compare named codes directly. Error messages are for
+diagnostics.
 
-Optional `cfx_error_t **out_error`: pass null to ignore the handle; otherwise
-on many failures the library may set an owned error. Release exactly once with
-`cfx_error_release`. Some early failures (null required outs, wrong scalar
-kind on accessors without an error out-param, some null-view checks) return a
-status only and leave `*out_error` null or untouched. Version-mismatch errors
-may be allocated with the caller's allocator without an instance;
-`cfx_error_release` still works.
+Pass `NULL` for `out_error` to skip the error handle. When you supply that
+parameter, a failure may return an owned `cfx_error_t`. Initialize the output
+variable to `NULL` before the call and release any returned handle exactly once
+with `cfx_error_release`. Some failures report only a status, including missing
+required output pointers and scalar getter calls with the wrong value kind. If
+the library cannot allocate a requested error handle, some calls return
+`CFX_STATUS_OUT_OF_MEMORY` in place of the original failure status.
 
-`cfx_error_code`, `cfx_error_message` (borrowed view), `cfx_error_copy_message`,
-`cfx_error_position`, `cfx_error_first_declaration_position`.
+Use `cfx_error_code` to read the error code, `cfx_error_message` to borrow the
+diagnostic message, or `cfx_error_copy_message` to copy it.
 
-Positions: zero-based byte offset, one-based line, one-based Unicode-scalar
-column when `present != 0`. Parse failures often have a position. Many API
-failures leave `present == 0`. Duplicate/conflict parse errors may also fill
-first-declaration position; all three fields of a position group are present
-or absent together.
+`cfx_error_position` reports a zero-based byte offset, a one-based line number,
+and a one-based column counted in Unicode scalar values. All three fields are
+present together when `present != 0`. Duplicate declaration or conflict errors
+may also report where the first declaration occurred through
+`cfx_error_first_declaration_position`.
 
 ### Failure and outputs
 
-- Required handle outs (`out_document`, `out_path`, …): on entry paths that
-  clear them, failure leaves `*out == NULL`.
-- Required scalar outs: if the pointer itself is null →
-  `CFX_STATUS_INVALID_ARGUMENT`. If the handle is stale/invalid →
-  `CFX_STATUS_ABI_MISUSE` and scalar outs are not updated.
-- Stale borrowed values/views after document release or a successful non-no-op
-  edit: further value APIs return `CFX_STATUS_ABI_MISUSE`. Do not dereference
-  retained byte pointers after that lifetime.
+When the output pointer is non-null, the following functions set the handle
+output to `NULL` before further validation and leave it null on failure.
 
----
+- `cfx_instance_create`, `cfx_parse_options_create`, `cfx_parse_bytes`,
+  `cfx_parse_file`, `cfx_parse_syntax_bytes`, `cfx_parse_syntax_file`, and
+  `cfx_path_create`
+- `cfx_config_lookup`, `cfx_syntax_document_lookup`, `cfx_value_table_lookup`,
+  and `cfx_value_array_at`
+- `cfx_table_iterator_create`, `cfx_value_builder_create`, and all
+  `encode_to_buffer` and `render_to_buffer` functions
+
+Both root accessors leave their outputs unchanged on failure. Scalar accessors
+leave their outputs unchanged when the handle is null or stale. See
+[Iterators](#iterators) and [Serialization](#serialization) for those
+operations' output rules.
+
+______________________________________________________________________
 
 ## Instances and allocators
 
@@ -98,64 +113,63 @@ cfx_instance_create(requested_version, allocate, deallocate, user_data,
 cfx_instance_release(instance);
 ```
 
-**Create checks (in order):**
+`cfx_instance_create` checks its arguments in this order.
 
-1. `out_instance == NULL` → `INVALID_ARGUMENT`
-2. Exactly one of `allocate`/`deallocate` non-null → `INVALID_ARGUMENT`
-   (before version is considered; no error handle)
-3. `requested_version != CFX_ABI_VERSION` → `UNSUPPORTED_ABI_VERSION`,
-   optional orphan error with `CFX_ERROR_UNSUPPORTED_VERSION`
-4. Else create instance (both callbacks null = libc malloc/free; both set =
-   custom allocator)
+1. A null `out_instance` returns `CFX_STATUS_INVALID_ARGUMENT`.
+1. Providing only one allocator callback returns `CFX_STATUS_INVALID_ARGUMENT`
+   without an error handle.
+1. A version mismatch returns `CFX_STATUS_UNSUPPORTED_ABI_VERSION` and may
+   produce an error handle with code `CFX_ERROR_UNSUPPORTED_VERSION`.
+1. If both callbacks are null, the instance uses `malloc` and `free`. If both
+   are supplied, it uses the caller's allocator.
 
-An instance owns every child handle it creates. Release all children before
-`cfx_instance_release`. Live children → `ABI_MISUSE`, instance remains usable.
-Do not mix handles across instances → `ABI_MISUSE` (with
-`CFX_ERROR_ABI_MISUSE` when an error is produced).
+Release all live child handles before calling `cfx_instance_release`. If any
+remain, the call returns `CFX_STATUS_ABI_MISUSE` and the instance remains
+usable. When an operation takes multiple handles, use handles from the same
+instance.
 
-Allocator callbacks and `user_data` must stay valid until the instance and all
-children are gone. Matching allocate/deallocate pairs only.
+Keep the allocator callbacks and `user_data` valid through instance release. On
+a version mismatch, instance creation may allocate an error with the supplied
+allocator even though it creates no instance. Keep the callbacks and `user_data`
+valid until you release that error with `cfx_error_release`.
 
----
+______________________________________________________________________
 
-## Modes, layers, options, limits
+## Modes and parse options
 
-Modes: `CFX_MODE_CONF`, `CFX_MODE_INI`, `CFX_MODE_CFX`.  
-`CFX_MODE_AUTO` is reserved; `cfx_parse_bytes` rejects it with
-`INVALID_MODE` / `CFX_ERROR_INVALID_MODE`. No content sniffing. No
-filename-based entry point in this ABI.
+Pass `CFX_MODE_CONF`, `CFX_MODE_INI`, or `CFX_MODE_CFX` to select a grammar
+explicitly. Both file parsers accept `CFX_MODE_AUTO` to select the grammar from
+the filename. Both byte parsers require an explicit mode and return
+`CFX_STATUS_INVALID_MODE` for `CFX_MODE_AUTO`.
 
-Layers:
-
-- `CFX_DOCUMENT_LAYER_SEMANTIC` (default) — immutable semantic tree
-- `CFX_DOCUMENT_LAYER_LOSSLESS` — retains source; required for edits and
-  lossless serialization
+`cfx_parse_bytes` and `cfx_parse_file` return an immutable `cfx_config_t` with
+parsed values. `cfx_parse_syntax_bytes` and `cfx_parse_syntax_file` return a
+`cfx_syntax_document_t` that retains the source for editing and rendering.
 
 ```c
 cfx_parse_options_create(instance, &options, &error);
-cfx_parse_options_set_layer(options, layer, &error);
 cfx_parse_options_set_limit(options, dimension, limit, &error);
 cfx_parse_options_release(options);
 ```
 
-Null `options` on parse = semantic layer + defaults below. A created options
-handle starts with the same defaults. Setting a dimension to `0` is allowed
-and enforces a zero cap. Unknown layer or dimension id →
-`INVALID_ARGUMENT`.
+Pass `NULL` for `options` to use the defaults below. New options handles start
+with the same defaults. Set a limit to `0` to enforce a zero cap. An unknown
+limit identifier returns `CFX_STATUS_INVALID_ARGUMENT`.
 
-| Dimension | Default constant | Default |
-| --- | --- | --- |
-| `CFX_LIMIT_INPUT_BYTES` | `CFX_DEFAULT_LIMIT_INPUT_BYTES` | 16 MiB |
-| `CFX_LIMIT_NESTING_DEPTH` | `…_NESTING_DEPTH` | 256 |
-| `CFX_LIMIT_TOTAL_VALUES` | `…_TOTAL_VALUES` | 1_000_000 |
-| `CFX_LIMIT_TABLE_ENTRIES` | `…_TABLE_ENTRIES` | 1_000_000 |
-| `CFX_LIMIT_ARRAY_ELEMENTS` | `…_ARRAY_ELEMENTS` | 1_000_000 |
-| `CFX_LIMIT_STRING_BYTES` | `…_STRING_BYTES` | 16 MiB |
-| `CFX_LIMIT_KEY_BYTES` | `…_KEY_BYTES` | 1 MiB |
-| `CFX_LIMIT_RETAINED_COMMENT_BYTES` | `…_RETAINED_COMMENT_BYTES` | 16 MiB |
-| `CFX_LIMIT_OUTPUT_BYTES` | `…_OUTPUT_BYTES` | 16 MiB |
+| Dimension | Default constant | Default | | --- | --- | --- | |
+`CFX_LIMIT_INPUT_BYTES` | `CFX_DEFAULT_LIMIT_INPUT_BYTES` | 16 MiB | |
+`CFX_LIMIT_NESTING_DEPTH` | `CFX_DEFAULT_LIMIT_NESTING_DEPTH` | 256 | |
+`CFX_LIMIT_TOTAL_VALUES` | `CFX_DEFAULT_LIMIT_TOTAL_VALUES` | 1,000,000 | |
+`CFX_LIMIT_TABLE_ENTRIES` | `CFX_DEFAULT_LIMIT_TABLE_ENTRIES` | 1,000,000 | |
+`CFX_LIMIT_ARRAY_ELEMENTS` | `CFX_DEFAULT_LIMIT_ARRAY_ELEMENTS` | 1,000,000 | |
+`CFX_LIMIT_STRING_BYTES` | `CFX_DEFAULT_LIMIT_STRING_BYTES` | 16 MiB | |
+`CFX_LIMIT_KEY_BYTES` | `CFX_DEFAULT_LIMIT_KEY_BYTES` | 1 MiB | |
+`CFX_LIMIT_RETAINED_COMMENT_BYTES` | `CFX_DEFAULT_LIMIT_RETAINED_COMMENT_BYTES`
+| 16 MiB | | `CFX_LIMIT_OUTPUT_BYTES` | `CFX_DEFAULT_LIMIT_OUTPUT_BYTES` | 16
+MiB |
 
-Hit limit → `RESOURCE_LIMIT` / `CFX_ERROR_RESOURCE_LIMIT`.
+A limit violation is reported as `CFX_STATUS_RESOURCE_LIMIT`, with
+`CFX_ERROR_RESOURCE_LIMIT` when an error handle describes the violation.
 
 ### `cfx_parse_bytes`
 
@@ -163,225 +177,283 @@ Hit limit → `RESOURCE_LIMIT` / `CFX_ERROR_RESOURCE_LIMIT`.
 cfx_parse_bytes(instance, mode, data, size, options, &document, &error);
 ```
 
-Input is exactly `[data, data + size)`. Null `data` only with `size == 0`.
+The parser reads exactly `size` bytes starting at `data`. Pass `NULL` for `data`
+only when `size` is zero.
 
-**Validation order (provider):** live instance → null/size view → concrete
-mode → options same-instance → **input byte limit** → **UTF-8 validity** →
-parse. So oversized input fails as `RESOURCE_LIMIT` even if the prefix is
-also invalid UTF-8. Invalid UTF-8 → `PARSE_ERROR` / `CFX_ERROR_INVALID_UTF8`
-at the first bad byte.
+After checking the document output pointer, the parser validates the instance,
+input byte view, mode, and options in that order. It checks the input byte limit
+before checking UTF-8, so oversized input is rejected even if it also contains
+invalid UTF-8. Invalid UTF-8 returns `CFX_STATUS_PARSE_ERROR`. If an error
+handle is available, its code is `CFX_ERROR_INVALID_UTF8` and its position
+identifies the first invalid byte.
 
-At most one UTF-8 BOM at offset zero. CONF/INI semantic values are strings
-and tables. CFX also has integer, finite float, boolean, null, array, table.
-Floats at the ABI are finite IEEE-754 binary64 bits (`uint64_t`).
+The parser accepts a single UTF-8 BOM at the start of the input. CONF and INI
+have string and table values. CFX also supports integers, finite floats,
+booleans, null values, and arrays. The ABI represents floats as finite IEEE-754
+binary64 bit patterns carried in `uint64_t`.
 
----
+### `cfx_parse_file`
+
+```c
+cfx_parse_file(instance, CFX_MODE_AUTO, filename, options, &document, &error);
+```
+
+Pass a nonempty, NUL-terminated path in the platform's native narrow filename
+encoding. In automatic mode, the final extension selects CONF, INI, or CFX using
+ASCII case-insensitive matching. A missing or unrecognized extension returns
+`CFX_STATUS_INVALID_MODE` and may produce `CFX_ERROR_INVALID_MODE`. An explicit
+mode takes precedence over the extension.
+
+The function reads the file in binary mode, up to one byte past the configured
+input limit, then uses the same parser and options as `cfx_parse_bytes`. Parse
+and resource-limit errors refer to positions in the original file. A failure to
+open, read, or close the file returns `CFX_STATUS_IO_FAILURE` and may produce an
+unpositioned `CFX_ERROR_IO_FAILURE`. The library closes the file before
+returning.
+
+______________________________________________________________________
 
 ## Ownership and release order
 
-Handle ownership is part of the ABI contract. Every owned object has exactly
-one create path and one release path on the same instance (except orphan
-version-mismatch errors, which still use `cfx_error_release`). Callers must
-not free ABI memory with `free` unless they supplied the matching custom
-deallocate callback for that instance.
+Release owned objects through their documented ABI release functions, including
+when using a custom allocator.
 
-| Object | Create | Release | Notes |
-| --- | --- | --- | --- |
-| instance | `cfx_instance_create` | `cfx_instance_release` | after all children |
-| options | `cfx_parse_options_create` | `cfx_parse_options_release` | not during an in-flight parse you still need |
-| path | `cfx_path_create` | `cfx_path_release` | same instance as use |
-| document | `cfx_parse_bytes` | `cfx_document_release` | invalidates its values/iterators |
-| value | root/lookup/array/iterator | none | borrowed |
-| string/assertion bytes | value accessors | none | borrowed |
-| iterator | `cfx_table_iterator_create` | `cfx_iterator_destroy` | even after `END` |
-| builder | `cfx_value_builder_create` | `cfx_value_builder_release` | owns copies of inputs |
-| buffer | `cfx_document_to_buffer` | `cfx_buffer_release` | |
-| error | failure out-param | `cfx_error_release` | |
+| Object | Obtain through | Release with | Lifetime notes | | --- | --- | --- |
+--- | | Instance | `cfx_instance_create` | `cfx_instance_release` | Release
+after all live child handles. | | Parse options | `cfx_parse_options_create` |
+`cfx_parse_options_release` | Keep alive until the parse call returns. | | Path
+| `cfx_path_create` | `cfx_path_release` | Use with documents from the same
+instance. | | Config | `cfx_parse_bytes`, `cfx_parse_file` |
+`cfx_config_release` | Release invalidates borrowed values and iterators. | |
+Syntax document | `cfx_parse_syntax_bytes`, `cfx_parse_syntax_file` |
+`cfx_syntax_document_release` | Release invalidates borrowed values and
+iterators. | | Value | Root, lookup, array, and iterator functions | Borrowed |
+Valid until document release or a revision-changing edit. | | Iterator |
+`cfx_table_iterator_create` | `cfx_iterator_destroy` | Destroy before releasing
+the document, even after reaching the end. | | Builder |
+`cfx_value_builder_create` | `cfx_value_builder_release` | Owns copies of its
+inputs. | | Buffer | Encode or render to buffer | `cfx_buffer_release` | Owns a
+serialized snapshot. | | Error | `out_error` on failure | `cfx_error_release` |
+A version-mismatch error can exist without an instance. |
 
-Typical teardown: destroy iterators → release buffers/errors/builders/paths/
-options/documents → release instance.
+Borrowed values and byte views do not keep their owner alive. Copy strings,
+assertion names, and iterator keys before releasing the document or making an
+edit that changes its revision. A revision-changing edit leaves the document
+handle valid. Obtain fresh values and iterators after the edit and destroy old
+iterators before releasing the document. Value accessors return
+`CFX_STATUS_ABI_MISUSE` for invalidated values while the instance remains live.
 
-Borrowed values and byte views do not keep the document alive. Copy what you
-need before `cfx_document_release` or before a successful non-no-op edit.
-Document handle itself stays valid across edits; reacquire values/iterators
-after a revision-changing edit.
+A view from `cfx_buffer_data` is valid until buffer release. A view from
+`cfx_error_message` is valid until error release. Use a borrowed pointer only
+within its documented lifetime.
 
-Borrowed payloads end with the corresponding child handle release: value and
-iterator bytes and the lossless source end at `cfx_document_release`; error
-message views end at `cfx_error_release`. Only the dead handle tombstones used
-for misuse checks remain until instance release.
+Some released handles can still be diagnosed while the instance remains live.
+Callers must discard released handles and must not reuse them.
 
-Released handles must not be reused. The C provider keeps enough internal
-state to return `ABI_MISUSE` for many stale handles until instance release;
-that does not make dangling C pointers safe. Do not mix handles across
-instances.
-
----
+______________________________________________________________________
 
 ## Nullability
 
-- `out_error` optional wherever declared.
-- Other `out_*` pointers required.
-- Byte pointer null only with zero length: parse input, string/key/assertion
-  bytes, path component when that component’s size is 0, buffer-copy dest when
-  capacity is 0.
-- Path component array pointers null only when `component_count == 0`.
-- Write callback required. Zero-length chunk may use null data.
-- `cfx_iterator_next` outs required even on `END` (provider clears them).
+- Pass `NULL` for `out_error` when you only need the status. All other output
+  pointers are required.
+- For parse input, strings, keys, assertion names, and individual path
+  components, a null byte pointer requires a length of zero.
+- The component and size arrays passed to `cfx_path_create` may be null only
+  when the component count is zero.
+- `cfx_error_copy_message` accepts a null destination with zero capacity to
+  report the required message size.
+- Streaming encode and render functions require a callback. A zero-length chunk
+  may have a null data pointer.
 
-Required null output pointers and invalid byte views (null data with nonzero
-size) → `INVALID_ARGUMENT`. Null or stale object handles (instance, options,
-document, value, path, iterator, builder, buffer, error) → `ABI_MISUSE`.
-Error handle only if the call uses `fail` and you passed `out_error`.
+A null required output pointer or an invalid input byte view returns
+`CFX_STATUS_INVALID_ARGUMENT`. A null or stale handle generally returns
+`CFX_STATUS_ABI_MISUSE`. For optional parse options and copy destinations, see
+[Modes and parse options](#modes-and-parse-options) and
+[Serialization](#serialization).
 
----
+______________________________________________________________________
 
 ## Semantic access
 
-```c
-cfx_document_root(doc, &root);
-cfx_document_layer / mode / revision
-cfx_value_kind, get_string, get_integer, get_float_bits, get_boolean, is_null
-cfx_value_array_length, cfx_value_array_at
-cfx_value_table_lookup(table, key, key_size, &child, &error)
-cfx_value_get_assertion  /* present==0 → name null/size 0 */
-```
+`cfx_config_root` and `cfx_syntax_document_root` return the root table.
+`cfx_config_mode` and `cfx_syntax_document_mode` report the selected grammar.
+Use `cfx_syntax_document_revision` to get the revision for an edit.
 
-Wrong scalar kind on getters → `INVALID_ARGUMENT` (no error object). Missing
-key, non-table lookup, bad array index → `INVALID_ARGUMENT` (error when
-`out_error` provided). Root is always a table.
+Use `cfx_value_kind` to choose the appropriate scalar accessor.
+`cfx_value_get_string`, `cfx_value_get_integer`, `cfx_value_get_float_bits`, and
+`cfx_value_get_boolean` return `CFX_STATUS_INVALID_ARGUMENT` for the wrong value
+kind. `cfx_value_is_null` tests whether a value is null. When a value has no
+assertion, `cfx_value_get_assertion` reports an absent assertion with a null
+name pointer and a length of zero.
+
+Use `cfx_value_array_length` and `cfx_value_array_at` for arrays and
+`cfx_value_table_lookup` for table keys. An out-of-range index, a missing key,
+or a lookup on the wrong container kind returns `CFX_STATUS_INVALID_ARGUMENT`.
+Functions with an `out_error` parameter may supply additional diagnostic
+information.
 
 ### Paths
 
 ```c
 cfx_path_create(instance, components, component_sizes, count, &path, &error);
-cfx_document_lookup(doc, path, &value, &error);
+cfx_config_lookup(config, path, &value, &error);
 ```
 
-Components are decoded UTF-8 key bytes (copied). Empty path (`count == 0`)
-selects the root. Invalid UTF-8 component → `INVALID_ARGUMENT`.
+Use `cfx_syntax_document_lookup` to look up a path in editable source. Each path
+component contains the decoded UTF-8 bytes of a key. `cfx_path_create` copies
+the components and rejects invalid UTF-8 with `CFX_STATUS_INVALID_ARGUMENT`.
+Paths are immutable after creation. An empty path selects the document root.
 
-On lookup, each component is a table key, or—if the current node is an
-**array**—a base-10 index spelled with digits only (`"0"`, `"12"`, …). Bad
-index or missing key → `INVALID_ARGUMENT` (“path not found”). Paths are
-immutable after create.
+Lookup interprets each component according to the current value. At a table it
+selects a key. At an array it selects a zero-based decimal index written with
+digits only, such as `"0"` or `"12"`. An invalid index or a missing key returns
+`CFX_STATUS_INVALID_ARGUMENT`.
 
 ### Iterators
 
 ```c
 cfx_table_iterator_create(table, &it, &error);
-cfx_iterator_next(it, &key, &key_size, &value, &error);  /* END when done */
+cfx_iterator_next(it, &key, &key_size, &value, &error);
 cfx_iterator_destroy(it);
 ```
 
-Table entry order is implementation-defined for semantic equality. After a
-successful non-no-op edit, `next` → `ITERATOR_INVALIDATED` /
-`CFX_ERROR_ABI_MISUSE`.
+Iteration order is implementation-defined. Table entry order does not affect
+semantic equality.
 
----
+`cfx_iterator_next` requires the key, key length, and value output pointers on
+every call. At the end of iteration it returns `CFX_STATUS_END`, sets the key
+and value to `NULL`, and sets the key length to zero. After a revision-changing
+edit, advancing an existing iterator returns `CFX_STATUS_ITERATOR_INVALIDATED`
+and may produce an error with code `CFX_ERROR_ABI_MISUSE`.
+
+______________________________________________________________________
 
 ## Builders
 
 ```c
 cfx_value_builder_create(instance, kind, &b, &error);
-cfx_value_builder_set_string / set_integer / set_float_bits / set_boolean
 cfx_value_builder_array_append(array_builder, element_builder, &error);
 cfx_value_builder_table_set(table_builder, key, key_size, value_builder, &error);
 cfx_value_builder_release(b);
 ```
 
-Builders copy input bytes. Nested builders build arrays/tables. Edit APIs
-copy builder contents; releasing or mutating the builder afterward does not
-change the document. `set_string` input must be valid UTF-8; invalid UTF-8 →
-`INVALID_ARGUMENT`. Table-builder keys are copied as raw bytes with only the
-byte-view rule (null only with zero size); keys are not UTF-8 validated.
-Non-finite float bits → `INVALID_ARGUMENT`. Boolean must be 0 or 1.
-Cross-instance element/value on append/set → `INVALID_ARGUMENT`; cross-instance
-builder on edit → `ABI_MISUSE`.
+Use `cfx_value_builder_set_string`, `cfx_value_builder_set_integer`,
+`cfx_value_builder_set_float_bits`, and `cfx_value_builder_set_boolean` to set
+scalar values. Builders copy input bytes. Array and table builders copy the
+values supplied by element and member builders. Edits copy builder contents into
+the document, so later changes to the builder have no effect on the document.
 
----
+String values must be valid UTF-8. Table builder keys are copied as raw bytes
+without UTF-8 validation. Float bit patterns must represent finite values, and
+booleans must be `0` or `1`. Violating these value requirements returns
+`CFX_STATUS_INVALID_ARGUMENT`.
+
+`cfx_value_builder_array_append` and `cfx_value_builder_table_set` return
+`CFX_STATUS_INVALID_ARGUMENT` when the element or member builder belongs to a
+different instance. Edit functions require any builder to belong to the
+document's instance. Scalar replacement and assignment insertion report a
+mismatched builder as `CFX_STATUS_ABI_MISUSE`. Array and array-entry append
+report it as `CFX_STATUS_INVALID_ARGUMENT`.
+
+______________________________________________________________________
 
 ## Serialization
 
-Formats: `CFX_OUTPUT_CANONICAL`, `CFX_OUTPUT_LOSSLESS`.
+Encode parsed values to produce canonical text. Render a syntax document to
+preserve its current source, including formatting and comments.
 
 ```c
-cfx_document_write(doc, format, write_fn, user_data, &error);
-cfx_document_to_buffer(doc, format, &buffer, &error);
-cfx_buffer_data / cfx_buffer_copy / cfx_buffer_release
+cfx_config_encode(config, write_fn, user_data, &error);
+cfx_config_encode_to_buffer(config, &buffer, &error);
+
+cfx_syntax_document_render(syntax, write_fn, user_data, &error);
+cfx_syntax_document_render_to_buffer(syntax, &buffer, &error);
 ```
 
-- Lossless format requires a lossless document; otherwise
-  `UNSUPPORTED_REPRESENTATION`.
-- Output is subject to `CFX_LIMIT_OUTPUT_BYTES`. The serializer reports
-  `RESOURCE_LIMIT` for output-limit hits, allocation failures, and some
-  construction failures (e.g. unrepresentable float text); the status does not
-  distinguish these.
-- `write_fn` must not retain the chunk after return. Non-OK callback →
-  `IO_FAILURE` / `CFX_ERROR_IO_FAILURE`. Partial sink side effects are the
-  callback’s problem; the ABI does not roll them back.
-- `cfx_buffer_copy` always writes `*out_required`. If `capacity < required` →
-  `BUFFER_TOO_SMALL` and does not write past capacity.
+Use `cfx_syntax_document_encode` or `cfx_syntax_document_encode_to_buffer` for
+canonical output from a syntax document.
 
-**Canonical empty document:** empty root table serializes to **zero bytes**
-(not `{}`, not a lone newline). Inline empty tables/arrays inside CFX values
-still render as `{}` / `[]` when nested in value text.
+- `CFX_STATUS_RESOURCE_LIMIT` can report an output limit violation, an
+  allocation failure, or certain failures during serialization, such as a float
+  that cannot be rendered.
+- The callback may read the chunk only until it returns. If it returns a status
+  other than `CFX_STATUS_OK`, the write call returns `CFX_STATUS_IO_FAILURE` and
+  may produce an error with code `CFX_ERROR_IO_FAILURE`. Any bytes already
+  written remain in the destination.
+- Use `cfx_buffer_data` to borrow the stored bytes and `cfx_buffer_release` to
+  release the buffer.
+- With a valid buffer and a non-null `out_required`, `cfx_buffer_copy` reports
+  the full byte count in `*out_required`. If capacity is too small, it returns
+  `CFX_STATUS_BUFFER_TOO_SMALL` without copying bytes. Pass a null destination
+  with capacity zero to query the size. For a nonempty buffer, a null
+  destination with enough capacity returns `CFX_STATUS_INVALID_ARGUMENT`.
 
----
+An empty root table serializes to zero bytes in canonical format. Nested empty
+CFX tables and arrays serialize as `{}` and `[]`, respectively.
 
-## Edits (lossless documents only)
+______________________________________________________________________
 
-Every edit takes exact `expected_revision` (`CFX_REVISION_INITIAL` is `0`).
-Success that changes bytes increments revision; byte-identical no-op does not.
-Mismatch → `STALE_REVISION` / `CFX_ERROR_INVALID_EDIT_OPERATION`. Semantic
-documents → `UNSUPPORTED_REPRESENTATION`. Failure leaves document and
-revision unchanged. Successful non-no-op edit invalidates prior borrowed
-values, views, and iterators.
+## Syntax edits
 
-| API | Role |
-| --- | --- |
-| `cfx_document_replace_scalar` | existing scalar only; builder must be scalar |
-| `cfx_document_insert_assignment` | absent path; CONF/INI depth ≤ 2 and string values; CFX dotted paths |
-| `cfx_document_remove_assignment` | remove assignment line |
-| `cfx_document_create_table` | section/table header |
-| `cfx_document_remove_table` | section/table range |
-| `cfx_document_append_array` | CFX array path only |
-| `cfx_document_remove_array_element` | CFX array path + index |
-| `cfx_document_append_array_entry` | CFX anonymous array-of-tables path + table builder |
-| `cfx_document_remove_array_entry` | CFX anonymous array-of-tables path + entry index |
-| `cfx_document_set_assertion` | CFX assignment metadata |
-| `cfx_document_remove_assertion` | strip assertion; no-op if absent |
+Every edit requires the document's current revision as `expected_revision`. The
+initial revision is `CFX_REVISION_INITIAL` (`0`). A successful edit that changes
+the source bytes increments the revision and invalidates previously borrowed
+values, views, and iterators. A byte-identical edit keeps the current revision
+and leaves them valid.
 
-Invalid path/kind/mode/target often → `INVALID_ARGUMENT`. Unrepresentable
-renderings → `UNSUPPORTED_REPRESENTATION`. Known parse-time assertion names:
-`string`, `int`, `float`, `bool`, `number`, `null`, `array`, `table`.
+Edit functions accept a syntax document handle. A revision mismatch returns
+`CFX_STATUS_STALE_REVISION` and may produce an error with code
+`CFX_ERROR_INVALID_EDIT_OPERATION`. A failed edit leaves the document and
+revision unchanged.
+
+| API | Role | | --- | --- | | `cfx_syntax_document_replace_scalar` | Replace an
+existing scalar with a scalar builder value. | |
+`cfx_syntax_document_insert_assignment` | Insert at an unused path. CONF and INI
+accept string values and at most two path components. CFX supports dotted paths.
+| | `cfx_syntax_document_remove_assignment` | Remove an assignment. | |
+`cfx_syntax_document_create_section` | Add a section header. | |
+`cfx_syntax_document_remove_section` | Remove a section and its contents. | |
+`cfx_syntax_document_append_array_element` | Append an element to a CFX array. |
+| `cfx_syntax_document_remove_array_element` | Remove an element from a CFX
+array by index. | | `cfx_syntax_document_append_array_table_entry` | Append a
+table builder value to a CFX anonymous array of tables. | |
+`cfx_syntax_document_remove_array_table_entry` | Remove an entry from a CFX
+anonymous array of tables by index. | | `cfx_syntax_document_set_assertion` |
+Set the type assertion on a CFX assignment. | |
+`cfx_syntax_document_remove_assertion` | Remove a type assertion. If it is
+already absent, the source stays the same. |
+
+An invalid path, kind, mode, or target can return `CFX_STATUS_INVALID_ARGUMENT`.
+If the edit cannot be represented, it can return
+`CFX_STATUS_UNSUPPORTED_REPRESENTATION`. The parser recognizes the following
+assertion names. `string`, `int`, `float`, `bool`, `number`, `null`, `array`,
+`table`.
 
 Anonymous array-entry edits preserve the existing array-section and separator
-syntax. Appending requires a table builder and inserts one `---` entry boundary;
-removing an entry removes its declaration range while retaining a valid header
-when a later separator can take its place.
+syntax. Appending an entry inserts one `---` separator. When the first entry is
+removed and the next entry begins with a separator, the array header stays in
+place and the next entry becomes the first.
 
----
+______________________________________________________________________
 
 ## Threading
 
-One thread at a time per instance/handle unless a provider documents more.
-`cfx_instance_create` is safe to call concurrently when the allocator is.
-Do not race release with any use of the same handle. No implied concurrent
-mutation or shared read of the same handle.
+Serialize access to each instance and its handles, including reads and releases.
+Calls to `cfx_instance_create` may run concurrently when the allocator supports
+concurrent use.
 
----
+______________________________________________________________________
 
 ## Tests and build
 
-Build with CMake from `c/CMakeLists.txt`; install produces the static (and
-optional shared) library plus `cfx.h`. With `BUILD_TESTING` on, CTest runs
-the targets built from the listed source files:
+Configure the C library with CMake using the `c/` directory as the source. The
+install includes the library, `cfx.h`, and the required version headers. The
+library builds as static by default. Set `BUILD_SHARED_LIBS=ON` for a shared
+build. With `BUILD_TESTING=ON`, CTest runs the following tests.
 
-| CTest name | Source |
-| --- | --- |
-| `cfx_abi_header` | `abi/tests/header_test.c` |
-| `cfx_abi_misuse` | `abi/tests/abi_misuse_test.c` |
-| `cfx_api` | `c/tests/api_test.c` |
-| `cfx_alloc_failure` | `c/tests/alloc_failure_test.c` |
-| `cfx_spec_tests` | `c/tests/spec_tests.c` (language fixture corpus) |
+| CTest name | Source | | --- | --- | | `cfx_abi_header` |
+`abi/tests/header_test.c` | | `cfx_abi_misuse` | `abi/tests/abi_misuse_test.c` |
+| `cfx_api` | `c/tests/api_test.c` | | `cfx_numeric`, `cfx_numeric_locale` |
+`c/tests/numeric_test.c` | | `cfx_alloc_failure` |
+`c/tests/alloc_failure_test.c` | | `cfx_spec_tests` | `c/tests/spec_tests.c`
+(language fixture corpus) |

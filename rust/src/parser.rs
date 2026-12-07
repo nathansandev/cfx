@@ -1,4 +1,4 @@
-use crate::document::{Document, ParsedDocument, Statement, StatementKind};
+use crate::config::{Config, ParsedConfig, Statement, StatementKind};
 use crate::encode::{position_at, validate_line_endings, validate_utf8};
 use crate::error::{Error, ErrorKind, Position, Result};
 use crate::limits::{LimitDimension, LimitTracker, NormalizedLimits, Options};
@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-pub fn parse(source: &[u8], mode: Mode) -> Result<Document> {
+pub fn parse_bytes(source: &[u8], mode: Mode) -> Result<Config> {
     let options = Options {
         mode,
         ..Options::default()
@@ -17,7 +17,7 @@ pub fn parse(source: &[u8], mode: Mode) -> Result<Document> {
     parse_with_options(source, &options)
 }
 
-pub fn parse_with_options(source: &[u8], options: &Options) -> Result<Document> {
+pub fn parse_with_options(source: &[u8], options: &Options) -> Result<Config> {
     parse_with_filename(source, options.mode, None, options)
 }
 
@@ -26,9 +26,19 @@ pub fn parse_with_filename(
     mode: Mode,
     filename: Option<&str>,
     options: &Options,
-) -> Result<Document> {
+) -> Result<Config> {
+    parse_with_retention(source, mode, filename, options, false)
+}
+
+pub(crate) fn parse_with_retention(
+    source: &[u8],
+    mode: Mode,
+    filename: Option<&str>,
+    options: &Options,
+    retain_source: bool,
+) -> Result<Config> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        parse_with_filename_inner(source, mode, filename, options)
+        parse_with_filename_inner(source, mode, filename, options, retain_source)
     })) {
         Ok(result) => result,
         Err(_) => Err(Box::new(Error::new(
@@ -43,14 +53,16 @@ fn parse_with_filename_inner(
     mode: Mode,
     filename: Option<&str>,
     options: &Options,
-) -> Result<Document> {
+    retain_source: bool,
+) -> Result<Config> {
     let concrete = resolve_memory_mode(mode)?;
     let mut effective = options.clone();
     effective.mode = concrete;
     match concrete {
-        Mode::ModeConf => crate::conf::parse(source, &effective, filename),
-        Mode::ModeIni => crate::ini::parse(source, &effective, filename),
-        Mode::ModeCfx => crate::cfx::parse(source, &effective, filename),
+        Mode::ModeConf | Mode::ModeIni => {
+            parse_line(source, concrete, &effective, filename, retain_source)
+        }
+        Mode::ModeCfx => crate::cfx::parse(source, &effective, filename, retain_source),
         Mode::ModeAuto => Err(Box::new(Error::new(
             ErrorKind::InvalidMode,
             "memory and stream APIs require a concrete mode",
@@ -58,17 +70,23 @@ fn parse_with_filename_inner(
     }
 }
 
-pub fn parse_file(path: impl AsRef<Path>, options: &Options) -> Result<Document> {
+pub fn parse_file(path: impl AsRef<Path>, options: &Options) -> Result<Config> {
     let path = path.as_ref();
+    let (source, options) = read_source_file(path, options)?;
+    parse_with_filename(&source, options.mode, path.to_str(), &options)
+}
+
+pub(crate) fn read_source_file(path: &Path, options: &Options) -> Result<(Vec<u8>, Options)> {
     let mode = crate::mode::resolve_file_mode(path, options.mode)?;
-    let filename = path.to_str();
     let limit = options.normalize_limits()?.input_bytes;
     let mut source = Vec::new();
     // Read one byte beyond the limit so the parser can locate the overflow.
     File::open(path)
         .and_then(|file| file.take(limit + 1).read_to_end(&mut source))
-        .map_err(Error::from)?;
-    parse_with_filename(&source, mode, filename, options)
+        .map_err(|error| Box::new(Error::from(error).with_filename(path.to_string_lossy())))?;
+    let mut effective = options.clone();
+    effective.mode = mode;
+    Ok((source, effective))
 }
 
 pub(crate) struct ParseBudget<'source> {
@@ -76,6 +94,7 @@ pub(crate) struct ParseBudget<'source> {
     limits: NormalizedLimits,
     tracker: LimitTracker,
     filename: Option<String>,
+    retain_source: bool,
 }
 
 impl<'source> ParseBudget<'source> {
@@ -83,6 +102,7 @@ impl<'source> ParseBudget<'source> {
         source: &'source [u8],
         options: &Options,
         filename: Option<&str>,
+        retain_source: bool,
     ) -> Result<Self> {
         let limits = options.normalize_limits()?;
         let mut budget = Self {
@@ -90,6 +110,7 @@ impl<'source> ParseBudget<'source> {
             limits,
             tracker: LimitTracker::new(limits),
             filename: filename.map(str::to_owned),
+            retain_source,
         };
         let position = source
             .len()
@@ -125,6 +146,9 @@ impl<'source> ParseBudget<'source> {
 
     pub(crate) fn comment(&mut self, start: usize, end: usize) -> Result<()> {
         self.validate_comment_scalars(start, end)?;
+        if !self.retain_source {
+            return Ok(());
+        }
         self.reserve(
             LimitDimension::RetainedCommentBytes,
             end.saturating_sub(start) as u64,
@@ -220,8 +244,9 @@ pub(crate) fn parse_line(
     mode: Mode,
     options: &crate::limits::Options,
     filename: Option<&str>,
-) -> Result<Document> {
-    let mut budget = ParseBudget::new(source, options, filename)?;
+    retain_source: bool,
+) -> Result<Config> {
+    let mut budget = ParseBudget::new(source, options, filename, retain_source)?;
     let mut root = Table::new();
     let mut statements = Vec::new();
     let mut open_tables = BTreeSet::new();
@@ -279,7 +304,9 @@ pub(crate) fn parse_line(
                 explicit_tables: &mut explicit_tables,
             })?;
             current_section = statement.path.first().cloned();
-            statements.push(statement);
+            if retain_source {
+                statements.push(statement);
+            }
             continue;
         }
 
@@ -295,13 +322,15 @@ pub(crate) fn parse_line(
             &mut root,
             &mut first_offsets,
         )?;
-        statements.push(statement);
+        if retain_source {
+            statements.push(statement);
+        }
     }
 
-    Ok(Document::from_parsed(ParsedDocument {
+    Ok(Config::from_parsed(ParsedConfig {
         mode,
         filename: filename.map(str::to_owned),
-        source: source.to_vec(),
+        source: retain_source.then(|| source.to_vec()),
         root,
         assertions: BTreeMap::new(),
         statements,
@@ -431,7 +460,6 @@ fn parse_section<'source, 'state>(context: SectionContext<'source, 'state>) -> R
     })
 }
 
-// Separate references preserve the parser's distinct mutable ownership boundaries.
 #[allow(clippy::too_many_arguments)]
 fn parse_assignment(
     source: &[u8],

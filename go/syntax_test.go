@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func TestParseCSTOwnsInputAndRendersIdentity(t *testing.T) {
+func TestParseSyntaxBytesOwnsInputAndRendersIdentity(t *testing.T) {
 	cases := []struct {
 		name string
 		mode Mode
@@ -22,7 +22,7 @@ func TestParseCSTOwnsInputAndRendersIdentity(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			original := append([]byte(nil), tc.src...)
-			doc, err := ParseCST(tc.src, Options{Mode: tc.mode})
+			doc, err := ParseSyntaxBytes(tc.src, Options{Mode: tc.mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,8 +44,8 @@ func TestParseCSTOwnsInputAndRendersIdentity(t *testing.T) {
 	}
 }
 
-func TestCSTSnapshotsAreIndependent(t *testing.T) {
-	doc := mustParseCST(t, "key = \"value\"\n", ModeCfx)
+func TestSyntaxSnapshotsAreIndependent(t *testing.T) {
+	doc := mustParseSyntax(t, "key = \"value\"\n", ModeCfx)
 	source := doc.Source()
 	source[0] = 'X'
 	if got := doc.Source(); got[0] != 'k' {
@@ -64,17 +64,17 @@ func TestCSTSnapshotsAreIndependent(t *testing.T) {
 	}
 }
 
-func TestCSTTokensIncludeTriviaAndEOF(t *testing.T) {
-	doc := mustParseCST(t, "# keep\nkey = value\n", ModeConf)
+func TestSyntaxTokensIncludeTriviaAndEOF(t *testing.T) {
+	doc := mustParseSyntax(t, "# keep\nkey = value\n", ModeConf)
 	tokens := doc.Tokens()
 	var comment, newline, eof bool
 	for _, token := range tokens {
 		switch token.Kind {
-		case CSTTokenComment:
+		case SyntaxTokenComment:
 			comment = true
-		case CSTTokenNewline:
+		case SyntaxTokenNewline:
 			newline = true
-		case CSTTokenEOF:
+		case SyntaxTokenEOF:
 			eof = true
 			if token.Start != len(doc.Source()) || token.End != len(doc.Source()) {
 				t.Fatalf("EOF range = %d:%d", token.Start, token.End)
@@ -86,13 +86,13 @@ func TestCSTTokensIncludeTriviaAndEOF(t *testing.T) {
 	}
 }
 
-func TestCSTDistinguishesHyphenPathComponentsFromNumericValues(t *testing.T) {
+func TestSyntaxDistinguishesHyphenPathComponentsFromNumericValues(t *testing.T) {
 	const source = "-1.-2.example = -3.25\n"
-	doc := mustParseCST(t, source, ModeCfx)
+	doc := mustParseSyntax(t, source, ModeCfx)
 	tokens := nonTriviaTokens(doc.Tokens())
 	wantText := []string{"-1", ".", "-2", ".", "example", "=", "-3.25", ""}
-	wantKinds := []CSTTokenKind{CSTTokenBareKey, CSTTokenPunctuation, CSTTokenBareKey,
-		CSTTokenPunctuation, CSTTokenBareKey, CSTTokenPunctuation, CSTTokenFloat, CSTTokenEOF}
+	wantKinds := []SyntaxTokenKind{SyntaxTokenBareKey, SyntaxTokenPunctuation, SyntaxTokenBareKey,
+		SyntaxTokenPunctuation, SyntaxTokenBareKey, SyntaxTokenPunctuation, SyntaxTokenFloat, SyntaxTokenEOF}
 	if len(tokens) != len(wantText) {
 		t.Fatalf("tokens = %#v", tokens)
 	}
@@ -103,17 +103,17 @@ func TestCSTDistinguishesHyphenPathComponentsFromNumericValues(t *testing.T) {
 	}
 }
 
-func TestCSTNodeTreeLookupAndParents(t *testing.T) {
-	doc := mustParseCST(t, "root = { key = 1 }\n", ModeCfx)
+func TestSyntaxNodeTreeLookupAndParents(t *testing.T) {
+	doc := mustParseSyntax(t, "root = { key = 1 }\n", ModeCfx)
 	root := doc.Root()
-	if root == nil || root.Kind != CSTNodeDocument || root.Parent() != nil {
+	if root == nil || root.Kind != SyntaxNodeDocument || root.Parent() != nil {
 		t.Fatalf("document root = %#v", root)
 	}
 	assignment, err := doc.Lookup("root")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if assignment.Kind != CSTNodeAssignment || !assignment.IsValue() {
+	if assignment.Kind != SyntaxNodeAssignment || !assignment.IsValue() {
 		t.Fatalf("assignment = %#v", assignment)
 	}
 	if got := assignment.Text(); got != "root = { key = 1 }\n" {
@@ -122,7 +122,7 @@ func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 	if parent := assignment.Parent(); parent == nil || parent.ID != root.ID {
 		t.Fatalf("assignment parent = %#v, want document root", parent)
 	}
-	if got := doc.Node(assignment.ID); got == nil || got.Kind != CSTNodeAssignment {
+	if got := doc.Node(assignment.ID); got == nil || got.Kind != SyntaxNodeAssignment {
 		t.Fatalf("Node(%d) = %#v", assignment.ID, got)
 	}
 	byPath, err := doc.LookupPath([]string{"root"})
@@ -137,9 +137,9 @@ func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 		t.Fatalf("assignment value = %T, want TableValue", value)
 	}
 
-	var inline, entry, key *CSTNode
+	var inline, entry, key *SyntaxNode
 	for _, child := range assignment.Children() {
-		if child.Kind == CSTNodeInlineTable {
+		if child.Kind == SyntaxNodeInlineTable {
 			inline = child
 		}
 	}
@@ -147,7 +147,7 @@ func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 		t.Fatal("inline-table node is missing")
 	}
 	for _, child := range inline.Children() {
-		if child.Kind == CSTNodeTableEntry {
+		if child.Kind == SyntaxNodeTableEntry {
 			entry = child
 			break
 		}
@@ -156,7 +156,7 @@ func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 		t.Fatal("table-entry node is missing")
 	}
 	for _, child := range entry.Children() {
-		if child.Kind == CSTNodeKey {
+		if child.Kind == SyntaxNodeKey {
 			key = child
 			break
 		}
@@ -172,8 +172,8 @@ func TestCSTNodeTreeLookupAndParents(t *testing.T) {
 	}
 }
 
-func TestCSTNodeAssertionMetadata(t *testing.T) {
-	doc := mustParseCST(t, "port: INT = 8080\n", ModeCfx)
+func TestSyntaxNodeAssertionMetadata(t *testing.T) {
+	doc := mustParseSyntax(t, "port: INT = 8080\n", ModeCfx)
 	node, err := doc.Lookup("port")
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestCSTNodeAssertionMetadata(t *testing.T) {
 	}
 	var assertion bool
 	for _, child := range node.Children() {
-		if child.Kind == CSTNodeAssertion {
+		if child.Kind == SyntaxNodeAssertion {
 			assertion = true
 		}
 	}
@@ -192,33 +192,33 @@ func TestCSTNodeAssertionMetadata(t *testing.T) {
 	}
 }
 
-func TestCSTArraySectionNodesAndIndexedLookup(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
+func TestSyntaxArraySectionNodesAndIndexedLookup(t *testing.T) {
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
 	var arraySection, separator bool
 	for _, node := range doc.Nodes() {
-		if node.Kind == CSTNodeArraySection {
+		if node.Kind == SyntaxNodeArraySection {
 			arraySection = true
 		}
-		if node.Kind == CSTNodeArraySeparator {
+		if node.Kind == SyntaxNodeArraySeparator {
 			separator = true
 		}
 	}
 	if !arraySection || !separator {
 		t.Fatalf("array-section nodes = section:%v separator:%v", arraySection, separator)
 	}
-	if node, err := doc.Lookup("products[0]"); err != nil || node.Kind != CSTNodeArraySection {
+	if node, err := doc.Lookup("products[0]"); err != nil || node.Kind != SyntaxNodeArraySection {
 		t.Fatalf("first indexed entry lookup = %#v, err=%v", node, err)
 	}
-	if node, err := doc.Lookup("products[1]"); err != nil || node.Kind != CSTNodeArraySeparator {
+	if node, err := doc.Lookup("products[1]"); err != nil || node.Kind != SyntaxNodeArraySeparator {
 		t.Fatalf("second indexed entry lookup = %#v, err=%v", node, err)
 	}
-	if node, err := doc.Lookup("products[1].name"); err != nil || node.Kind != CSTNodeAssignment {
+	if node, err := doc.Lookup("products[1].name"); err != nil || node.Kind != SyntaxNodeAssignment {
 		t.Fatalf("indexed assignment lookup = %#v, err=%v", node, err)
 	}
 }
 
-func TestCSTRejectsMalformedIndexedPaths(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+func TestSyntaxRejectsMalformedIndexedPaths(t *testing.T) {
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
 	for _, path := range []string{"products..name", "products[]", "products[-1].name", "products[+1].name", "products[01].name"} {
 		if _, ok := doc.Value(path); ok {
 			t.Fatalf("Value(%q) accepted a malformed path", path)
@@ -229,10 +229,10 @@ func TestCSTRejectsMalformedIndexedPaths(t *testing.T) {
 	}
 }
 
-func TestCSTLookupPathAcceptsDecodedArrayIndexes(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
+func TestSyntaxLookupPathAcceptsDecodedArrayIndexes(t *testing.T) {
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n", ModeCfx)
 	node, err := doc.LookupPath([]string{"products", "1", "name"})
-	if err != nil || node.Kind != CSTNodeAssignment {
+	if err != nil || node.Kind != SyntaxNodeAssignment {
 		t.Fatalf("LookupPath with bare index = %#v, err=%v", node, err)
 	}
 	if got, ok := doc.Value("products[1].name"); !ok || got != (String{S: "Nail"}) {
@@ -240,7 +240,24 @@ func TestCSTLookupPathAcceptsDecodedArrayIndexes(t *testing.T) {
 	}
 }
 
-func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
+func TestSyntaxDecodedPathPreservesLiteralBracketKeys(t *testing.T) {
+	doc := mustParseSyntax(t, "\"[0]\" = 1\nitems = [{ \"[0]\" = 2 }]\n", ModeCfx)
+	nested, err := doc.LookupPath([]string{"items", "[0]", "[0]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := nested.Value(); !ok || value != (Int{I: 2}) {
+		t.Fatalf("nested bracket key = (%v, %v)", value, ok)
+	}
+	if err := doc.ReplaceScalarPath([]string{"[0]"}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := doc.Values().Root.GetInt("[0]"); !ok || value != 3 {
+		t.Fatalf("root bracket key = (%d, %v)", value, ok)
+	}
+}
+
+func TestParseSyntaxFileResolvesModeAndFilename(t *testing.T) {
 	dir := t.TempDir()
 	tests := []struct {
 		name     string
@@ -258,7 +275,7 @@ func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.source), 0644); err != nil {
 				t.Fatal(err)
 			}
-			doc, err := ParseCSTFile(path, Options{Mode: ModeAuto})
+			doc, err := ParseSyntaxFile(path, Options{Mode: ModeAuto})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,9 +285,9 @@ func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 		})
 	}
 
-	for _, filename := range []string{"app.txt", "app", "app.conf.bak"} {
+	for _, filename := range []string{"app.txt", "app", "app.conf.bak", "app.İNİ"} {
 		t.Run("reject "+filename, func(t *testing.T) {
-			if _, err := ParseCSTFile(filepath.Join(dir, filename), Options{Mode: ModeAuto}); err == nil {
+			if _, err := ParseSyntaxFile(filepath.Join(dir, filename), Options{Mode: ModeAuto}); err == nil {
 				t.Fatal("expected invalid mode")
 			} else {
 				requireErrorCategory(t, err, ErrorCategoryInvalidMode)
@@ -282,7 +299,7 @@ func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 	if err := os.WriteFile(explicitPath, []byte("items = [1]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := ParseCSTFile(explicitPath, Options{Mode: ModeCfx})
+	doc, err := ParseSyntaxFile(explicitPath, Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,26 +308,26 @@ func TestParseCSTFileResolvesModeAndFilename(t *testing.T) {
 	}
 }
 
-func TestCSTRenderToReportsShortWrite(t *testing.T) {
-	doc := mustParseCST(t, "key = value\n", ModeConf)
+func TestSyntaxRenderToReportsShortWrite(t *testing.T) {
+	doc := mustParseSyntax(t, "key = value\n", ModeConf)
 	var structured *Error
-	err := doc.RenderTo(shortCSTWriter{})
+	err := doc.RenderTo(shortSyntaxWriter{})
 	if !errors.As(err, &structured) || structured.Category != ErrorCategoryIOFailure || !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("RenderTo error = %#v", err)
 	}
 }
 
-type shortCSTWriter struct{}
+type shortSyntaxWriter struct{}
 
-func (shortCSTWriter) Write(data []byte) (int, error) {
+func (shortSyntaxWriter) Write(data []byte) (int, error) {
 	if len(data) == 0 {
 		return 0, nil
 	}
 	return len(data) - 1, nil
 }
 
-func TestParseCSTReportsValidationPosition(t *testing.T) {
-	_, err := ParseCST([]byte("é = value"), Options{Mode: ModeConf})
+func TestParseSyntaxBytesReportsValidationPosition(t *testing.T) {
+	_, err := ParseSyntaxBytes([]byte("é = value"), Options{Mode: ModeConf})
 	structured := requireErrorCategory(t, err, ErrorCategoryInvalidKey)
 	if !structured.OffsetValid || structured.Offset != 0 || structured.Line != 1 || structured.Column != 1 || structured.Position == nil {
 		t.Fatalf("positioned error = %#v", structured)
@@ -416,10 +433,10 @@ func TestReadSourceLimitedProbeReadError(t *testing.T) {
 	}
 }
 
-func TestParseCSTReaderInputLimitPositionAndRetention(t *testing.T) {
+func TestParseSyntaxBytesReaderInputLimitPositionAndRetention(t *testing.T) {
 	src := []byte("key = 1\n")
 	probe := &limitProbeReader{data: src, maxRead: 2}
-	_, err := ParseCSTReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 1})
+	_, err := ParseSyntaxReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 1})
 	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 	if !structured.OffsetValid || structured.Offset != 1 || structured.Line != 1 || structured.Column != 2 {
 		t.Fatalf("limit error = %#v", structured)
@@ -432,10 +449,10 @@ func TestParseCSTReaderInputLimitPositionAndRetention(t *testing.T) {
 	}
 }
 
-func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
+func TestParseSyntaxBytesReaderBOMCountsTowardInputLimit(t *testing.T) {
 	bom := []byte{0xef, 0xbb, 0xbf}
 	// BOM alone fits a 3-byte limit.
-	doc, err := ParseCSTReader(bytes.NewReader(bom), Options{Mode: ModeCfx, MaxInputBytes: 3})
+	doc, err := ParseSyntaxReader(bytes.NewReader(bom), Options{Mode: ModeCfx, MaxInputBytes: 3})
 	if err != nil {
 		t.Fatalf("BOM-only within limit: %v", err)
 	}
@@ -446,7 +463,7 @@ func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
 	// BOM counts: three BOM bytes fill the limit, so the next scalar is excluded at offset 3.
 	withScalar := append(append([]byte(nil), bom...), []byte("key = 1\n")...)
 	probe := &limitProbeReader{data: withScalar, maxRead: 4}
-	_, err = ParseCSTReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 3})
+	_, err = ParseSyntaxReader(probe, Options{Mode: ModeCfx, MaxInputBytes: 3})
 	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 	if !structured.OffsetValid || structured.Offset != 3 || structured.Line != 1 || structured.Column != 1 {
 		t.Fatalf("BOM boundary limit error = %#v", structured)
@@ -457,7 +474,7 @@ func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
 
 	// Limit inside the BOM rejects at the first excluded BOM byte.  An incomplete
 	// BOM prefix is not treated as an accepted BOM for column accounting.
-	_, err = ParseCSTReader(bytes.NewReader(withScalar), Options{Mode: ModeCfx, MaxInputBytes: 2})
+	_, err = ParseSyntaxReader(bytes.NewReader(withScalar), Options{Mode: ModeCfx, MaxInputBytes: 2})
 	structured = requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 	if !structured.OffsetValid || structured.Offset != 2 || structured.Line != 1 || structured.Column != 3 {
 		t.Fatalf("mid-BOM limit error = %#v", structured)
@@ -465,7 +482,7 @@ func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
 
 	// BOM plus body succeeds when the limit includes every input byte.
 	okInput := append(append([]byte(nil), bom...), []byte("x = 1\n")...)
-	doc, err = ParseCSTReader(bytes.NewReader(okInput), Options{Mode: ModeCfx, MaxInputBytes: int64(len(okInput))})
+	doc, err = ParseSyntaxReader(bytes.NewReader(okInput), Options{Mode: ModeCfx, MaxInputBytes: int64(len(okInput))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,14 +491,14 @@ func TestParseCSTReaderBOMCountsTowardInputLimit(t *testing.T) {
 	}
 }
 
-func TestParseCSTFileInputLimitDoesNotRetainOverflow(t *testing.T) {
+func TestParseSyntaxFileInputLimitDoesNotRetainOverflow(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "too-large.cfx")
 	content := []byte("key = \"value\"\n")
 	if err := os.WriteFile(path, content, 0644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := ParseCSTFile(path, Options{Mode: ModeAuto, MaxInputBytes: 1})
+	_, err := ParseSyntaxFile(path, Options{Mode: ModeAuto, MaxInputBytes: 1})
 	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 	if structured.Filename != path {
 		t.Fatalf("filename = %q, want %q", structured.Filename, path)
@@ -496,7 +513,7 @@ func TestParseCSTFileInputLimitDoesNotRetainOverflow(t *testing.T) {
 	if err := os.WriteFile(exact, body, 0644); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := ParseCSTFile(exact, Options{Mode: ModeCfx, MaxInputBytes: int64(len(body))})
+	doc, err := ParseSyntaxFile(exact, Options{Mode: ModeCfx, MaxInputBytes: int64(len(body))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,8 +522,8 @@ func TestParseCSTFileInputLimitDoesNotRetainOverflow(t *testing.T) {
 	}
 }
 
-func TestParseCSTReaderNilAndChunkedIO(t *testing.T) {
-	if _, err := ParseCSTReader(nil, Options{Mode: ModeCfx}); err == nil {
+func TestParseSyntaxBytesReaderNilAndChunkedIO(t *testing.T) {
+	if _, err := ParseSyntaxReader(nil, Options{Mode: ModeCfx}); err == nil {
 		t.Fatal("expected nil reader failure")
 	} else {
 		requireErrorCategory(t, err, ErrorCategoryIOFailure)
@@ -514,13 +531,13 @@ func TestParseCSTReaderNilAndChunkedIO(t *testing.T) {
 
 	// Chunked delivery still enforces the limit without retaining overflow.
 	chunked := &chunkedReader{data: []byte("name = demo\n"), chunk: 3}
-	_, err := ParseCSTReader(chunked, Options{Mode: ModeConf, MaxInputBytes: 5})
+	_, err := ParseSyntaxReader(chunked, Options{Mode: ModeConf, MaxInputBytes: 5})
 	structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 	if structured.Offset != 5 {
 		t.Fatalf("chunked limit offset = %d, want 5", structured.Offset)
 	}
 
-	doc, err := ParseCSTReader(&chunkedReader{data: []byte("name = demo\n"), chunk: 2}, Options{Mode: ModeConf})
+	doc, err := ParseSyntaxReader(&chunkedReader{data: []byte("name = demo\n"), chunk: 2}, Options{Mode: ModeConf})
 	if err != nil {
 		t.Fatal(err)
 	}

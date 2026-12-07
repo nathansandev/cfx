@@ -1,4 +1,4 @@
-use crate::document::{
+use crate::config::{
     array_index_component, array_index_path_component, assertion_accepts, display_path,
     known_assertion,
 };
@@ -118,21 +118,21 @@ pub fn write_bytes<W: Write>(
     Ok(())
 }
 
-pub fn encode_document(document: &crate::Document) -> Result<Vec<u8>> {
+pub fn encode(document: &crate::Config) -> Result<Vec<u8>> {
     let limits = document.options().normalize_limits()?;
-    encode_document_with_limits(document, &limits)
+    encode_with_limits(document, &limits)
 }
 
-pub fn encode_document_with_options(
-    document: &crate::Document,
+pub fn encode_with_options(
+    document: &crate::Config,
     options: &crate::limits::Options,
 ) -> Result<Vec<u8>> {
     let limits = options.normalize_limits()?;
-    encode_document_with_limits(document, &limits)
+    encode_with_limits(document, &limits)
 }
 
-fn encode_document_with_limits(
-    document: &crate::Document,
+fn encode_with_limits(
+    document: &crate::Config,
     limits: &NormalizedLimits,
 ) -> Result<Vec<u8>> {
     let root = match document.root_owned() {

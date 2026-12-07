@@ -52,10 +52,9 @@ struct error {
   }
 };
 
-// Public operations return result<T> rather than throwing.  An operation has
-// either one value or one structured error; callers can inspect the category
-// without parsing diagnostic prose.  The library catches allocation failures
-// at its public entry points and reports them as resource-limit errors.
+// result<T> holds a value on success or a structured error on failure.
+// Use the error category to identify the failure. Allocation
+// failures are reported as resource-limit errors.
 template <typename T>
 class result {
  public:

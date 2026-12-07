@@ -10,11 +10,11 @@ import (
 	"testing"
 )
 
-func mustParseCST(t *testing.T, source string, mode Mode) *CST {
+func mustParseSyntax(t *testing.T, source string, mode Mode) *SyntaxDocument {
 	t.Helper()
-	doc, err := ParseCST([]byte(source), Options{Mode: mode})
+	doc, err := ParseSyntaxBytes([]byte(source), Options{Mode: mode})
 	if err != nil {
-		t.Fatalf("ParseCST(%v): %v", mode, err)
+		t.Fatalf("ParseSyntaxBytes(%v): %v", mode, err)
 	}
 	return doc
 }
@@ -35,7 +35,7 @@ func requireErrorCategory(t *testing.T, err error, want ErrorCategory) *Error {
 }
 
 func TestParseConfValues(t *testing.T) {
-	doc := mustParseCST(t, "host = localhost\nport = 8080\n[server]\nname = app # comment\n", ModeConf)
+	doc := mustParseSyntax(t, "host = localhost\nport = 8080\n[server]\nname = app # comment\n", ModeConf)
 	values := doc.Values()
 	if got, ok := values.Root.GetString("host"); !ok || got != "localhost" {
 		t.Fatalf("host = (%q, %v)", got, ok)
@@ -53,7 +53,7 @@ func TestParseConfValues(t *testing.T) {
 }
 
 func TestParseIniValues(t *testing.T) {
-	doc := mustParseCST(t, "; comment\nname = \"demo\" ; trailing\nnumber = 42\n[server]\nhost = localhost\n", ModeIni)
+	doc := mustParseSyntax(t, "; comment\nname = \"demo\" ; trailing\nnumber = 42\n[server]\nhost = localhost\n", ModeIni)
 	values := doc.Values()
 	if got, ok := values.Root.GetString("name"); !ok || got != "demo" {
 		t.Fatalf("name = (%q, %v)", got, ok)
@@ -71,7 +71,7 @@ func TestParseIniValues(t *testing.T) {
 }
 
 func TestParseCfxTypedValues(t *testing.T) {
-	doc := mustParseCST(t, `name = "demo"
+	doc := mustParseSyntax(t, `name = "demo"
 count = -42
 ratio = 1.5
 enabled = true
@@ -111,14 +111,14 @@ cert = "/etc/cert.pem"
 }
 
 func TestParseCfxAssertionsAndConflicts(t *testing.T) {
-	doc := mustParseCST(t, "port: INT = 8080\n", ModeCfx)
+	doc := mustParseSyntax(t, "port: INT = 8080\n", ModeCfx)
 	if got, ok := doc.Values().Assertion("port"); !ok || got != "int" {
 		t.Fatalf("port assertion = (%q, %v)", got, ok)
 	}
 
-	_, err := ParseCST([]byte("key = 1\nkey = 2\n"), Options{Mode: ModeCfx})
+	_, err := ParseSyntaxBytes([]byte("key = 1\nkey = 2\n"), Options{Mode: ModeCfx})
 	requireErrorCategory(t, err, ErrorCategoryDuplicateKey)
-	_, err = ParseCST([]byte("root = 1\n[root.child]\nvalue = 2\n"), Options{Mode: ModeCfx})
+	_, err = ParseSyntaxBytes([]byte("root = 1\n[root.child]\nvalue = 2\n"), Options{Mode: ModeCfx})
 	requireErrorCategory(t, err, ErrorCategoryScalarTableConflict)
 }
 
@@ -134,7 +134,7 @@ price = 5
 [products.details]
 sku = "NAIL"
 `
-	doc := mustParseCST(t, source, ModeCfx)
+	doc := mustParseSyntax(t, source, ModeCfx)
 	products, ok := doc.Values().Root.GetArray("products")
 	if !ok || len(products) != 2 {
 		t.Fatalf("products = (%v, %v)", products, ok)
@@ -153,22 +153,22 @@ sku = "NAIL"
 		t.Fatalf("indexed lookup = (%v, %v)", got, ok)
 	}
 	if _, err := doc.Lookup("products[1].name"); err != nil {
-		t.Fatalf("indexed CST lookup: %v", err)
+		t.Fatalf("indexed SyntaxDocument lookup: %v", err)
 	}
 }
 
 func TestParseCfxArrayScopeAndOpaqueInlineArrays(t *testing.T) {
-	if _, err := ParseCST([]byte("[[products]]\nname = \"Hammer\"\n[other]\n---\n"), Options{Mode: ModeCfx}); err == nil {
+	if _, err := ParseSyntaxBytes([]byte("[[products]]\nname = \"Hammer\"\n[other]\n---\n"), Options{Mode: ModeCfx}); err == nil {
 		t.Fatal("separator after a position-moving header was accepted")
 	} else {
 		requireErrorCategory(t, err, ErrorCategoryUnexpectedToken)
 	}
-	_, err := ParseCST([]byte("products = [{ name = \"Hammer\" }]\n[products.details]\nsku = \"HAM\"\n"), Options{Mode: ModeCfx})
+	_, err := ParseSyntaxBytes([]byte("products = [{ name = \"Hammer\" }]\n[products.details]\nsku = \"HAM\"\n"), Options{Mode: ModeCfx})
 	requireErrorCategory(t, err, ErrorCategoryScalarTableConflict)
 }
 
 func TestParseCfxArraySectionLimitAccounting(t *testing.T) {
-	_, err := ParseCST([]byte("[[products]]\nname = \"Hammer\"\n---\n"), Options{
+	_, err := ParseSyntaxBytes([]byte("[[products]]\nname = \"Hammer\"\n---\n"), Options{
 		Mode:             ModeCfx,
 		MaxArrayElements: 1,
 	})
@@ -181,7 +181,7 @@ func TestParseCfxArraySectionLimitAccounting(t *testing.T) {
 func TestParseCfxOpenArrayPathDescentTargetsLastEntry(t *testing.T) {
 	// Rooted section headers resolve through the open array to the last entry.
 	// In-entry dotted assignments are relative to that entry's table.
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n[products.details]\nsku = \"N1\"\nmeta.color = \"red\"\n", ModeCfx)
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n[products.details]\nsku = \"N1\"\nmeta.color = \"red\"\n", ModeCfx)
 	if got, ok := doc.Value("products[1].details.sku"); !ok || got != (String{S: "N1"}) {
 		t.Fatalf("rooted header through open array = (%v, %v)", got, ok)
 	}
@@ -195,14 +195,14 @@ func TestParseCfxOpenArrayPathDescentTargetsLastEntry(t *testing.T) {
 
 func TestParseCfxNestedArraySectionThroughParentEntry(t *testing.T) {
 	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nid = 1\n---\nid = 2\n[[groups]]\nname = \"Second\"\n"
-	doc := mustParseCST(t, source, ModeCfx)
+	doc := mustParseSyntax(t, source, ModeCfx)
 	if got, ok := doc.Value("groups[0].items[1].id"); !ok || got != (Int{I: 2}) {
 		t.Fatalf("nested array entry = (%v, %v)", got, ok)
 	}
 	if got, ok := doc.Value("groups[1].name"); !ok || got != (String{S: "Second"}) {
 		t.Fatalf("second parent entry = (%v, %v)", got, ok)
 	}
-	if node, err := doc.Lookup("groups[0].items[0]"); err != nil || node.Kind != CSTNodeArraySection {
+	if node, err := doc.Lookup("groups[0].items[0]"); err != nil || node.Kind != SyntaxNodeArraySection {
 		t.Fatalf("nested array section lookup = %#v, err=%v", node, err)
 	}
 }
@@ -222,9 +222,63 @@ func TestParsePublicPathIndexedForms(t *testing.T) {
 	}
 }
 
+func TestSemanticEntryPointsIgnoreRetainedCommentLimit(t *testing.T) {
+	const source = "# some comment\nport = 8080\n"
+	opts := Options{Mode: ModeCfx, MaxRetainedCommentBytes: 1}
+	filename := filepath.Join(t.TempDir(), "settings.cfx")
+	if err := os.WriteFile(filename, []byte(source), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := ParseSyntaxBytes([]byte(source), opts)
+	requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	_, err = ParseSyntaxReader(strings.NewReader(source), opts)
+	requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+	_, err = ParseSyntaxFile(filename, opts)
+	requireErrorCategory(t, err, ErrorCategoryResourceLimit)
+
+	config, err := ParseBytes([]byte(source), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerConfig, err := ParseReader(strings.NewReader(source), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileConfig, err := ParseFile(filename, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ConfigEqual(config, readerConfig) || !ConfigEqual(config, fileConfig) {
+		t.Fatal("byte, reader, and file parsing returned different configuration values")
+	}
+
+	var memory, file map[string]int
+	if err := Unmarshal([]byte(source), &memory, opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnmarshalFile(filename, &file, opts); err != nil {
+		t.Fatal(err)
+	}
+	if memory["port"] != 8080 || file["port"] != 8080 {
+		t.Fatalf("decoded port from memory = %d, from file = %d", memory["port"], file["port"])
+	}
+}
+
+func TestUnmarshalAcceptsDefinedStringMapKeys(t *testing.T) {
+	type settingName string
+	var got map[settingName]int
+	if err := Unmarshal([]byte("port = 8080\n"), &got, Options{Mode: ModeCfx}); err != nil {
+		t.Fatal(err)
+	}
+	if got["port"] != 8080 {
+		t.Fatalf("decoded port = %d, want 8080", got["port"])
+	}
+}
+
 func TestParseDuplicateInlineKeyReportsFirstPosition(t *testing.T) {
 	source := []byte("root = { key = 1, key = 2 }\n")
-	_, err := ParseCST(source, Options{Mode: ModeCfx})
+	_, err := ParseSyntaxBytes(source, Options{Mode: ModeCfx})
 	structured := requireErrorCategory(t, err, ErrorCategoryDuplicateKey)
 	first := bytes.Index(source, []byte("key"))
 	second := bytes.LastIndex(source, []byte("key"))
@@ -234,7 +288,7 @@ func TestParseDuplicateInlineKeyReportsFirstPosition(t *testing.T) {
 }
 
 func TestParseSemanticWrapper(t *testing.T) {
-	semantic, err := Parse(bytes.NewBufferString("name = \"demo\"\n"), Options{Mode: ModeCfx})
+	semantic, err := ParseReader(bytes.NewBufferString("name = \"demo\"\n"), Options{Mode: ModeCfx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +299,11 @@ func TestParseSemanticWrapper(t *testing.T) {
 
 func TestParseRejectsNonConcreteMemoryModes(t *testing.T) {
 	for _, mode := range []Mode{ModeAuto, Mode(99)} {
-		_, err := ParseCST([]byte("key = value\n"), Options{Mode: mode})
+		_, err := ParseSyntaxBytes([]byte("key = value\n"), Options{Mode: mode})
 		requireErrorCategory(t, err, ErrorCategoryInvalidMode)
 	}
-	if _, err := Parse(bytes.NewBufferString("key = value\n"), Options{Mode: ModeAuto}); err == nil {
-		t.Fatal("Parse accepted ModeAuto without a filename")
+	if _, err := ParseReader(bytes.NewBufferString("key = value\n"), Options{Mode: ModeAuto}); err == nil {
+		t.Fatal("ParseReader accepted ModeAuto without a filename")
 	}
 	var target map[string]any
 	if err := Unmarshal([]byte("key = value\n"), &target, Options{Mode: ModeAuto}); err == nil {
@@ -309,9 +363,9 @@ func TestParseAndUnmarshalFile(t *testing.T) {
 
 func TestParseReaderErrorPreservesCause(t *testing.T) {
 	want := errors.New("reader failed")
-	_, err := ParseCSTReader(errorReader{err: want}, Options{Mode: ModeCfx})
+	_, err := ParseSyntaxReader(errorReader{err: want}, Options{Mode: ModeCfx})
 	if !errors.Is(err, want) {
-		t.Fatalf("ParseCSTReader error = %v, does not wrap %v", err, want)
+		t.Fatalf("ParseSyntaxReader error = %v, does not wrap %v", err, want)
 	}
 }
 
@@ -319,7 +373,7 @@ func TestParseInlineTableEntryLimit(t *testing.T) {
 	// The inline table value itself is one total-value; each member is one
 	// table-entry charged before insertion. With MaxTableEntries=1 the second
 	// member must fail without accepting the document.
-	_, err := ParseCST([]byte("t = { a = 1, b = 2 }\n"), Options{
+	_, err := ParseSyntaxBytes([]byte("t = { a = 1, b = 2 }\n"), Options{
 		Mode:            ModeCfx,
 		MaxTableEntries: 1,
 	})
@@ -331,7 +385,7 @@ func TestParseInlineTableEntryLimit(t *testing.T) {
 	// Exactly one inline member fits when the top-level assignment is the only
 	// other entry: root key "t" plus inline "a" would be two entries, so a
 	// single-entry budget rejects the root install after a successful inline.
-	_, err = ParseCST([]byte("t = { a = 1 }\n"), Options{
+	_, err = ParseSyntaxBytes([]byte("t = { a = 1 }\n"), Options{
 		Mode:            ModeCfx,
 		MaxTableEntries: 1,
 	})
@@ -340,12 +394,12 @@ func TestParseInlineTableEntryLimit(t *testing.T) {
 		t.Fatalf("limit message = %q, want table entries", structured.Message)
 	}
 
-	doc, err := ParseCST([]byte("t = { a = 1 }\n"), Options{
+	doc, err := ParseSyntaxBytes([]byte("t = { a = 1 }\n"), Options{
 		Mode:            ModeCfx,
 		MaxTableEntries: 2,
 	})
 	if err != nil {
-		t.Fatalf("ParseCST within table-entry budget: %v", err)
+		t.Fatalf("ParseSyntaxBytes within table-entry budget: %v", err)
 	}
 	table, ok := doc.Values().Root.GetTable("t")
 	if !ok || len(table) != 1 {
@@ -406,7 +460,7 @@ func TestParseResourceLimitPrecedenceStringTotalTableBeforeArray(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseCST([]byte(tc.source), tc.opts)
+			_, err := ParseSyntaxBytes([]byte(tc.source), tc.opts)
 			structured := requireErrorCategory(t, err, ErrorCategoryResourceLimit)
 			if !strings.Contains(structured.Message, tc.wantMsg) {
 				t.Fatalf("limit message = %q, want substring %q", structured.Message, tc.wantMsg)
@@ -422,11 +476,11 @@ func TestParseEmptyAssignmentPathUsesInvalidKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc := &CST{
+	doc := &SyntaxDocument{
 		source:   []byte("key = 1\n"),
 		mode:     ModeCfx,
 		limits:   limits,
-		semantic: &Document{Root: make(Table), Assertions: make(map[string]string)},
+		semantic: &Config{Root: make(Table), Assertions: make(map[string]string)},
 	}
 	requireErrorCategory(t, doc.installLineSemantic(nil, String{S: "x"}), ErrorCategoryInvalidKey)
 
@@ -435,7 +489,7 @@ func TestParseEmptyAssignmentPathUsesInvalidKey(t *testing.T) {
 }
 
 func TestParseConfIniAccountBeforeInsert(t *testing.T) {
-	_, err := ParseCST([]byte("a = 1\nb = 2\n"), Options{
+	_, err := ParseSyntaxBytes([]byte("a = 1\nb = 2\n"), Options{
 		Mode:           ModeConf,
 		MaxTotalValues: 1,
 	})
@@ -444,7 +498,7 @@ func TestParseConfIniAccountBeforeInsert(t *testing.T) {
 		t.Fatalf("CONF limit message = %q, want total values", structured.Message)
 	}
 
-	_, err = ParseCST([]byte("a = 1\nb = 2\n"), Options{
+	_, err = ParseSyntaxBytes([]byte("a = 1\nb = 2\n"), Options{
 		Mode:            ModeIni,
 		MaxTableEntries: 1,
 	})

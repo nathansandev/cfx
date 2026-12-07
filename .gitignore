@@ -1,10 +1,26 @@
-tmp/
-dev/
+# Build output
 build/
-rust/target/
-rust/examples/target/
-abi/cfx_version_generated.h
-cpp/include/cfx/version_generated.hpp
-rust/src/version_generated.rs
-go/version_generated.go
-rust/cfx-release-version.txt
+cfx-build/
+/rust/target/
+/rust/examples/target/
+
+# Local CMake configuration and tooling
+CMakeUserPresets.json
+compile_commands.json
+
+# Generated version files
+/abi/cfx_version_generated.h
+/cpp/include/cfx/version_generated.hpp
+/go/version_generated.go
+/rust/src/version_generated.rs
+/rust/cfx-release-version.txt
+
+# Editor settings
+.vscode/
+
+# Local development notes and scratch files
+tmp/
+/dev/README.md
+/dev/archive/
+/dev/plans/
+/dev/docs/shared-semantic-and-api-contract.md

@@ -1,11 +1,10 @@
 # CFX
 
-CFX reads, writes, and edits configuration files in **C, C++, Go, and Rust**. Each implementation
-uses its own parser and runs against the same [conformance fixtures](tests/fixtures/spec/).
+CFX is a configuration library for C, C++, Go, and Rust. It parses CONF, INI,
+and CFX files, serializes configuration in a deterministic format, and edits
+individual settings while preserving surrounding comments and formatting.
 
-Use canonical output for deterministic serialization. Use lossless editing when comments,
-whitespace, and the original layout matter, such as when a tool updates one setting in a file
-maintained by a person.
+The `.cfx` format supports typed values, nested sections, and arrays of tables.
 
 ```cfx
 [service]
@@ -20,52 +19,39 @@ host = "backup.example"
 
 ## Quickstart
 
-From a checkout, run the Go consumer with Go 1.21 or later. It reads a typed port setting and
-prints `8080`.
+From the repository root, run the Go example with Go 1.21 or later. It reads a
+port setting and prints `8080`.
 
 ```sh
-(cd go/examples && go run .)
+cd go/examples && go run .
 ```
 
-The Go guide shows how to [change a value while preserving its comment and spacing](docs/using-in-go.md#edit-a-value-without-rewriting-the-file).
+The Go guide shows how to change a configuration value while keeping its
+original spacing and comments.
+[See the port update example](docs/using-in-go.md#edit-a-value-while-preserving-formatting).
 
-| Implementation | Usage guide | Example | Public API |
-| --- | --- | --- | --- |
-| C17 | [C](docs/using-in-c.md) | [C consumer](c/examples/) | [`cfx.h`](abi/cfx.h) |
-| C++20 | [C++](docs/using-in-cpp.md) | [C++ consumer](cpp/examples/) | [`cfx/cfx.hpp`](cpp/include/cfx/cfx.hpp) |
-| Go | [Go](docs/using-in-go.md) | [Go consumer](go/examples/) | [`github.com/nathansandev/cfx/go`](go/) |
-| Rust 2021 | [Rust](docs/using-in-rust.md) | [Rust consumer](rust/examples/) | [`cfx` crate](rust/) |
+## Language guides
 
-## Formats
+| Language | Guide | Example | | --- | --- | --- | | C17 |
+[Using CFX in C](docs/using-in-c.md) | [C example](c/examples/) | | C++20 |
+[Using CFX in C++](docs/using-in-cpp.md) | [C++ example](cpp/examples/) | | Go |
+[Using CFX in Go](docs/using-in-go.md) | [Go example](go/examples/) | | Rust
+2021 | [Using CFX in Rust](docs/using-in-rust.md) |
+[Rust example](rust/examples/) |
 
-| Format | Data model |
-| --- | --- |
-| [CONF](docs/conf-language-specification.md) (`.conf`) | Raw strings and one-level sections |
-| [INI](docs/ini-language-specification.md) (`.ini`) | Raw or quoted strings and one-level sections |
-| [CFX](docs/cfx-language-specification.md) (`.cfx`) | Typed scalars, dotted paths, arrays, inline tables, and arrays of tables |
+Compare the four language interfaces in the
+[public API reference](docs/public-api.md). The
+[C ABI specification](docs/c-abi-specification.md) covers ownership, lifetimes,
+and version negotiation for callers of [`cfx.h`](abi/cfx.h).
 
-CONF and INI follow the specifications in this repository. File extensions alone do not imply
-compatibility with other dialects. Parsing is data-only. It performs no imports, interpolation,
-environment lookups, or code execution. The [C ABI specification](docs/c-abi-specification.md)
-describes ownership and lifetimes for the experimental C API.
+## File formats
 
-## Verification
+| Format | Data model | | --- | --- | |
+[CONF](docs/conf-language-specification.md) (`.conf`) | Raw strings and
+one-level sections | | [INI](docs/ini-language-specification.md) (`.ini`) | Raw
+or quoted strings and one-level sections | |
+[CFX](docs/cfx-language-specification.md) (`.cfx`) | Typed scalars, dotted
+paths, arrays, inline tables, and arrays of tables |
 
-Run the shared conformance suite on Linux with Go 1.21 or later, a Rust toolchain, CMake, and
-C17/C++20 compilers. It also checks native sanitizer builds, consumer projects, and versioning.
-
-```sh
-./tools/verify.sh
-```
-
-The verifier writes `build/verify/report.json`. See [the GitHub Actions workflow](.github/workflows/cross-language-verification.yml)
-for the CI configuration. When adding syntax or changing canonical output, add a shared fixture
-so all four implementations exercise the same behavior.
-
-## Versions and license
-
-Root Git tags version the project, its language specifications, and the Go module. See
-[Versioning](docs/versioning.md) for development builds, generated metadata, and source archives.
-Go users upgrading from `v0.1.0` can follow the [migration notes](docs/using-in-go.md#upgrading-from-v010).
-The C ABI has a separate compatibility token. Rust is available from the source tree as a path
-dependency. The project is licensed under [Apache-2.0](LICENSE).
+The linked specifications define the CONF and INI dialects supported by this
+library, as well as the CFX language.

@@ -9,56 +9,59 @@ import (
 	"unicode/utf8"
 )
 
-// Parse reads a complete configuration stream and returns its semantic
-// projection. The reader form requires an explicit concrete language mode.
-func Parse(r io.Reader, opts Options) (*Document, error) {
-	doc, err := ParseCSTReader(r, opts)
+// ParseBytes parses in-memory configuration and returns its values.
+// Specify the language mode in opts.
+func ParseBytes(data []byte, opts Options) (*Config, error) {
+	doc, err := parseSource(data, "", opts, false)
 	if err != nil {
 		return nil, err
 	}
-	return doc.Values(), nil
+	return doc.semantic, nil
 }
 
-// ParseFile reads path and returns the semantic projection of the parsed
-// document. ModeAuto is resolved from the .conf, .ini, or .cfx extension.
-func ParseFile(path string, opts Options) (*Document, error) {
-	doc, err := ParseCSTFile(path, opts)
+// ParseReader reads a complete configuration stream and returns the parsed values.
+// Specify the language mode in opts.
+func ParseReader(r io.Reader, opts Options) (*Config, error) {
+	doc, err := parseSourceReader(r, opts, false)
 	if err != nil {
 		return nil, err
 	}
-	return doc.Values(), nil
+	return doc.semantic, nil
 }
 
-// Unmarshal parses data and decodes its semantic projection into v. The input
-// form requires an explicit concrete language mode.
+// ParseFile reads a configuration file and returns the parsed values.
+// ModeAuto selects the language from the .conf, .ini, or .cfx extension.
+func ParseFile(path string, opts Options) (*Config, error) {
+	doc, err := parseSourceFile(path, opts, false)
+	if err != nil {
+		return nil, err
+	}
+	return doc.semantic, nil
+}
+
+// Unmarshal parses data and decodes the configuration values into v.
+// Specify the language mode in opts.
 func Unmarshal(data []byte, v any, opts Options) error {
-	doc, err := ParseCST(data, opts)
+	config, err := ParseBytes(data, opts)
 	if err != nil {
 		return err
 	}
-	return New(opts.Strict).Decode(doc.Values().Root, v)
+	return New(opts.Strict).Decode(config.Root, v)
 }
 
-// UnmarshalFile reads path, parses it, and decodes its semantic projection
-// into v. ModeAuto is resolved from the file extension.
+// UnmarshalFile parses a configuration file and decodes its values into v.
+// ModeAuto selects the language from the file extension.
 func UnmarshalFile(path string, v any, opts Options) error {
-	doc, err := ParseCSTFile(path, opts)
+	config, err := ParseFile(path, opts)
 	if err != nil {
 		return err
 	}
-	return New(opts.Strict).Decode(doc.Values().Root, v)
-}
-
-func (d *CST) makeSemantic() *Document {
-	if d.semantic == nil {
-		return &Document{Root: make(Table), Assertions: make(map[string]string)}
-	}
-	return cloneSemantic(d.semantic)
+	return New(opts.Strict).Decode(config.Root, v)
 }
 
 // parse dispatches lexing and parsing through the one language selection point
-// shared by the semantic and lossless CST APIs.
-func (d *CST) parse() error {
+// shared by semantic parsing and syntax parsing.
+func (d *SyntaxDocument) parse() error {
 	switch d.mode {
 	case ModeConf, ModeIni:
 		d.tokens = lexLineSyntax(d.source, d.mode, d.filename)
@@ -66,7 +69,7 @@ func (d *CST) parse() error {
 	case ModeCfx:
 		d.tokens = lexCFX(d.source, d.filename)
 		for _, tok := range d.tokens {
-			if tok.Kind == CSTTokenComment {
+			if tok.Kind == SyntaxTokenComment {
 				if err := d.validateCFXComment(tok.Start, tok.End); err != nil {
 					return err
 				}
@@ -81,13 +84,13 @@ func (d *CST) parse() error {
 // CFX parser ---------------------------------------------------------------
 
 type cfxParser struct {
-	d      *CST
-	tokens []CSTToken
+	d      *SyntaxDocument
+	tokens []SyntaxToken
 	index  int
 	// Ambiguous numeric tokens are split in key context. Keep the original
-	// stream for position scans and collect the resolved stream for CST users.
-	resolved []CSTToken
-	pending  []CSTToken
+	// stream for position scans and collect the resolved tokens for syntax consumers.
+	resolved []SyntaxToken
+	pending  []SyntaxToken
 
 	currentSection []string
 	openArrays     map[string]bool
@@ -113,16 +116,16 @@ type keyLocation struct {
 	end   int
 }
 
-func (d *CST) parseCFX() error {
-	d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+func (d *SyntaxDocument) parseCFX() error {
+	d.semantic = &Config{Root: make(Table), Assertions: make(map[string]string)}
 	p := &cfxParser{d: d, tokens: d.tokens, openArrays: make(map[string]bool)}
-	if p.peek().Kind == CSTTokenBOM {
+	if p.peek().Kind == SyntaxTokenBOM {
 		p.take()
 	}
 	for {
 		p.skipFullTrivia(p.d.state.rootNode)
 		tok := p.peek()
-		if tok.Kind == CSTTokenEOF {
+		if tok.Kind == SyntaxTokenEOF {
 			if p.resolved != nil {
 				d.tokens = append(p.resolved, tok)
 			}
@@ -130,7 +133,7 @@ func (d *CST) parseCFX() error {
 		}
 		var err error
 		switch tok.Kind {
-		case CSTTokenPunctuation:
+		case SyntaxTokenPunctuation:
 			switch tok.Text {
 			case "[":
 				if p.isArraySectionStart() {
@@ -145,21 +148,21 @@ func (d *CST) parseCFX() error {
 			default:
 				err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a section or assignment")
 			}
-		case CSTTokenBareKey:
+		case SyntaxTokenBareKey:
 			err = p.parseAssignment()
-		case CSTTokenBoolean, CSTTokenNull:
+		case SyntaxTokenBoolean, SyntaxTokenNull:
 			err = p.parseAssignment()
-		case CSTTokenString, CSTTokenQuotedKey:
+		case SyntaxTokenString, SyntaxTokenQuotedKey:
 			// A quoted key is valid at assignment position, while a
 			// quoted value cannot begin a top-level statement without '='.
 			err = p.parseAssignment()
-		case CSTTokenError:
+		case SyntaxTokenError:
 			if tok.Text == "*" || strings.HasPrefix(tok.Text, "/*") {
 				err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid comment or token")
 			} else {
 				err = p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "invalid key token")
 			}
-		case CSTTokenInteger, CSTTokenFloat:
+		case SyntaxTokenInteger, SyntaxTokenFloat:
 			err = p.parseAssignment()
 		default:
 			err = p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a section or assignment")
@@ -170,18 +173,18 @@ func (d *CST) parseCFX() error {
 	}
 }
 
-func (p *cfxParser) peek() CSTToken {
+func (p *cfxParser) peek() SyntaxToken {
 	if len(p.pending) != 0 {
 		return p.pending[0]
 	}
 	if p.index >= len(p.tokens) {
-		return CSTToken{Kind: CSTTokenEOF, Start: len(p.d.source), End: len(p.d.source),
+		return SyntaxToken{Kind: SyntaxTokenEOF, Start: len(p.d.source), End: len(p.d.source),
 			Line: lineAt(p.d.source, len(p.d.source)), Column: columnAt(p.d.source, len(p.d.source))}
 	}
 	return p.tokens[p.index]
 }
 
-func (p *cfxParser) take() CSTToken {
+func (p *cfxParser) take() SyntaxToken {
 	tok := p.peek()
 	if len(p.pending) != 0 {
 		p.pending = p.pending[1:]
@@ -196,23 +199,23 @@ func (p *cfxParser) take() CSTToken {
 
 func (p *cfxParser) at(text string) bool {
 	tok := p.peek()
-	return tok.Kind == CSTTokenPunctuation && tok.Text == text
+	return tok.Kind == SyntaxTokenPunctuation && tok.Text == text
 }
 
 func (p *cfxParser) skipFullTrivia(parent *nodeData) {
 	for {
 		tok := p.peek()
-		if tok.Kind != CSTTokenWhitespace && tok.Kind != CSTTokenNewline && tok.Kind != CSTTokenComment {
+		if tok.Kind != SyntaxTokenWhitespace && tok.Kind != SyntaxTokenNewline && tok.Kind != SyntaxTokenComment {
 			return
 		}
 		p.take()
-		if tok.Kind == CSTTokenComment {
-			p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
+		if tok.Kind == SyntaxTokenComment {
+			p.d.recordComment(tok.Start, tok.End)
 		}
 		if parent != nil {
-			kind := CSTNodeTrivia
-			if tok.Kind == CSTTokenComment {
-				kind = CSTNodeComment
+			kind := SyntaxNodeTrivia
+			if tok.Kind == SyntaxTokenComment {
+				kind = SyntaxNodeComment
 			}
 			parent.children = append(parent.children, p.d.newNode(kind, tok.Start, tok.End, parent.path, "", nil))
 		}
@@ -224,25 +227,25 @@ func (p *cfxParser) skipFullTrivia(parent *nodeData) {
 func (p *cfxParser) skipInlineTrivia(parent *nodeData) error {
 	for {
 		tok := p.peek()
-		if tok.Kind == CSTTokenWhitespace {
+		if tok.Kind == SyntaxTokenWhitespace {
 			p.take()
 			if parent != nil {
-				parent.children = append(parent.children, p.d.newNode(CSTNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
+				parent.children = append(parent.children, p.d.newNode(SyntaxNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
 			}
 			continue
 		}
-		if tok.Kind == CSTTokenComment && strings.HasPrefix(tok.Text, "/*") {
+		if tok.Kind == SyntaxTokenComment && strings.HasPrefix(tok.Text, "/*") {
 			p.take()
 			if err := p.d.validateCFXComment(tok.Start, tok.End); err != nil {
 				return err
 			}
-			p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
+			p.d.recordComment(tok.Start, tok.End)
 			if parent != nil {
-				parent.children = append(parent.children, p.d.newNode(CSTNodeComment, tok.Start, tok.End, parent.path, "", nil))
+				parent.children = append(parent.children, p.d.newNode(SyntaxNodeComment, tok.Start, tok.End, parent.path, "", nil))
 			}
 			continue
 		}
-		if tok.Kind == CSTTokenError {
+		if tok.Kind == SyntaxTokenError {
 			return p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid comment or token")
 		}
 		return nil
@@ -254,14 +257,14 @@ func (p *cfxParser) isArraySectionStart() bool {
 		return false
 	}
 	next := p.tokens[p.index+1]
-	return next.Kind == CSTTokenPunctuation && next.Text == "["
+	return next.Kind == SyntaxTokenPunctuation && next.Text == "["
 }
 
 func (p *cfxParser) parseArraySection() error {
 	first := p.take()
 	second := p.take()
 	start := lineStartAt(p.d.source, first.Start)
-	sectionNode := p.d.newNode(CSTNodeArraySection, start, second.End, "", "", nil)
+	sectionNode := p.d.newNode(SyntaxNodeArraySection, start, second.End, "", "", nil)
 	if err := p.skipInlineTrivia(sectionNode); err != nil {
 		return err
 	}
@@ -298,7 +301,7 @@ func (p *cfxParser) parseArraySection() error {
 	sectionNode.key = lastPath(path)
 	sectionNode.end = close.End
 	for _, child := range sectionNode.children {
-		if child != nil && (child.kind == CSTNodeTrivia || child.kind == CSTNodeComment) {
+		if child != nil && (child.kind == SyntaxNodeTrivia || child.kind == SyntaxNodeComment) {
 			child.path = sectionNode.path
 		}
 	}
@@ -348,7 +351,7 @@ func (p *cfxParser) parseArraySeparator() error {
 		return err
 	}
 	start := lineStartAt(p.d.source, separator.Start)
-	separatorNode := p.d.newNode(CSTNodeArraySeparator, start, separator.End,
+	separatorNode := p.d.newNode(SyntaxNodeArraySeparator, start, separator.End,
 		displayPath(entryPath), "", nil)
 	if err := p.finishStatement(separatorNode, separator.End); err != nil {
 		return err
@@ -378,7 +381,7 @@ func (p *cfxParser) parseArraySeparator() error {
 func (p *cfxParser) parseSection() error {
 	open := p.take()
 	start := lineStartAt(p.d.source, open.Start)
-	sectionNode := p.d.newNode(CSTNodeSection, start, open.End, "", "", nil)
+	sectionNode := p.d.newNode(SyntaxNodeSection, start, open.End, "", "", nil)
 	if err := p.skipInlineTrivia(sectionNode); err != nil {
 		return err
 	}
@@ -408,7 +411,7 @@ func (p *cfxParser) parseSection() error {
 	sectionNode.key = lastPath(path)
 	sectionNode.end = close.End
 	for _, child := range sectionNode.children {
-		if child != nil && (child.kind == CSTNodeTrivia || child.kind == CSTNodeComment) {
+		if child != nil && (child.kind == SyntaxNodeTrivia || child.kind == SyntaxNodeComment) {
 			child.path = sectionNode.path
 		}
 	}
@@ -467,7 +470,7 @@ func (p *cfxParser) parseAssignment() error {
 		return err
 	}
 	pathText := displayPath(fullPath)
-	assignment := p.d.newNode(CSTNodeAssignment, start, start, pathText, lastPath(fullPath), nil)
+	assignment := p.d.newNode(SyntaxNodeAssignment, start, start, pathText, lastPath(fullPath), nil)
 	assignment.children = append(assignment.children, pathNode)
 	assertion := ""
 	assertionStart, assertionEnd := -1, -1
@@ -476,13 +479,13 @@ func (p *cfxParser) parseAssignment() error {
 	if p.at(":") {
 		p.take()
 		assertionStart = pathNode.end
-		assertNode = p.d.newNode(CSTNodeAssertion, assertionStart, assertionStart, pathText, "", nil)
+		assertNode = p.d.newNode(SyntaxNodeAssertion, assertionStart, assertionStart, pathText, "", nil)
 		assignment.children = append(assignment.children, assertNode)
 		if err := p.skipInlineTrivia(assertNode); err != nil {
 			return err
 		}
 		typeTok := p.peek()
-		if !isTypeName(typeTok.Text) || (typeTok.Kind != CSTTokenBareKey && typeTok.Kind != CSTTokenBoolean && typeTok.Kind != CSTTokenNull) {
+		if !isTypeName(typeTok.Text) || (typeTok.Kind != SyntaxTokenBareKey && typeTok.Kind != SyntaxTokenBoolean && typeTok.Kind != SyntaxTokenNull) {
 			return p.d.errAt(ErrorCategoryUnexpectedToken, typeTok.Start, "expected a type assertion name")
 		}
 		p.take()
@@ -546,7 +549,7 @@ func (p *cfxParser) parseAssignment() error {
 	p.d.decls[pathKey(fullPath)] = st
 	p.d.state.statements = append(p.d.state.statements, st)
 	if assertion != "" {
-		p.d.semantic.Assertions[displayPath(fullPath)] = assertion
+		p.d.semantic.Assertions[assertionPath(fullPath)] = assertion
 	}
 	return nil
 }
@@ -556,17 +559,17 @@ func (p *cfxParser) finishStatement(parent *nodeData, valueEnd int) error {
 	if err := p.skipInlineTrivia(parent); err != nil {
 		return err
 	}
-	if p.peek().Kind == CSTTokenComment && !strings.HasPrefix(p.peek().Text, "/*") {
+	if p.peek().Kind == SyntaxTokenComment && !strings.HasPrefix(p.peek().Text, "/*") {
 		tok := p.take()
-		p.d.comments = append(p.d.comments, sourceRange{start: tok.Start, end: tok.End})
-		parent.children = append(parent.children, p.d.newNode(CSTNodeComment, tok.Start, tok.End, parent.path, "", nil))
+		p.d.recordComment(tok.Start, tok.End)
+		parent.children = append(parent.children, p.d.newNode(SyntaxNodeComment, tok.Start, tok.End, parent.path, "", nil))
 	}
-	if p.peek().Kind == CSTTokenNewline {
+	if p.peek().Kind == SyntaxTokenNewline {
 		tok := p.take()
-		parent.children = append(parent.children, p.d.newNode(CSTNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
+		parent.children = append(parent.children, p.d.newNode(SyntaxNodeTrivia, tok.Start, tok.End, parent.path, "", nil))
 		return nil
 	}
-	if p.peek().Kind != CSTTokenEOF {
+	if p.peek().Kind != SyntaxTokenEOF {
 		return p.d.errAt(ErrorCategoryUnexpectedToken, p.peek().Start,
 			"a top-level statement must end at a line ending")
 	}
@@ -578,10 +581,10 @@ func (p *cfxParser) statementEnd(start, fallback int) int {
 		if tok.Start < fallback || tok.Start < start {
 			continue
 		}
-		if tok.Kind == CSTTokenNewline {
+		if tok.Kind == SyntaxTokenNewline {
 			return tok.End
 		}
-		if tok.Kind == CSTTokenEOF {
+		if tok.Kind == SyntaxTokenEOF {
 			return tok.End
 		}
 	}
@@ -592,7 +595,7 @@ func (p *cfxParser) removalStart(tokenStart int) int {
 	lineStart := lineStartAt(p.d.source, tokenStart)
 	candidate := lineStart
 	for _, tok := range p.tokens {
-		if tok.Kind != CSTTokenComment || !strings.HasPrefix(tok.Text, "/*") || tok.End > tokenStart {
+		if tok.Kind != SyntaxTokenComment || !strings.HasPrefix(tok.Text, "/*") || tok.End > tokenStart {
 			continue
 		}
 		if strings.ContainsAny(string(p.d.source[tok.End:tokenStart]), "\r\n") {
@@ -618,7 +621,7 @@ func (p *cfxParser) parsePath(parent *nodeData) ([]string, *nodeData, error) {
 		return nil, nil, err
 	}
 	parts := []string{first.text}
-	pathNode := p.d.newNode(CSTNodePath, first.start, first.end, displayPath(parts), first.text, nil)
+	pathNode := p.d.newNode(SyntaxNodePath, first.start, first.end, displayPath(parts), first.text, nil)
 	pathNode.children = append(pathNode.children, first.node)
 	for {
 		if err := p.skipInlineTrivia(pathNode); err != nil {
@@ -649,7 +652,7 @@ func keyLocations(pathNode *nodeData) []keyLocation {
 	}
 	locations := make([]keyLocation, 0, len(pathNode.children))
 	for _, child := range pathNode.children {
-		if child != nil && child.kind == CSTNodeKey {
+		if child != nil && child.kind == SyntaxNodeKey {
 			locations = append(locations, keyLocation{start: child.start, end: child.end})
 		}
 	}
@@ -681,7 +684,7 @@ func (p *cfxParser) checkPathDepth(path []string, locations []keyLocation, fallb
 
 func (p *cfxParser) accountPathKeys(pathNode *nodeData) error {
 	for _, child := range pathNode.children {
-		if child == nil || child.kind != CSTNodeKey {
+		if child == nil || child.kind != SyntaxNodeKey {
 			continue
 		}
 		if err := p.d.accountKey(child.key, child.start); err != nil {
@@ -691,7 +694,7 @@ func (p *cfxParser) accountPathKeys(pathNode *nodeData) error {
 	return nil
 }
 
-func basicStringStoppedAtLineEnd(source []byte, tok CSTToken) bool {
+func basicStringStoppedAtLineEnd(source []byte, tok SyntaxToken) bool {
 	if tok.End >= len(source) {
 		return false
 	}
@@ -724,18 +727,18 @@ func (p *cfxParser) parseKey(parent *nodeData) (parsedKey, error) {
 	p.splitNumericKeyPath()
 	tok := p.peek()
 	switch tok.Kind {
-	case CSTTokenBareKey, CSTTokenBoolean, CSTTokenNull:
+	case SyntaxTokenBareKey, SyntaxTokenBoolean, SyntaxTokenNull:
 		p.take()
-		n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", tok.Text, nil)
+		n := p.d.newNode(SyntaxNodeKey, tok.Start, tok.End, "", tok.Text, nil)
 		if parent != nil {
 			parent.children = append(parent.children, n)
 		}
 		return parsedKey{text: tok.Text, start: tok.Start, end: tok.End, node: n}, nil
-	case CSTTokenString, CSTTokenQuotedKey:
+	case SyntaxTokenString, SyntaxTokenQuotedKey:
 		if p.index < len(p.tokens) {
 			// Quoted keys and string values share the source delimiter, but
 			// the syntax token stream exposes the key context explicitly.
-			p.tokens[p.index].Kind = CSTTokenQuotedKey
+			p.tokens[p.index].Kind = SyntaxTokenQuotedKey
 		}
 		p.take()
 		if strings.HasPrefix(tok.Text, `"""`) {
@@ -755,15 +758,15 @@ func (p *cfxParser) parseKey(parent *nodeData) (parsedKey, error) {
 		if containsControl(value) {
 			return parsedKey{}, p.d.errAt(ErrorCategoryInvalidKey, tok.Start, "quoted key contains a control character")
 		}
-		n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", value, nil)
+		n := p.d.newNode(SyntaxNodeKey, tok.Start, tok.End, "", value, nil)
 		if parent != nil {
 			parent.children = append(parent.children, n)
 		}
 		return parsedKey{text: value, start: tok.Start, end: tok.End, quoted: true, node: n}, nil
-	case CSTTokenInteger, CSTTokenFloat:
+	case SyntaxTokenInteger, SyntaxTokenFloat:
 		if validBareKey(tok.Text) {
 			p.take()
-			n := p.d.newNode(CSTNodeKey, tok.Start, tok.End, "", tok.Text, nil)
+			n := p.d.newNode(SyntaxNodeKey, tok.Start, tok.End, "", tok.Text, nil)
 			if parent != nil {
 				parent.children = append(parent.children, n)
 			}
@@ -783,7 +786,7 @@ func (p *cfxParser) splitNumericKeyPath() {
 		return
 	}
 	tok := p.peek()
-	if tok.Kind != CSTTokenFloat || !strings.HasPrefix(tok.Text, "-") {
+	if tok.Kind != SyntaxTokenFloat || !strings.HasPrefix(tok.Text, "-") {
 		return
 	}
 	source := p.d.source
@@ -803,26 +806,26 @@ func (p *cfxParser) splitNumericKeyPath() {
 		return
 	}
 	if p.resolved == nil {
-		p.resolved = make([]CSTToken, p.index, len(p.tokens))
+		p.resolved = make([]SyntaxToken, p.index, len(p.tokens))
 		copy(p.resolved, p.tokens[:p.index])
 	}
 	for start := tok.Start; start < end; {
-		stop, kind := start+1, CSTTokenPunctuation
+		stop, kind := start+1, SyntaxTokenPunctuation
 		if source[start] != '.' {
 			stop = scanCFXBareToken(source, start)
-			kind = CSTTokenBareKey
+			kind = SyntaxTokenBareKey
 			if !isBareStart(source[start]) {
-				kind = CSTTokenInteger // A digit-start component remains invalid.
+				kind = SyntaxTokenInteger // A digit-start component remains invalid.
 			}
 		}
 		component := tokenAtPosition(source, kind, start, stop, tok.Line, tok.Column+start-tok.Start)
 		switch component.Text {
 		case "---":
-			component.Kind = CSTTokenPunctuation
+			component.Kind = SyntaxTokenPunctuation
 		case "true", "false":
-			component.Kind = CSTTokenBoolean
+			component.Kind = SyntaxTokenBoolean
 		case "null":
-			component.Kind = CSTTokenNull
+			component.Kind = SyntaxTokenNull
 		}
 		p.pending = append(p.pending, component)
 		start = stop
@@ -838,11 +841,11 @@ type valueParseError struct {
 
 func (p *cfxParser) parseValue(depth int) (Value, *nodeData, error) {
 	tok := p.peek()
-	if tok.Kind == CSTTokenError {
+	if tok.Kind == SyntaxTokenError {
 		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "invalid token in value")
 	}
 	switch {
-	case tok.Kind == CSTTokenString:
+	case tok.Kind == SyntaxTokenString:
 		p.take()
 		multiline := strings.HasPrefix(tok.Text, `"""`)
 		value, err := decodeCFXString(tok.Text, tok.Start, multiline)
@@ -857,10 +860,10 @@ func (p *cfxParser) parseValue(depth int) (Value, *nodeData, error) {
 		if err := p.accountValue(v, tok.Start, depth); err != nil {
 			return nil, nil, err
 		}
-		n := p.d.newNode(CSTNodeString, tok.Start, tok.End, "", "", v)
+		n := p.d.newNode(SyntaxNodeString, tok.Start, tok.End, "", "", v)
 		return v, n, nil
-	case tok.Kind == CSTTokenBoolean || tok.Kind == CSTTokenNull ||
-		(tok.Kind == CSTTokenBareKey && (tok.Text == "true" || tok.Text == "false" || tok.Text == "null")):
+	case tok.Kind == SyntaxTokenBoolean || tok.Kind == SyntaxTokenNull ||
+		(tok.Kind == SyntaxTokenBareKey && (tok.Text == "true" || tok.Text == "false" || tok.Text == "null")):
 		p.take()
 		var v Value
 		switch tok.Text {
@@ -876,11 +879,11 @@ func (p *cfxParser) parseValue(depth int) (Value, *nodeData, error) {
 		}
 		n := p.d.newNode(valueNodeKind(v), tok.Start, tok.End, "", "", v)
 		return v, n, nil
-	case tok.Kind == CSTTokenBareKey && isNonFinite(tok.Text):
+	case tok.Kind == SyntaxTokenBareKey && isNonFinite(tok.Text):
 		p.take()
 		return nil, nil, p.d.errAt(ErrorCategoryNonFiniteFloat, tok.Start, "non-finite float is not a CFX value")
-	case tok.Kind == CSTTokenInteger || tok.Kind == CSTTokenFloat ||
-		(tok.Kind == CSTTokenBareKey && looksLikeNumericCandidate(tok.Text)):
+	case tok.Kind == SyntaxTokenInteger || tok.Kind == SyntaxTokenFloat ||
+		(tok.Kind == SyntaxTokenBareKey && looksLikeNumericCandidate(tok.Text)):
 		p.take()
 		v, err := parseCFXNumber(tok.Text, tok.Start)
 		if err != nil {
@@ -891,11 +894,11 @@ func (p *cfxParser) parseValue(depth int) (Value, *nodeData, error) {
 		}
 		n := p.d.newNode(valueNodeKind(v), tok.Start, tok.End, "", "", v)
 		return v, n, nil
-	case tok.Kind == CSTTokenPunctuation && tok.Text == "[":
+	case tok.Kind == SyntaxTokenPunctuation && tok.Text == "[":
 		return p.parseArray(depth + 1)
-	case tok.Kind == CSTTokenPunctuation && tok.Text == "{":
+	case tok.Kind == SyntaxTokenPunctuation && tok.Text == "{":
 		return p.parseInlineTable(depth + 1)
-	case tok.Kind == CSTTokenPunctuation && (tok.Text == "." || tok.Text == "+"):
+	case tok.Kind == SyntaxTokenPunctuation && (tok.Text == "." || tok.Text == "+"):
 		return nil, nil, p.d.errAt(ErrorCategoryInvalidNumber, tok.Start, "invalid numeric candidate")
 	default:
 		return nil, nil, p.d.errAt(ErrorCategoryUnexpectedToken, tok.Start, "expected a value")
@@ -911,7 +914,7 @@ func (p *cfxParser) parseArray(depth int) (Value, *nodeData, error) {
 	if err := p.accountValue(Array{}, open.Start, depth-1); err != nil {
 		return nil, nil, err
 	}
-	n := p.d.newNode(CSTNodeArray, open.Start, open.End, "", "", nil)
+	n := p.d.newNode(SyntaxNodeArray, open.Start, open.End, "", "", nil)
 	p.skipFullTrivia(n)
 	values := make([]Value, 0)
 	if p.at("]") {
@@ -922,7 +925,7 @@ func (p *cfxParser) parseArray(depth int) (Value, *nodeData, error) {
 		return v, n, nil
 	}
 	for {
-		// Parse and account the element first so string/total/table checks run
+		// ParseReader and account the element first so string/total/table checks run
 		// before array-elements when the same element would violate both
 		// (shared limit-precedence order).
 		value, child, err := p.parseValue(depth)
@@ -934,7 +937,7 @@ func (p *cfxParser) parseArray(depth int) (Value, *nodeData, error) {
 				fmt.Sprintf("array elements exceed limit of %d", p.d.limits.arrayElements))
 		}
 		values = append(values, value)
-		element := p.d.newNode(CSTNodeArrayElement, child.start, child.end, "", "", value)
+		element := p.d.newNode(SyntaxNodeArrayElement, child.start, child.end, "", "", value)
 		element.children = append(element.children, child)
 		n.children = append(n.children, element)
 		p.skipFullTrivia(n)
@@ -970,7 +973,7 @@ func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
 	if err := p.accountValue(TableValue{}, open.Start, depth-1); err != nil {
 		return nil, nil, err
 	}
-	n := p.d.newNode(CSTNodeInlineTable, open.Start, open.End, "", "", nil)
+	n := p.d.newNode(SyntaxNodeInlineTable, open.Start, open.End, "", "", nil)
 	p.skipFullTrivia(n)
 	table := make(Table)
 	keyOffsets := make(map[string]int)
@@ -984,7 +987,7 @@ func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
 	for {
 		// The key belongs to the table-entry node. Passing the inline table as
 		// the parent would put the same node in two places and make Parent
-		// ambiguous for callers walking the CST.
+		// ambiguous for callers walking the syntax tree.
 		key, err := p.parseKey(nil)
 		if err != nil {
 			return nil, nil, err
@@ -1019,7 +1022,7 @@ func (p *cfxParser) parseInlineTable(depth int) (Value, *nodeData, error) {
 		}
 		keyOffsets[key.text] = key.start
 		table[key.text] = value
-		entry := p.d.newNode(CSTNodeTableEntry, key.start, child.end, "", key.text, value)
+		entry := p.d.newNode(SyntaxNodeTableEntry, key.start, child.end, "", key.text, value)
 		entry.children = append(entry.children, key.node, child)
 		n.children = append(n.children, entry)
 		p.skipFullTrivia(n)
@@ -1394,7 +1397,7 @@ func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeD
 	}
 	switch v := value.(type) {
 	case TableValue:
-		if node.kind == CSTNodeInlineTable {
+		if node.kind == SyntaxNodeInlineTable {
 			if p.d.semantic.closedTables == nil {
 				p.d.semantic.closedTables = make(map[string]bool)
 			}
@@ -1434,7 +1437,7 @@ func (p *cfxParser) registerNestedValues(path []string, value Value, node *nodeD
 
 func findChildValueNode(parent *nodeData, key string) *nodeData {
 	for _, child := range parent.children {
-		if child.kind == CSTNodeTableEntry && child.key == key {
+		if child.kind == SyntaxNodeTableEntry && child.key == key {
 			for _, nested := range child.children {
 				if nested.value != nil {
 					return nested
@@ -1644,22 +1647,22 @@ func assertionAccepts(name string, value Value) bool {
 		}
 		return false
 	}
-	kind := value.Type()
+	kind := value.Kind()
 	switch name {
 	case "string":
-		return kind == StringType
+		return kind == KindString
 	case "int":
-		return kind == IntType
+		return kind == KindInt
 	case "bool":
-		return kind == BoolType
+		return kind == KindBool
 	case "number":
-		return kind == IntType || kind == FloatType
+		return kind == KindInt || kind == KindFloat
 	case "null":
-		return kind == NullType
+		return kind == KindNull
 	case "array":
-		return kind == ArrayType
+		return kind == KindArray
 	case "table":
-		return kind == TableType
+		return kind == KindTable
 	default:
 		return false
 	}
@@ -1794,7 +1797,7 @@ func containsControl(s string) bool {
 	return false
 }
 
-func (d *CST) validateCFXComment(start, end int) error {
+func (d *SyntaxDocument) validateCFXComment(start, end int) error {
 	for pos := start; pos < end; {
 		if d.source[pos] == '\r' && pos+1 < end && d.source[pos+1] == '\n' {
 			pos += 2
@@ -1881,9 +1884,8 @@ func linesOf(source []byte) []physicalLine {
 	return result
 }
 
-func (d *CST) initState() {
+func (d *SyntaxDocument) initState() {
 	d.state = documentState{
-		nodes:         make(map[CSTNodeID]*nodeData),
 		assignments:   make(map[string]*nodeData),
 		sections:      make(map[string][]*nodeData),
 		arraySections: make(map[string][]*nodeData),
@@ -1891,17 +1893,21 @@ func (d *CST) initState() {
 		values:        make(map[string]*nodeData),
 	}
 	d.decls = make(map[string]*statement)
-	root := d.newNode(CSTNodeDocument, 0, len(d.source), "", "", nil)
+	if !d.lossless {
+		return
+	}
+	d.state.nodes = make(map[SyntaxNodeID]*nodeData)
+	root := d.newNode(SyntaxNodeDocument, 0, len(d.source), "", "", nil)
 	d.state.rootNode = root
 	if hasBOM(d.source) {
-		bom := d.newNode(CSTNodeBOM, 0, 3, "", "", nil)
+		bom := d.newNode(SyntaxNodeBOM, 0, 3, "", "", nil)
 		root.children = append(root.children, bom)
 		d.state.topLevel = append(d.state.topLevel, bom)
 	}
 }
 
-func (d *CST) appendTopLevel(node *nodeData) {
-	if node == nil {
+func (d *SyntaxDocument) appendTopLevel(node *nodeData) {
+	if node == nil || !d.lossless {
 		return
 	}
 	d.state.topLevel = append(d.state.topLevel, node)
@@ -1910,7 +1916,7 @@ func (d *CST) appendTopLevel(node *nodeData) {
 	}
 }
 
-func (d *CST) newNode(kind CSTNodeKind, start, end int, path, key string, value Value) *nodeData {
+func (d *SyntaxDocument) newNode(kind SyntaxNodeKind, start, end int, path, key string, value Value) *nodeData {
 	if start < 0 {
 		start = 0
 	}
@@ -1922,16 +1928,18 @@ func (d *CST) newNode(kind CSTNodeKind, start, end int, path, key string, value 
 	}
 	n := &nodeData{id: d.nextID, kind: kind, start: start, end: end,
 		path: path, key: key, value: value}
-	d.nextID++
-	d.state.nodes[n.id] = n
+	if d.lossless {
+		d.nextID++
+		d.state.nodes[n.id] = n
+	}
 	return n
 }
 
 // parseLineSyntax contains the shared physical-line loop for the CONF and INI
 // grammars. The individual value rules are selected by d.mode below.
-func (d *CST) parseLineSyntax() error {
+func (d *SyntaxDocument) parseLineSyntax() error {
 	if d.semantic == nil {
-		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+		d.semantic = &Config{Root: make(Table), Assertions: make(map[string]string)}
 	}
 	currentSection := []string(nil)
 	for _, line := range linesOf(d.source) {
@@ -1942,7 +1950,7 @@ func (d *CST) parseLineSyntax() error {
 	return nil
 }
 
-func (d *CST) parseLine(line physicalLine, currentSection *[]string) error {
+func (d *SyntaxDocument) parseLine(line physicalLine, currentSection *[]string) error {
 	source := d.source
 	start := line.start
 	end := line.contentEnd
@@ -1951,17 +1959,17 @@ func (d *CST) parseLine(line physicalLine, currentSection *[]string) error {
 		first++
 	}
 	if first == end {
-		n := d.newNode(CSTNodeBlankLine, start, line.end, "", "", nil)
+		n := d.newNode(SyntaxNodeBlankLine, start, line.end, "", "", nil)
 		d.appendTopLevel(n)
 		return nil
 	}
 	if isLineCommentStart(source, first, d.mode) {
-		d.comments = append(d.comments, sourceRange{start: first, end: end})
+		d.recordComment(first, end)
 		if err := d.validateCommentBytes(first, end); err != nil {
 			return err
 		}
-		comment := d.newNode(CSTNodeComment, first, line.end, "", "", nil)
-		n := d.newNode(CSTNodeTrivia, start, line.end, "", "", nil)
+		comment := d.newNode(SyntaxNodeComment, first, line.end, "", "", nil)
+		n := d.newNode(SyntaxNodeTrivia, start, line.end, "", "", nil)
 		n.children = append(n.children, comment)
 		d.appendTopLevel(n)
 		return nil
@@ -1972,7 +1980,7 @@ func (d *CST) parseLine(line physicalLine, currentSection *[]string) error {
 	return d.parseLineAssignment(line, first, currentSection)
 }
 
-func (d *CST) parseLineSection(line physicalLine, start int, currentSection *[]string) error {
+func (d *SyntaxDocument) parseLineSection(line physicalLine, start int, currentSection *[]string) error {
 	source := d.source
 	end := line.contentEnd
 	pos := start + 1
@@ -2009,7 +2017,7 @@ func (d *CST) parseLineSection(line physicalLine, start int, currentSection *[]s
 		if err := d.validateCommentBytes(pos, end); err != nil {
 			return err
 		}
-		d.comments = append(d.comments, sourceRange{start: pos, end: end})
+		d.recordComment(pos, end)
 		// Keep the comment as a child of the section declaration.
 	}
 
@@ -2029,11 +2037,11 @@ func (d *CST) parseLineSection(line physicalLine, start int, currentSection *[]s
 	}
 	// A section declaration is an open table. It may be reopened, so it is
 	// tracked separately from assignment declarations.
-	sectionNode := d.newNode(CSTNodeSection, line.start, line.end, pathText, key, nil)
-	keyNode := d.newNode(CSTNodeKey, keyStart, keyEnd, pathText, key, nil)
+	sectionNode := d.newNode(SyntaxNodeSection, line.start, line.end, pathText, key, nil)
+	keyNode := d.newNode(SyntaxNodeKey, keyStart, keyEnd, pathText, key, nil)
 	sectionNode.children = append(sectionNode.children, keyNode)
 	if pos < end {
-		comment := d.newNode(CSTNodeComment, pos, line.end, pathText, "", nil)
+		comment := d.newNode(SyntaxNodeComment, pos, line.end, pathText, "", nil)
 		sectionNode.children = append(sectionNode.children, comment)
 	}
 	d.appendTopLevel(sectionNode)
@@ -2052,7 +2060,7 @@ func (d *CST) parseLineSection(line physicalLine, start int, currentSection *[]s
 	return nil
 }
 
-func (d *CST) parseLineAssignment(line physicalLine, start int, currentSection *[]string) error {
+func (d *SyntaxDocument) parseLineAssignment(line physicalLine, start int, currentSection *[]string) error {
 	source := d.source
 	end := line.contentEnd
 	if !isBareStart(source[start]) {
@@ -2121,16 +2129,16 @@ func (d *CST) parseLineAssignment(line physicalLine, start int, currentSection *
 		return err
 	}
 
-	assignment := d.newNode(CSTNodeAssignment, line.start, line.end, pathText, key, value)
-	keyNode := d.newNode(CSTNodeKey, start, keyEnd, pathText, key, nil)
+	assignment := d.newNode(SyntaxNodeAssignment, line.start, line.end, pathText, key, value)
+	keyNode := d.newNode(SyntaxNodeKey, start, keyEnd, pathText, key, nil)
 	valueNode := d.newNode(valueNodeKind(value), valueStart, valueEnd, pathText, key, value)
 	assignment.children = append(assignment.children, keyNode, valueNode)
 	if commentStart >= 0 {
 		if err := d.validateCommentBytes(commentStart, end); err != nil {
 			return err
 		}
-		d.comments = append(d.comments, sourceRange{start: commentStart, end: end})
-		comment := d.newNode(CSTNodeComment, commentStart, line.end, pathText, "", nil)
+		d.recordComment(commentStart, end)
+		comment := d.newNode(SyntaxNodeComment, commentStart, line.end, pathText, "", nil)
 		assignment.children = append(assignment.children, comment)
 	}
 	st := &statement{node: assignment, path: fullPath, lineStart: line.start, lineEnd: line.end,
@@ -2146,7 +2154,7 @@ func (d *CST) parseLineAssignment(line physicalLine, start int, currentSection *
 
 // parseConfValue finds the raw value/comment boundary using the original
 // source, then applies only the semantic edge trimming specified by CONF.
-func (d *CST) parseConfValue(start, end int) (Value, int, int, int, error) {
+func (d *SyntaxDocument) parseConfValue(start, end int) (Value, int, int, int, error) {
 	source := d.source
 	comment := -1
 	for pos := start; pos < end; pos++ {
@@ -2166,7 +2174,7 @@ func (d *CST) parseConfValue(start, end int) (Value, int, int, int, error) {
 	return String{S: string(source[valueStart:valueEnd])}, valueStart, valueEnd, comment, nil
 }
 
-func (d *CST) parseINIValue(start, end int) (Value, int, int, int, error) {
+func (d *SyntaxDocument) parseINIValue(start, end int) (Value, int, int, int, error) {
 	source := d.source
 	first := start
 	for first < end && isHSpace(source[first]) {
@@ -2303,7 +2311,7 @@ func trimHSpaceRange(source []byte, start, end int) (int, int) {
 	return start, end
 }
 
-func validateRawRange(source []byte, start, end int, d *CST, allowHash bool) error {
+func validateRawRange(source []byte, start, end int, d *SyntaxDocument, allowHash bool) error {
 	_ = allowHash
 	for pos := start; pos < end; {
 		r, size := utf8.DecodeRune(source[pos:end])
@@ -2318,7 +2326,7 @@ func validateRawRange(source []byte, start, end int, d *CST, allowHash bool) err
 	return nil
 }
 
-func (d *CST) validateCommentBytes(start, end int) error {
+func (d *SyntaxDocument) validateCommentBytes(start, end int) error {
 	for pos := start; pos < end; {
 		r, size := utf8.DecodeRune(d.source[pos:end])
 		if r == utf8.RuneError && size == 1 {
@@ -2332,7 +2340,7 @@ func (d *CST) validateCommentBytes(start, end int) error {
 	return nil
 }
 
-func (d *CST) errAt(category ErrorCategory, offset int, message string) error {
+func (d *SyntaxDocument) errAt(category ErrorCategory, offset int, message string) error {
 	if offset < 0 {
 		offset = len(d.source)
 	}
@@ -2340,12 +2348,12 @@ func (d *CST) errAt(category ErrorCategory, offset int, message string) error {
 	return positionedError(category, nil, p.Offset, p.Line, p.Column, d.filename, message)
 }
 
-func (d *CST) errAtWithFirst(category ErrorCategory, offset int, message string, first *Position) error {
+func (d *SyntaxDocument) errAtWithFirst(category ErrorCategory, offset int, message string, first *Position) error {
 	p := makePosition(d.source, offset)
 	return positionedError(category, first, p.Offset, p.Line, p.Column, d.filename, message)
 }
 
-func (d *CST) conflictError(category ErrorCategory, offset int, message string, prior *statement) error {
+func (d *SyntaxDocument) conflictError(category ErrorCategory, offset int, message string, prior *statement) error {
 	var first *Position
 	if prior != nil {
 		p := makePosition(d.source, prior.keyStart)
@@ -2354,7 +2362,7 @@ func (d *CST) conflictError(category ErrorCategory, offset int, message string, 
 	return d.errAtWithFirst(category, offset, message, first)
 }
 
-func (d *CST) positionOf(st *statement) *Position {
+func (d *SyntaxDocument) positionOf(st *statement) *Position {
 	if st == nil {
 		return nil
 	}
@@ -2371,24 +2379,24 @@ func existingPathStatement(path []string, decls map[string]*statement) *statemen
 	return nil
 }
 
-func valueNodeKind(v Value) CSTNodeKind {
+func valueNodeKind(v Value) SyntaxNodeKind {
 	switch v.(type) {
 	case String:
-		return CSTNodeString
+		return SyntaxNodeString
 	case Int:
-		return CSTNodeInteger
+		return SyntaxNodeInteger
 	case Float:
-		return CSTNodeFloat
+		return SyntaxNodeFloat
 	case Bool:
-		return CSTNodeBoolean
+		return SyntaxNodeBoolean
 	case Null:
-		return CSTNodeNull
+		return SyntaxNodeNull
 	case Array:
-		return CSTNodeArray
+		return SyntaxNodeArray
 	case TableValue:
-		return CSTNodeInlineTable
+		return SyntaxNodeInlineTable
 	default:
-		return CSTNodeValue
+		return SyntaxNodeValue
 	}
 }
 
@@ -2402,7 +2410,7 @@ func isInlineCommentStart(source []byte, pos int, mode Mode) bool {
 	return isLineCommentStart(source, pos, mode)
 }
 
-func (d *CST) accountKey(key string, offset int) error {
+func (d *SyntaxDocument) accountKey(key string, offset int) error {
 	n := int64(len([]byte(key)))
 	if d.usage.keyBytes+n > d.limits.keyBytes {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
@@ -2412,7 +2420,7 @@ func (d *CST) accountKey(key string, offset int) error {
 	return nil
 }
 
-func (d *CST) accountString(value Value, offset int) error {
+func (d *SyntaxDocument) accountString(value Value, offset int) error {
 	s, ok := value.(String)
 	if !ok {
 		return nil
@@ -2426,7 +2434,7 @@ func (d *CST) accountString(value Value, offset int) error {
 	return nil
 }
 
-func (d *CST) accountEntry(offset int) error {
+func (d *SyntaxDocument) accountEntry(offset int) error {
 	// Check before charging so a failed limit never pairs with a successful insert.
 	if d.usage.tableEntries >= d.limits.tableEntries {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
@@ -2436,7 +2444,7 @@ func (d *CST) accountEntry(offset int) error {
 	return nil
 }
 
-func (d *CST) accountValue(offset int) error {
+func (d *SyntaxDocument) accountValue(offset int) error {
 	// CONF/INI assignment: total-values then table-entries, both before insert.
 	if d.usage.totalValues >= d.limits.totalValues {
 		return d.errAt(ErrorCategoryResourceLimit, offset,
@@ -2451,19 +2459,19 @@ func (d *CST) accountValue(offset int) error {
 	return nil
 }
 
-func (d *CST) lookupLineSemantic(path []string) (Value, bool) {
+func (d *SyntaxDocument) lookupLineSemantic(path []string) (Value, bool) {
 	if d.semantic == nil {
 		return nil, false
 	}
 	return tablePath(d.semantic.Root, path)
 }
 
-func (d *CST) installLineSection(path []string, offset int) error {
+func (d *SyntaxDocument) installLineSection(path []string, offset int) error {
 	if len(path) != 1 {
 		return d.errAt(ErrorCategoryInvalidKey, offset, "line-oriented sections cannot be nested")
 	}
 	if d.semantic == nil {
-		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+		d.semantic = &Config{Root: make(Table), Assertions: make(map[string]string)}
 	}
 	key := path[0]
 	if existing, ok := d.semantic.Root[key]; ok {
@@ -2480,13 +2488,13 @@ func (d *CST) installLineSection(path []string, offset int) error {
 	return nil
 }
 
-func (d *CST) installLineSemantic(path []string, value Value) error {
+func (d *SyntaxDocument) installLineSemantic(path []string, value Value) error {
 	if len(path) == 0 {
 		// Empty paths are a parser/source defect, not an edit-API misuse.
 		return d.errAt(ErrorCategoryInvalidKey, 0, "empty assignment path")
 	}
 	if d.semantic == nil {
-		d.semantic = &Document{Root: make(Table), Assertions: make(map[string]string)}
+		d.semantic = &Config{Root: make(Table), Assertions: make(map[string]string)}
 	}
 	parent := d.semantic.Root
 	for _, part := range path[:len(path)-1] {
@@ -2630,9 +2638,6 @@ func normalizePathParts(root Table, parts []string) []string {
 	result := make([]string, 0, len(parts))
 	for _, raw := range parts {
 		part := raw
-		if index, ok := publicIndexComponent(raw); ok {
-			part = makeIndexPathPart(index)
-		}
 		switch container := current.(type) {
 		case TableValue:
 			// Explicit index tokens never name table keys.
@@ -2642,14 +2647,10 @@ func normalizePathParts(root Table, parts []string) []string {
 				current = container.T[part]
 			}
 		case Array:
-			index, ok := pathIndexComponent(part)
+			index, ok := publicIndexComponent(raw)
 			if !ok {
-				// Bare decimal segments address array elements in decoded
-				// component paths (for example LookupPath with "0").
-				if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 && strconv.Itoa(parsed) == raw {
-					index, ok = parsed, true
-					part = makeIndexPathPart(parsed)
-				}
+				// Decoded paths can also use bare decimal array indexes.
+				index, ok = parseDecimalIndex(raw)
 			}
 			if !ok || index < 0 || index >= len(container.V) {
 				current = nil
@@ -2708,19 +2709,44 @@ func splitPublicPath(path string) []string {
 }
 
 func parsePublicPath(path string) ([]string, bool) {
+	return parsePathText(path, false)
+}
+
+func parseAssertionPath(path string) ([]string, bool) {
+	return parsePathText(path, true)
+}
+
+func parsePathText(path string, quotes bool) ([]string, bool) {
 	if path == "" {
 		return nil, true
 	}
 	var parts []string
+	var source []byte
 	for pos := 0; pos < len(path); {
-		start := pos
-		for pos < len(path) && path[pos] != '.' && path[pos] != '[' {
-			pos++
+		if quotes && path[pos] == '"' {
+			if source == nil {
+				source = []byte(path)
+			}
+			end, multiline := scanCFXString(source, pos)
+			if multiline {
+				return nil, false
+			}
+			part, err := decodeCFXString(path[pos:end], pos, false)
+			if err != nil || part == "" || containsControl(part) {
+				return nil, false
+			}
+			parts = append(parts, part)
+			pos = end
+		} else {
+			start := pos
+			for pos < len(path) && path[pos] != '.' && path[pos] != '[' {
+				pos++
+			}
+			if start == pos {
+				return nil, false
+			}
+			parts = append(parts, path[start:pos])
 		}
-		if start == pos {
-			return nil, false
-		}
-		parts = append(parts, path[start:pos])
 		for pos < len(path) && path[pos] == '[' {
 			end := strings.IndexByte(path[pos:], ']')
 			if end < 0 || end == 1 {
@@ -2760,6 +2786,14 @@ func pathKey(parts []string) string {
 }
 
 func displayPath(parts []string) string {
+	return formatPathText(parts, false)
+}
+
+func assertionPath(parts []string) string {
+	return formatPathText(parts, true)
+}
+
+func formatPathText(parts []string, quoteKeys bool) string {
 	if len(parts) == 0 {
 		return ""
 	}
@@ -2772,7 +2806,11 @@ func displayPath(parts []string) string {
 		if i > 0 {
 			b.WriteByte('.')
 		}
-		b.WriteString(part)
+		if quoteKeys && (strings.ContainsAny(part, ".[") || strings.HasPrefix(part, `"`)) {
+			b.WriteString(quoteCanonicalCFXBasic(part))
+		} else {
+			b.WriteString(part)
+		}
 	}
 	return b.String()
 }

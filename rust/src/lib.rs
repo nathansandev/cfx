@@ -1,26 +1,12 @@
-//! Independent Rust implementation of the repository-owned CONF, INI, and CFX
-//! configuration languages.
+//! Rust implementation of the CONF, INI, and CFX configuration languages.
 //!
-//! # Project identity
+//! CONF (`.conf`) and INI (`.ini`) store string values. CFX (`.cfx`, short
+//! for Config Extended) supports typed values, arrays, and tables. Format
+//! specifications are in the repository's `docs/` directory.
 //!
-//! The CFX project is a configuration-language library family. CONF (`.conf`) and
-//! INI (`.ini`) syntax and semantics are closed at language version v0.1.0.
-//! CFX (`.cfx`, Config Extended) is the typed configuration data language.
-//! Language specifications under `docs/` are authoritative, and their release
-//! labels follow the CFX repository Git tag.
-//!
-//! There is no universal external `.conf` or `.ini` compatibility claim.
-//!
-//! # Native API notes
-//!
-//! This crate is one of four independent native implementations (Go, C, C++,
-//! Rust). It does **not** call or link the C ABI (`abi/cfx.h`);
-//! the C implementation alone owns that ABI. Public entry points cover mode
-//! selection, limits, semantic documents, lossless syntax documents, encode,
-//! and structured errors. No `unsafe` appears in the public API surface.
-//!
-//! Parsers are data-only: they do not import files, read the environment,
-//! interpolate values, execute code, or resolve secrets.
+//! Use [`parse_bytes`] to read configuration values, [`parse_syntax_bytes`] to
+//! edit the source while preserving formatting and comments, and [`encode()`]
+//! to serialize values.
 
 #[cfg(cfx_version_generated)]
 #[path = "version_generated.rs"]
@@ -33,7 +19,7 @@ pub use version::VERSION;
 
 pub mod cfx;
 pub mod conf;
-pub mod document;
+pub mod config;
 pub mod encode;
 pub mod error;
 pub mod ini;
@@ -46,10 +32,10 @@ pub mod value;
 
 pub use cfx::parse_cfx;
 pub use conf::parse_conf;
-pub use document::Document;
+pub use config::Config;
 pub use encode::{
-    encode_bytes, encode_document, encode_document_with_options, has_bom, position_at,
-    validate_line_endings, validate_utf8, write_bytes,
+    encode, encode_bytes, encode_with_options, has_bom, position_at, validate_line_endings,
+    validate_utf8, write_bytes,
 };
 pub use error::{Error, ErrorCategory, ErrorKind, Position, Result};
 pub use ini::parse_ini;
@@ -63,9 +49,10 @@ pub use limits::{
 pub use mode::{
     resolve_file_mode, resolve_memory_mode, Mode, ModeAuto, ModeCfx, ModeConf, ModeIni,
 };
-pub use parser::{parse, parse_file, parse_with_filename, parse_with_options};
+pub use parser::{parse_bytes, parse_file, parse_with_filename, parse_with_options};
 pub use syntax::{
-    parse_syntax, parse_syntax_with_filename, NodeId, NodeKind, SyntaxDocument, SyntaxNode,
+    parse_syntax_bytes, parse_syntax_file, parse_syntax_with_filename, NodeId, NodeKind,
+    SyntaxDocument, SyntaxNode,
 };
 pub use value::{
     owned_value_equal, ArrayIter, ArrayView, ConversionError, ConversionErrorKind,

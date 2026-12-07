@@ -94,7 +94,7 @@ result<value> fixture_literal(std::string_view kind, std::string_view literal) {
   if (kind == "table" || kind == "array") {
     options opts; opts.language = mode::cfx;
     std::string source = "item = " + std::string(kind == "table" ? "{}" : "[]");
-    auto parsed = parse_document(source, opts);
+    auto parsed = parse_text(source, opts);
     if (!parsed) return parsed.error_value();
     return parsed.value().lookup("item").valid() ?
                (kind == "table" ? value::table({}) : value::array({})) :
@@ -102,7 +102,7 @@ result<value> fixture_literal(std::string_view kind, std::string_view literal) {
   }
   options opts; opts.language = mode::cfx;
   const std::string source = "item = " + std::string(literal);
-  auto parsed = parse_document(source, opts);
+  auto parsed = parse_text(source, opts);
   if (!parsed) return parsed.error_value();
   auto item = parsed.value().lookup("item");
   if (!item.valid()) return failure<value>(error_category::unexpected_token, "fixture literal");
@@ -141,8 +141,8 @@ bool set_value(value& root, const std::vector<std::string>& path, value item) {
   return false;
 }
 
-result<document> expected_values(const fs::path& path) {
-  document expected;
+result<config> expected_values(const fs::path& path) {
+  config expected;
   std::istringstream lines(read_bytes(path));
   std::string line;
   while (std::getline(lines, line)) {
@@ -158,7 +158,7 @@ result<document> expected_values(const fs::path& path) {
       continue;
     }
     auto item = fixture_literal(kind, literal);
-    if (!item || !set_value(expected.mutable_root(), components, std::move(item.value()))) return failure<document>(error_category::unexpected_token, "invalid expected values");
+    if (!item || !set_value(expected.mutable_root(), components, std::move(item.value()))) return failure<config>(error_category::unexpected_token, "invalid expected values");
   }
   return expected;
 }
@@ -210,19 +210,19 @@ bool apply_changes(syntax_document& document, const fs::path& path) {
     } else if (operation == "remove-assignment") {
       if (!document.remove_assignment(dotted)) return false;
     } else if (operation == "create-table") {
-      if (!document.create_table(dotted)) return false;
+      if (!document.create_section(dotted)) return false;
     } else if (operation == "remove-table") {
-      if (!document.remove_table(dotted)) return false;
+      if (!document.remove_section(dotted)) return false;
     } else if (operation == "append-array") {
-      if (!item || !document.append_array(dotted, item.value())) return false;
+      if (!item || !document.append_array_element(dotted, item.value())) return false;
     } else if (operation == "append-array-entry") {
-      if (!item || !document.append_array_entry(dotted, item.value())) return false;
+      if (!item || !document.append_array_table_entry(dotted, item.value())) return false;
     } else if (operation == "remove-array-element") {
       std::size_t array_index{};
       if (!parse_size(kind, array_index) || !document.remove_array_element(dotted, array_index)) return false;
     } else if (operation == "remove-array-entry") {
       std::size_t array_index{};
-      if (!parse_size(kind, array_index) || !document.remove_array_entry(dotted, array_index)) return false;
+      if (!parse_size(kind, array_index) || !document.remove_array_table_entry(dotted, array_index)) return false;
     } else if (operation == "set-assertion") {
       if (!document.set_assertion(dotted, kind)) return false;
     } else if (operation == "remove-assertion") {
@@ -261,7 +261,7 @@ bool check_case(const language_info& language, const fs::path& category,
     }
   }
   const auto data = read_bytes(source);
-  auto parsed = parse_syntax(data, opts);
+  auto parsed = parse_syntax_text(data, opts);
   const auto expected_error_path = category / (stem + ".expected.error");
   if (fs::exists(expected_error_path)) {
     return !parsed && matches_error(parsed.error_value(), expected_error_path);

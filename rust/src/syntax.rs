@@ -1,13 +1,14 @@
-use crate::document::{
+use crate::config::{
     array_index_component, display_path, normalize_path_for_edit, normalize_path_for_lookup,
-    parse_path_text, Document, StatementKind,
+    parse_path_text, Config, SourceEdit, StatementKind,
 };
 use crate::error::{Error, ErrorKind, Result};
 use crate::lexer::{lex, lex_with_filename, Token, TokenKind};
 use crate::limits::Options;
 use crate::mode::Mode;
 use crate::value::{OwnedValue, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NodeId(u64);
@@ -71,7 +72,7 @@ pub struct SyntaxDocument {
     token_ids: Vec<NodeId>,
     nodes: BTreeMap<NodeId, NodeRecord>,
     root: NodeId,
-    semantic: Document,
+    semantic: Config,
     next_id: u64,
     revision: u64,
 }
@@ -86,23 +87,29 @@ impl SyntaxDocument {
             mode,
             ..Options::default()
         };
-        let semantic = crate::parser::parse_with_filename(source, mode, filename, &options)?;
-        Self::from_parts(source, filename, mode, options, semantic)
+        Self::with_options(source, filename, &options)
     }
 
-    pub fn from_document(document: &Document) -> Result<Self> {
-        let source = document.source().ok_or_else(|| {
+    /// Parse and retain source using the specified language mode and limits.
+    pub fn with_options(source: &[u8], filename: Option<&str>, options: &Options) -> Result<Self> {
+        let mode = options.mode;
+        let semantic = crate::parser::parse_with_retention(source, mode, filename, options, true)?;
+        Self::from_parts(source, filename, mode, options.clone(), semantic)
+    }
+
+    pub fn from_config(config: &Config) -> Result<Self> {
+        let source = config.source().ok_or_else(|| {
             Box::new(Error::new(
                 ErrorKind::InvalidEditOperation,
-                "document has no source",
+                "config has no source",
             ))
         })?;
         Self::from_parts(
             source,
-            document.filename(),
-            document.mode(),
-            document.options().clone(),
-            document.clone(),
+            config.filename(),
+            config.mode(),
+            config.options().clone(),
+            config.clone(),
         )
     }
 
@@ -111,7 +118,7 @@ impl SyntaxDocument {
         filename: Option<&str>,
         mode: Mode,
         options: Options,
-        semantic: Document,
+        semantic: Config,
     ) -> Result<Self> {
         let tokens = match filename {
             Some(filename) => lex_with_filename(source, mode, filename)?,
@@ -227,15 +234,15 @@ impl SyntaxDocument {
         self.revision
     }
 
-    pub fn document(&self) -> Result<Document> {
+    pub fn config(&self) -> Result<Config> {
         Ok(self.semantic.clone())
     }
 
-    pub fn values(&self) -> &Document {
+    pub fn values(&self) -> &Config {
         &self.semantic
     }
 
-    pub fn copy_values(&self) -> Document {
+    pub fn copy_values(&self) -> Config {
         self.semantic.clone()
     }
 
@@ -300,8 +307,8 @@ impl SyntaxDocument {
         Ok(self.source.clone())
     }
 
-    pub fn canonical(&self) -> Result<Vec<u8>> {
-        self.semantic.canonical()
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        self.semantic.encode()
     }
 
     pub fn replace_scalar(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
@@ -338,31 +345,35 @@ impl SyntaxDocument {
         self.commit(next)
     }
 
-    pub fn create_table(&mut self, path: &str) -> Result<()> {
-        self.create_table_path(&split_path(path)?)
+    pub fn create_section(&mut self, path: &str) -> Result<()> {
+        self.create_section_path(&split_path(path)?)
     }
 
-    pub fn create_table_path(&mut self, path: &[String]) -> Result<()> {
+    pub fn create_section_path(&mut self, path: &[String]) -> Result<()> {
         let mut next = self.semantic.clone();
-        next.create_table_path(path)?;
+        next.create_section_path(path)?;
         self.commit(next)
     }
 
-    pub fn remove_table(&mut self, path: &str) -> Result<()> {
-        self.remove_table_path(&split_path(path)?)
+    pub fn remove_section(&mut self, path: &str) -> Result<()> {
+        self.remove_section_path(&split_path(path)?)
     }
 
-    pub fn remove_table_path(&mut self, path: &[String]) -> Result<()> {
+    pub fn remove_section_path(&mut self, path: &[String]) -> Result<()> {
         let mut next = self.semantic.clone();
-        next.remove_table_path(path)?;
+        next.remove_section_path(path)?;
         self.commit(next)
     }
 
-    pub fn append_array(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
-        self.append_array_path(&split_path(path)?, replacement)
+    pub fn append_array_element(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
+        self.append_array_element_path(&split_path(path)?, replacement)
     }
 
-    pub fn append_array_path(&mut self, path: &[String], replacement: OwnedValue) -> Result<()> {
+    pub fn append_array_element_path(
+        &mut self,
+        path: &[String],
+        replacement: OwnedValue,
+    ) -> Result<()> {
         let mut next = self.semantic.clone();
         let path = normalize_path_for_edit(next.root_owned(), path);
         next.append_array_element_path(&path, replacement)?;
@@ -380,29 +391,29 @@ impl SyntaxDocument {
         self.commit(next)
     }
 
-    pub fn append_array_entry(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
-        self.append_array_entry_path(&split_path(path)?, replacement)
+    pub fn append_array_table_entry(&mut self, path: &str, replacement: OwnedValue) -> Result<()> {
+        self.append_array_table_entry_path(&split_path(path)?, replacement)
     }
 
-    pub fn append_array_entry_path(
+    pub fn append_array_table_entry_path(
         &mut self,
         path: &[String],
         replacement: OwnedValue,
     ) -> Result<()> {
         let mut next = self.semantic.clone();
         let path = normalize_path_for_edit(next.root_owned(), path);
-        next.append_array_entry_path(&path, replacement)?;
+        next.append_array_table_entry_path(&path, replacement)?;
         self.commit(next)
     }
 
-    pub fn remove_array_entry(&mut self, path: &str, index: usize) -> Result<()> {
-        self.remove_array_entry_path(&split_path(path)?, index)
+    pub fn remove_array_table_entry(&mut self, path: &str, index: usize) -> Result<()> {
+        self.remove_array_table_entry_path(&split_path(path)?, index)
     }
 
-    pub fn remove_array_entry_path(&mut self, path: &[String], index: usize) -> Result<()> {
+    pub fn remove_array_table_entry_path(&mut self, path: &[String], index: usize) -> Result<()> {
         let mut next = self.semantic.clone();
         let path = normalize_path_for_edit(next.root_owned(), path);
-        next.remove_array_entry_path(&path, index)?;
+        next.remove_array_table_entry_path(&path, index)?;
         self.commit(next)
     }
 
@@ -426,11 +437,12 @@ impl SyntaxDocument {
         self.commit(next)
     }
 
-    fn commit(&mut self, next_semantic: Document) -> Result<()> {
+    fn commit(&mut self, mut next_semantic: Config) -> Result<()> {
         let candidate_source = next_semantic.render()?;
         if candidate_source == self.source {
             return Ok(());
         }
+        let edits = next_semantic.take_edits();
         let candidate = Self::from_parts(
             &candidate_source,
             self.filename.as_deref(),
@@ -438,56 +450,40 @@ impl SyntaxDocument {
             self.options.clone(),
             next_semantic,
         )?;
-        self.reconcile(candidate);
+        self.reconcile(candidate, &edits);
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
 
-    fn reconcile(&mut self, mut candidate: Self) {
-        let old_source = &self.source;
-        let old_nodes = &self.nodes;
-        let mut used = HashSet::new();
+    fn reconcile(&mut self, mut candidate: Self, edits: &[SourceEdit]) {
+        let mut surviving = HashMap::new();
+        for (id, record) in &mut self.nodes {
+            if *id == self.root || !record.active {
+                continue;
+            }
+            if let Some((start, end)) = mapped_range(record.start, record.end, edits) {
+                surviving.insert((record.kind, start, end), *id);
+            }
+            record.active = false;
+        }
         let mut remap = HashMap::new();
-        let mut replacement_nodes = BTreeMap::new();
         let mut next_id = self.next_id;
         for (placeholder, mut record) in candidate.nodes.into_iter() {
             if placeholder == candidate.root {
                 continue;
             }
-            let matching = old_nodes.iter().find_map(|(id, old)| {
-                if !old.active
-                    || used.contains(id)
-                    || old.kind != record.kind
-                    || old.path != record.path
-                {
-                    return None;
-                }
-                let old_text = old_source.get(old.start..old.end)?;
-                let new_text = candidate.source.get(record.start..record.end)?;
-                (old_text == new_text).then_some(*id)
-            });
-            let id = matching.unwrap_or_else(|| {
-                let id = NodeId(next_id);
-                next_id = next_id.saturating_add(1);
-                id
-            });
-            if matching.is_some() {
-                used.insert(id);
-            }
+            let id = surviving
+                .remove(&(record.kind, record.start, record.end))
+                .unwrap_or_else(|| {
+                    let id = NodeId(next_id);
+                    next_id = next_id.saturating_add(1);
+                    id
+                });
             record.active = true;
             remap.insert(placeholder, id);
-            replacement_nodes.insert(id, record);
+            self.nodes.insert(id, record);
         }
-        let mut nodes = old_nodes.clone();
-        for (id, record) in &mut nodes {
-            if *id != self.root && record.active && !used.contains(id) {
-                record.active = false;
-            }
-        }
-        for (id, record) in replacement_nodes {
-            nodes.insert(id, record);
-        }
-        if let Some(root) = nodes.get_mut(&self.root) {
+        if let Some(root) = self.nodes.get_mut(&self.root) {
             root.start = 0;
             root.end = candidate.source.len();
             root.children = candidate
@@ -508,7 +504,6 @@ impl SyntaxDocument {
         self.options = candidate.options;
         self.tokens = candidate.tokens;
         self.token_ids = candidate.token_ids;
-        self.nodes = nodes;
         self.semantic = candidate.semantic;
         self.next_id = next_id;
     }
@@ -518,8 +513,30 @@ impl SyntaxDocument {
     }
 }
 
-pub fn parse_syntax(source: &[u8], mode: Mode) -> Result<SyntaxDocument> {
+fn mapped_range(start: usize, end: usize, edits: &[SourceEdit]) -> Option<(usize, usize)> {
+    let mut mapped_start = start;
+    let mut mapped_end = end;
+    for edit in edits {
+        if start >= edit.end {
+            let removed = edit.end - edit.start;
+            mapped_start = mapped_start - removed + edit.replacement_len;
+            mapped_end = mapped_end - removed + edit.replacement_len;
+        } else if end > edit.start {
+            return None;
+        }
+    }
+    Some((mapped_start, mapped_end))
+}
+
+pub fn parse_syntax_bytes(source: &[u8], mode: Mode) -> Result<SyntaxDocument> {
     SyntaxDocument::new(source, mode)
+}
+
+/// Read a file and retain its source for inspection and editing.
+pub fn parse_syntax_file(path: impl AsRef<Path>, options: &Options) -> Result<SyntaxDocument> {
+    let path = path.as_ref();
+    let (source, options) = crate::parser::read_source_file(path, options)?;
+    SyntaxDocument::with_options(&source, path.to_str(), &options)
 }
 
 pub fn parse_syntax_with_filename(

@@ -14,7 +14,7 @@ int main(void) {
     const uint8_t source[] = "port = 8080\n";
     const uint8_t key[] = "port";
     cfx_instance_t *instance = NULL;
-    cfx_document_t *document = NULL;
+    cfx_config_t *document = NULL;
     cfx_value_t *root = NULL;
     cfx_value_t *port_value = NULL;
     int64_t port = 0;
@@ -32,9 +32,9 @@ int main(void) {
         fprintf(stderr, "cfx_parse_bytes failed: %u\n", status);
         goto cleanup;
     }
-    status = cfx_document_root(document, &root);
+    status = cfx_config_root(document, &root);
     if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_document_root failed: %u\n", status);
+        fprintf(stderr, "cfx_config_root failed: %u\n", status);
         goto cleanup;
     }
     status = cfx_value_table_lookup(root, key, sizeof(key) - 1, &port_value, NULL);
@@ -52,9 +52,9 @@ int main(void) {
 
 cleanup:
     if (document != NULL) {
-        status = cfx_document_release(document);
+        status = cfx_config_release(document);
         if (status != CFX_STATUS_OK) {
-            fprintf(stderr, "cfx_document_release failed: %u\n", status);
+            fprintf(stderr, "cfx_config_release failed: %u\n", status);
             result = 1;
         }
     }

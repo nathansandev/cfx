@@ -2,12 +2,8 @@
 #define CFX_ABI_CFX_H_INCLUDED
 
 /*
- * cfx.h is the complete public CFX ABI.  It intentionally includes no
- * implementation header.  Ownership: the independent C implementation in
- * c/ is the sole provider; C++, Rust, and Go native parsers must not use
- * this ABI.  Secondary bindings consume only this header.  ABI changes require
- * a synchronized version, C implementation, bindings, and tests.  Normative
- * prose: docs/c-abi-specification.md.
+ * Public C ABI for CFX. See docs/c-abi-specification.md for status codes,
+ * handle ownership, and lifetimes.
  */
 
 #include <stdint.h>
@@ -16,10 +12,10 @@
 extern "C" {
 #endif
 
-/* Binary-compatibility token only, not the CFX project release version. */
-/* The token is encoded as major in the high 16 bits and minor in the low 16. */
+/* The ABI version tracks binary compatibility separately from the CFX release version.
+ * The high 16 bits store the major version and the low 16 bits store the minor version. */
 #define CFX_ABI_VERSION_MAJOR UINT32_C(0)
-#define CFX_ABI_VERSION_MINOR UINT32_C(1)
+#define CFX_ABI_VERSION_MINOR UINT32_C(2)
 #define CFX_ABI_VERSION_ENCODE(major, minor) \
     (((major) << 16) | ((minor) & UINT32_C(0xffff)))
 #define CFX_ABI_VERSION CFX_ABI_VERSION_ENCODE(CFX_ABI_VERSION_MAJOR, CFX_ABI_VERSION_MINOR)
@@ -30,16 +26,15 @@ extern "C" {
 typedef uint32_t cfx_status_t;
 typedef uint32_t cfx_error_code_t;
 typedef uint32_t cfx_mode_t;
-typedef uint32_t cfx_document_layer_t;
 typedef uint32_t cfx_value_kind_t;
 typedef uint32_t cfx_limit_dimension_t;
-typedef uint32_t cfx_output_format_t;
 
 /* Opaque objects.  No object layout is part of the ABI. */
 typedef struct cfx_instance cfx_instance_t;
 typedef struct cfx_parse_options cfx_parse_options_t;
 typedef struct cfx_path cfx_path_t;
-typedef struct cfx_document cfx_document_t;
+typedef struct cfx_config cfx_config_t;
+typedef struct cfx_syntax_document cfx_syntax_document_t;
 typedef struct cfx_value cfx_value_t;
 typedef struct cfx_value_builder cfx_value_builder_t;
 typedef struct cfx_iterator cfx_iterator_t;
@@ -87,14 +82,11 @@ typedef struct cfx_buffer cfx_buffer_t;
 #define CFX_ERROR_FLOAT_UNDERFLOW UINT32_C(21)
 #define CFX_ERROR_SCALAR_TABLE_CONFLICT UINT32_C(22)
 
-/* ModeAuto is reserved for filename-based adapters; byte parsing requires a concrete mode. */
+/* File parsers accept AUTO to select a grammar from the filename. */
 #define CFX_MODE_AUTO UINT32_C(0)
 #define CFX_MODE_CONF UINT32_C(1)
 #define CFX_MODE_INI UINT32_C(2)
 #define CFX_MODE_CFX UINT32_C(3)
-
-#define CFX_DOCUMENT_LAYER_SEMANTIC UINT32_C(1)
-#define CFX_DOCUMENT_LAYER_LOSSLESS UINT32_C(2)
 
 #define CFX_VALUE_KIND_STRING UINT32_C(1)
 #define CFX_VALUE_KIND_INTEGER UINT32_C(2)
@@ -125,9 +117,6 @@ typedef struct cfx_buffer cfx_buffer_t;
 #define CFX_DEFAULT_LIMIT_RETAINED_COMMENT_BYTES UINT64_C(16777216)
 #define CFX_DEFAULT_LIMIT_OUTPUT_BYTES UINT64_C(16777216)
 
-#define CFX_OUTPUT_CANONICAL UINT32_C(1)
-#define CFX_OUTPUT_LOSSLESS UINT32_C(2)
-
 /* There is no revision wildcard; every edit supplies an exact revision. */
 #define CFX_REVISION_INITIAL UINT64_C(0)
 
@@ -140,7 +129,7 @@ typedef cfx_status_t (*cfx_write_fn)(void *user_data, const uint8_t *data, uint6
 /* Returns the binary-compatibility token without allocating or touching global state. */
 uint32_t cfx_abi_version(void);
 
-/* Returns the compile-time CFX project release version. */
+/* Returns the CFX release version. */
 static inline const char *cfx_version_string(void) { return CFX_VERSION_STRING; }
 
 /*
@@ -163,39 +152,61 @@ cfx_status_t cfx_instance_create(uint32_t requested_version,
 cfx_status_t cfx_instance_release(cfx_instance_t *instance);
 
 /*
- * Parse options are immutable from the parser's point of view after parsing
- * starts.  A NULL options handle selects finite implementation defaults:
- * semantic layer, and the documented default for every limit dimension.
+ * The parser treats options as read-only once parsing starts.
+ * A NULL options handle selects the documented default for each limit.
  */
 cfx_status_t cfx_parse_options_create(cfx_instance_t *instance,
                                       cfx_parse_options_t **out_options,
                                       cfx_error_t **out_error);
-cfx_status_t cfx_parse_options_set_layer(cfx_parse_options_t *options,
-                                         cfx_document_layer_t layer,
-                                         cfx_error_t **out_error);
 cfx_status_t cfx_parse_options_set_limit(cfx_parse_options_t *options,
                                          cfx_limit_dimension_t dimension,
                                          uint64_t limit,
                                          cfx_error_t **out_error);
 cfx_status_t cfx_parse_options_release(cfx_parse_options_t *options);
 
-/* The input is exactly [data, data + size); it need not be NUL terminated. */
+/* Byte parsers take a bounded input span and require a concrete mode. */
 cfx_status_t cfx_parse_bytes(cfx_instance_t *instance,
                              cfx_mode_t mode,
                              const uint8_t *data,
                              uint64_t size,
                              const cfx_parse_options_t *options,
-                             cfx_document_t **out_document,
+                             cfx_config_t **out_config,
                              cfx_error_t **out_error);
+cfx_status_t cfx_parse_syntax_bytes(cfx_instance_t *instance,
+                                    cfx_mode_t mode,
+                                    const uint8_t *data,
+                                    uint64_t size,
+                                    const cfx_parse_options_t *options,
+                                    cfx_syntax_document_t **out_document,
+                                    cfx_error_t **out_error);
 
-cfx_status_t cfx_document_release(cfx_document_t *document);
-cfx_status_t cfx_document_layer(const cfx_document_t *document,
-                                cfx_document_layer_t *out_layer);
-cfx_status_t cfx_document_mode(const cfx_document_t *document, cfx_mode_t *out_mode);
-cfx_status_t cfx_document_revision(const cfx_document_t *document, uint64_t *out_revision);
+/* File parsers read a NUL-terminated native path in binary mode.
+ * AUTO recognizes .conf, .ini, and .cfx extensions without regard to ASCII case.
+ * An explicit mode overrides the extension. File I/O failures are unpositioned. */
+cfx_status_t cfx_parse_file(cfx_instance_t *instance,
+                            cfx_mode_t mode,
+                            const char *filename,
+                            const cfx_parse_options_t *options,
+                            cfx_config_t **out_config,
+                            cfx_error_t **out_error);
+cfx_status_t cfx_parse_syntax_file(cfx_instance_t *instance,
+                                   cfx_mode_t mode,
+                                   const char *filename,
+                                   const cfx_parse_options_t *options,
+                                   cfx_syntax_document_t **out_document,
+                                   cfx_error_t **out_error);
 
-/* A root or value returned here is borrowed and has no release function. */
-cfx_status_t cfx_document_root(const cfx_document_t *document, cfx_value_t **out_value);
+cfx_status_t cfx_config_release(cfx_config_t *config);
+cfx_status_t cfx_config_mode(const cfx_config_t *config, cfx_mode_t *out_mode);
+cfx_status_t cfx_syntax_document_release(cfx_syntax_document_t *document);
+cfx_status_t cfx_syntax_document_mode(const cfx_syntax_document_t *document, cfx_mode_t *out_mode);
+cfx_status_t cfx_syntax_document_revision(const cfx_syntax_document_t *document,
+                                          uint64_t *out_revision);
+
+/* Both root accessors return borrowed values. */
+cfx_status_t cfx_config_root(const cfx_config_t *config, cfx_value_t **out_value);
+cfx_status_t cfx_syntax_document_root(const cfx_syntax_document_t *document,
+                                      cfx_value_t **out_value);
 cfx_status_t cfx_value_kind(const cfx_value_t *value, cfx_value_kind_t *out_kind);
 cfx_status_t cfx_value_get_string(const cfx_value_t *value,
                                   const uint8_t **out_data,
@@ -230,10 +241,14 @@ cfx_status_t cfx_path_create(cfx_instance_t *instance,
                              cfx_path_t **out_path,
                              cfx_error_t **out_error);
 cfx_status_t cfx_path_release(cfx_path_t *path);
-cfx_status_t cfx_document_lookup(const cfx_document_t *document,
-                                 const cfx_path_t *path,
-                                 cfx_value_t **out_value,
-                                 cfx_error_t **out_error);
+cfx_status_t cfx_config_lookup(const cfx_config_t *config,
+                               const cfx_path_t *path,
+                               cfx_value_t **out_value,
+                               cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_lookup(const cfx_syntax_document_t *document,
+                                        const cfx_path_t *path,
+                                        cfx_value_t **out_value,
+                                        cfx_error_t **out_error);
 
 /* Iterators are owned handles.  CFX_STATUS_END is a successful end marker. */
 cfx_status_t cfx_table_iterator_create(const cfx_value_t *table,
@@ -275,18 +290,32 @@ cfx_status_t cfx_value_builder_table_set(cfx_value_builder_t *table,
 cfx_status_t cfx_value_builder_release(cfx_value_builder_t *builder);
 
 /*
- * Serializes a complete document.  A sink must not retain data after its
- * callback returns.  A non-OK sink result is reported as CFX_STATUS_IO_FAILURE.
+ * Encode produces canonical output. Render preserves the syntax document's
+ * current source. A sink may use a chunk until the callback returns. A non-OK
+ * sink status is reported as CFX_STATUS_IO_FAILURE.
  */
-cfx_status_t cfx_document_write(const cfx_document_t *document,
-                                cfx_output_format_t format,
-                                cfx_write_fn write,
-                                void *user_data,
-                                cfx_error_t **out_error);
-cfx_status_t cfx_document_to_buffer(const cfx_document_t *document,
-                                    cfx_output_format_t format,
-                                    cfx_buffer_t **out_buffer,
-                                    cfx_error_t **out_error);
+cfx_status_t cfx_config_encode(const cfx_config_t *config,
+                               cfx_write_fn write,
+                               void *user_data,
+                               cfx_error_t **out_error);
+cfx_status_t cfx_config_encode_to_buffer(const cfx_config_t *config,
+                                         cfx_buffer_t **out_buffer,
+                                         cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_encode(const cfx_syntax_document_t *document,
+                                        cfx_write_fn write,
+                                        void *user_data,
+                                        cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_encode_to_buffer(const cfx_syntax_document_t *document,
+                                                  cfx_buffer_t **out_buffer,
+                                                  cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_render(const cfx_syntax_document_t *document,
+                                        cfx_write_fn write,
+                                        void *user_data,
+                                        cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_render_to_buffer(const cfx_syntax_document_t *document,
+                                                  cfx_buffer_t **out_buffer,
+                                                  cfx_error_t **out_error);
+
 cfx_status_t cfx_buffer_data(const cfx_buffer_t *buffer,
                              const uint8_t **out_data,
                              uint64_t *out_size);
@@ -299,62 +328,62 @@ cfx_status_t cfx_buffer_release(cfx_buffer_t *buffer);
 /*
  * Every edit is atomic and checks the caller's exact revision.  The builder
  * is copied; the caller may release or reuse it after the function returns.
- * All edits require a lossless document.  A successful non-no-op edit
- * invalidates pre-existing borrowed values, views, and iterators; reacquire
- * them from the document.  The root document handle remains valid.
+ * An edit that changes the source invalidates borrowed values, views, and
+ * iterators. Reacquire them from the syntax document after editing. The
+ * syntax document handle remains valid.
  */
-cfx_status_t cfx_document_replace_scalar(cfx_document_t *document,
-                                         const cfx_path_t *path,
-                                         const cfx_value_builder_t *scalar,
-                                         uint64_t expected_revision,
-                                         cfx_error_t **out_error);
-cfx_status_t cfx_document_insert_assignment(cfx_document_t *document,
-                                             const cfx_path_t *path,
-                                             const cfx_value_builder_t *value,
-                                             uint64_t expected_revision,
-                                             cfx_error_t **out_error);
-cfx_status_t cfx_document_remove_assignment(cfx_document_t *document,
-                                            const cfx_path_t *path,
-                                            uint64_t expected_revision,
-                                            cfx_error_t **out_error);
-cfx_status_t cfx_document_create_table(cfx_document_t *document,
-                                       const cfx_path_t *path,
-                                       uint64_t expected_revision,
-                                       cfx_error_t **out_error);
-cfx_status_t cfx_document_remove_table(cfx_document_t *document,
-                                       const cfx_path_t *path,
-                                       uint64_t expected_revision,
-                                       cfx_error_t **out_error);
-cfx_status_t cfx_document_append_array(cfx_document_t *document,
-                                       const cfx_path_t *path,
-                                       const cfx_value_builder_t *value,
-                                       uint64_t expected_revision,
-                                       cfx_error_t **out_error);
-cfx_status_t cfx_document_remove_array_element(cfx_document_t *document,
+cfx_status_t cfx_syntax_document_replace_scalar(cfx_syntax_document_t *document,
                                                 const cfx_path_t *path,
-                                                uint64_t index,
+                                                const cfx_value_builder_t *scalar,
                                                 uint64_t expected_revision,
                                                 cfx_error_t **out_error);
-cfx_status_t cfx_document_append_array_entry(cfx_document_t *document,
-                                             const cfx_path_t *path,
-                                             const cfx_value_builder_t *table,
-                                             uint64_t expected_revision,
-                                             cfx_error_t **out_error);
-cfx_status_t cfx_document_remove_array_entry(cfx_document_t *document,
-                                             const cfx_path_t *path,
-                                             uint64_t index,
-                                             uint64_t expected_revision,
-                                             cfx_error_t **out_error);
-cfx_status_t cfx_document_set_assertion(cfx_document_t *document,
-                                         const cfx_path_t *path,
-                                        const uint8_t *name,
-                                        uint64_t name_size,
-                                        uint64_t expected_revision,
-                                        cfx_error_t **out_error);
-cfx_status_t cfx_document_remove_assertion(cfx_document_t *document,
-                                           const cfx_path_t *path,
-                                           uint64_t expected_revision,
-                                           cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_insert_assignment(cfx_syntax_document_t *document,
+                                                   const cfx_path_t *path,
+                                                   const cfx_value_builder_t *value,
+                                                   uint64_t expected_revision,
+                                                   cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_remove_assignment(cfx_syntax_document_t *document,
+                                                   const cfx_path_t *path,
+                                                   uint64_t expected_revision,
+                                                   cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_create_section(cfx_syntax_document_t *document,
+                                                const cfx_path_t *path,
+                                                uint64_t expected_revision,
+                                                cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_remove_section(cfx_syntax_document_t *document,
+                                                const cfx_path_t *path,
+                                                uint64_t expected_revision,
+                                                cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_append_array_element(cfx_syntax_document_t *document,
+                                                      const cfx_path_t *path,
+                                                      const cfx_value_builder_t *value,
+                                                      uint64_t expected_revision,
+                                                      cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_remove_array_element(cfx_syntax_document_t *document,
+                                                      const cfx_path_t *path,
+                                                      uint64_t index,
+                                                      uint64_t expected_revision,
+                                                      cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_append_array_table_entry(cfx_syntax_document_t *document,
+                                                          const cfx_path_t *path,
+                                                          const cfx_value_builder_t *table,
+                                                          uint64_t expected_revision,
+                                                          cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_remove_array_table_entry(cfx_syntax_document_t *document,
+                                                          const cfx_path_t *path,
+                                                          uint64_t index,
+                                                          uint64_t expected_revision,
+                                                          cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_set_assertion(cfx_syntax_document_t *document,
+                                               const cfx_path_t *path,
+                                               const uint8_t *name,
+                                               uint64_t name_size,
+                                               uint64_t expected_revision,
+                                               cfx_error_t **out_error);
+cfx_status_t cfx_syntax_document_remove_assertion(cfx_syntax_document_t *document,
+                                                  const cfx_path_t *path,
+                                                  uint64_t expected_revision,
+                                                  cfx_error_t **out_error);
 
 /* Error text and source positions are borrowed from the error until release. */
 cfx_status_t cfx_error_code(const cfx_error_t *error, cfx_error_code_t *out_code);

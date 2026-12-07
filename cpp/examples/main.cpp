@@ -12,7 +12,7 @@ int main() {
 #endif
   constexpr std::string_view source = "port = 8080\n";
   const cfx::options options{.language = cfx::mode::cfx};
-  auto parsed = cfx::parse_document(source, options);
+  auto parsed = cfx::parse_text(source, options);
   if (!parsed) {
     std::cerr << parsed.error_value().category_name() << '\n';
     return 1;

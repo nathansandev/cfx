@@ -1,161 +1,149 @@
 # Using CFX from C
 
-The C implementation provides the ABI declared by `cfx.h`. Include it as `#include "cfx.h"`;
-its API symbols use the `cfx_` prefix. A byte view returned by the API is length-delimited and is
-not necessarily NUL-terminated. `cfx_version_string()` is a NUL-terminated header-only accessor
-for the Git-tag-derived CFX project release version from the build. `cfx_abi_version()` returns the
-numeric binary-compatibility token used by `cfx_instance_create`, currently `0.1`; it is not a
-separate project release version.
+## Add CFX to your project
 
-The C implementation requires an IEEE 754 binary64 `double` and either a POSIX.1-2008 libc or a
-Windows CRT with per-locale numeric conversions. The checked build below uses a POSIX toolchain.
+If you compile dependencies from source, add `c/src/cfx.c` from your CFX copy to
+your existing build and add `abi` to its include path. Compile with C17. On
+POSIX, link with the math library (`-lm`). If you use CMake, you can also
+[link an installed library](#link-an-installed-library-with-cmake).
 
-## Compile the source into your executable
+## Read a configuration file
 
-This is the recommended approach when the application can compile the CFX source as part of its
-own executable. Copy the public header, its version header, and the implementation source into the
-consumer project.
+Given a `settings.cfx` file with this content:
 
-```sh
-mkdir -p third_party/cfx/include third_party/cfx/src
-cp /path/to/cfx/abi/cfx.h third_party/cfx/include/cfx.h
-cp /path/to/cfx/abi/cfx_version.h third_party/cfx/include/cfx_version.h
-cp /path/to/cfx/c/src/cfx.c third_party/cfx/src/cfx.c
+```cfx
+port = 8080
 ```
 
-From the consumer project root, compile and link the source directly with the application:
-
-```sh
-CFX_VERSION=$(bash /path/to/cfx/tools/cfx-version.sh)
-cc -std=c17 -Ithird_party/cfx/include \
-  "-DCFX_VERSION_STRING=\"$CFX_VERSION\"" \
-  app.c third_party/cfx/src/cfx.c -lm -o app
-```
-
-This builds CFX into `app`; it does not produce a separate library file.
-
-## Install and link a static library with CMake
-
-Configure CFX with `BUILD_SHARED_LIBS=OFF` to install a static library. Then configure and install
-it to a prefix, and configure the consumer with that prefix:
-
-```sh
-cmake -S /path/to/cfx/c -B /tmp/cfx-c-static-build -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=/tmp/cfx-c-static-install
-cmake --build /tmp/cfx-c-static-build
-cmake --install /tmp/cfx-c-static-build
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-c-static-install
-cmake --build build
-```
-
-Build CFX from the `v0.2.0` tag or [stamp the source archive](versioning.md#source-archives)
-to use the exact package version in CMake.
-
-```cmake
-find_package(CFXC 0.2.0 EXACT CONFIG REQUIRED)
-target_link_libraries(app PRIVATE cfx::c)
-```
-
-The installed package provides `cfx.h`, its version headers, and the static implementation library.
-Choose the library kind when configuring CFX. See the complete [C consumer](../c/examples/).
-
-## Install and link a shared library with CMake
-
-Configure CFX with `BUILD_SHARED_LIBS=ON` to install a shared library. Use a separate build
-directory and install prefix so the package configuration matches the library kind:
-
-```sh
-cmake -S /path/to/cfx/c -B /tmp/cfx-c-shared-build -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX=/tmp/cfx-c-shared-install
-cmake --build /tmp/cfx-c-shared-build
-cmake --install /tmp/cfx-c-shared-build
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/tmp/cfx-c-shared-install
-cmake --build build
-```
-
-Use the same versioned `find_package(CFXC 0.2.0 EXACT CONFIG REQUIRED)` and
-`target_link_libraries(app PRIVATE cfx::c)` consumer configuration shown above. For a development
-build, omit the version argument; the imported target still carries its Git-derived development
-identifier. The executable
-links to the shared library; at runtime, the
-platform's dynamic loader must be able to find that library. For example, on Linux, add its install
-library directory to `LD_LIBRARY_PATH` when launching the app:
-
-```sh
-LD_LIBRARY_PATH=/tmp/cfx-c-shared-install/lib ./build/app
-```
-
-This example assumes CMake's install library directory is `lib`; use the actual install library
-directory if it differs. On other platforms, use the equivalent dynamic-library search mechanism.
-The complete consumer fixture is in [`c/examples/`](../c/examples/).
-
-## Minimal API example
+Pass the filename to `cfx_parse_file` with `CFX_MODE_AUTO` to select the format
+from its extension. With this file, `read_port(instance, "settings.cfx", &port)`
+returns `CFX_STATUS_OK` and sets `port` to `8080`.
 
 ```c
+#include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 
 #include "cfx.h"
 
-int main(void) {
-    const uint8_t source[] = "port = 8080\n";
+cfx_status_t read_port(cfx_instance_t *instance, const char *filename,
+                       int64_t *out_port) {
     const uint8_t key[] = "port";
-    cfx_instance_t *instance = NULL;
-    cfx_document_t *document = NULL;
+    cfx_config_t *config = NULL;
     cfx_value_t *root = NULL;
-    cfx_value_t *port_value = NULL;
-    int64_t port = 0;
-    cfx_status_t status;
-    int result = 1;
+    cfx_value_t *value = NULL;
+    int64_t port;
 
-    status = cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL);
+    cfx_status_t status = cfx_parse_file(instance, CFX_MODE_AUTO, filename,
+                                        NULL, &config, NULL);
     if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_instance_create failed: %u\n", status);
-        goto cleanup;
+        return status;
     }
-    status = cfx_parse_bytes(instance, CFX_MODE_CFX, source, sizeof(source) - 1, NULL,
-                             &document, NULL);
-    if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_parse_bytes failed: %u\n", status);
-        goto cleanup;
-    }
-    status = cfx_document_root(document, &root);
-    if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_document_root failed: %u\n", status);
-        goto cleanup;
-    }
-    status = cfx_value_table_lookup(root, key, sizeof(key) - 1, &port_value, NULL);
-    if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_value_table_lookup failed: %u\n", status);
-        goto cleanup;
-    }
-    status = cfx_value_get_integer(port_value, &port);
-    if (status != CFX_STATUS_OK) {
-        fprintf(stderr, "cfx_value_get_integer failed: %u\n", status);
-        goto cleanup;
-    }
-    printf("%lld\n", (long long)port);
-    result = 0;
 
-cleanup:
-    if (document != NULL) {
-        status = cfx_document_release(document);
-        if (status != CFX_STATUS_OK) {
-            fprintf(stderr, "cfx_document_release failed: %u\n", status);
-            result = 1;
-        }
+    status = cfx_config_root(config, &root);
+    if (status == CFX_STATUS_OK) {
+        status = cfx_value_table_lookup(root, key, sizeof(key) - 1, &value, NULL);
     }
-    if (instance != NULL) {
-        status = cfx_instance_release(instance);
-        if (status != CFX_STATUS_OK) {
-            fprintf(stderr, "cfx_instance_release failed: %u\n", status);
-            result = 1;
-        }
+    if (status == CFX_STATUS_OK) {
+        status = cfx_value_get_integer(value, &port);
     }
-    return result;
+
+    cfx_status_t release_status = cfx_config_release(config);
+    if (status != CFX_STATUS_OK) {
+        return status;
+    }
+    if (release_status == CFX_STATUS_OK) {
+        *out_port = port;
+    }
+    return release_status;
 }
 ```
 
-The program prints `8080`. The values are borrowed from the document and must not outlive it.
-Release owned child handles before releasing their instance. The [C ABI specification](c-abi-specification.md)
-defines status, error, lifetime, and threading contracts. The approved CONF and INI specifications
-define closed syntax and semantics, and their release labels follow the CFX repository Git tag. The
-CFX package and `cfx_version_string()` use that same Git-tag-derived project release version.
+Create the instance with
+`cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL)`. Pass
+it to `read_port` after creation succeeds, and release it with
+`cfx_instance_release` when your application is finished using CFX. The lookup
+handles borrow from the parsed configuration and stay inside `read_port`.
+
+## Choose a file format
+
+`cfx_parse_file` recognizes `.cfx`, `.ini`, and `.conf` with `CFX_MODE_AUTO`. To
+select a format explicitly, pass `CFX_MODE_CFX`, `CFX_MODE_INI`, or
+`CFX_MODE_CONF`. INI and CONF store assignment values as strings. Read them with
+`cfx_value_get_string` and use the returned length to determine where the string
+ends.
+
+Check the returned status to distinguish a file I/O error from a parse error or
+an unrecognized extension. For details, pass an error output pointer as the last
+argument and release any returned error with `cfx_error_release`. See the
+[C API reference](c-abi-specification.md#cfx_parse_file).
+
+## Parse configuration from memory
+
+Use `cfx_parse_bytes` when your application already has the configuration in a
+buffer. Pass the buffer, its length in bytes, and the format explicitly.
+
+```c
+const uint8_t source[] = "port = 8080\n";
+cfx_config_t *config = NULL;
+
+cfx_status_t status = cfx_parse_bytes(instance, CFX_MODE_CFX, source,
+                                     sizeof(source) - 1, NULL, &config, NULL);
+if (status == CFX_STATUS_OK) {
+    /* Read values from config as in the file example. */
+    status = cfx_config_release(config);
+}
+```
+
+Here `sizeof(source) - 1` excludes the terminating NUL added by the C string
+literal. For an existing buffer, pass its actual byte count. Use `CFX_MODE_INI`
+or `CFX_MODE_CONF` for those formats.
+
+`CFX_MODE_AUTO` returns `CFX_STATUS_INVALID_MODE` with `cfx_parse_bytes`. The
+function receives only bytes and their length, so it has no filename extension
+to use. If you have a path and want the library to choose the format from its
+extension, call `cfx_parse_file` with `CFX_MODE_AUTO`. If the bytes are already
+in memory, select the explicit mode before calling `cfx_parse_bytes`.
+
+For source-preserving edits, use `cfx_parse_syntax_file` or
+`cfx_parse_syntax_bytes` to obtain a syntax document. The
+[C ABI specification](c-abi-specification.md#syntax-edits) lists the edit
+functions.
+
+## Link an installed library with CMake
+
+If your application uses CMake, install CFX to a prefix of your choice. The
+commands below build a static library.
+
+```sh
+cfx_source=/path/to/cfx
+cfx_prefix="$PWD/cfx-install"
+cmake -S "$cfx_source/c" -B cfx-build \
+  -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$cfx_prefix"
+cmake --build cfx-build
+cmake --install cfx-build
+```
+
+In your existing `CMakeLists.txt`, add these lines after your target is defined.
+Replace `app` with your target name.
+
+```cmake
+find_package(CFXC CONFIG REQUIRED)
+target_link_libraries(app PRIVATE cfx::c)
+target_compile_features(app PRIVATE c_std_17)
+```
+
+From your application's source directory, configure and build with the same
+prefix. If you already use a build directory or other CMake options, use those
+here as well.
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$cfx_prefix"
+cmake --build build
+```
+
+For a shared library, repeat the installation with `-DBUILD_SHARED_LIBS=ON` and
+choose a separate build directory and install prefix. Configure the application
+against that prefix. On Linux, if the loader cannot find the library, add the
+installed library directory to `LD_LIBRARY_PATH` when running the app.
+
+See the [standalone consumer example](../c/examples/) for a complete project.

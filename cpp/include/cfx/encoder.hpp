@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cfx/document.hpp"
+#include "cfx/config.hpp"
 #include "cfx/options.hpp"
 #include "cfx/error.hpp"
 
@@ -9,8 +9,8 @@
 
 namespace cfx {
 
-result<std::string> encode(const document& source, const options& options);
-result<void> encode_file(const document& source, std::string_view filename,
+result<std::string> encode(const config& source, const options& options);
+result<void> encode_file(const config& source, std::string_view filename,
                          const options& options);
 
 }  // namespace cfx

@@ -5,11 +5,11 @@ import (
 	"testing"
 )
 
-func nonTriviaTokens(tokens []CSTToken) []CSTToken {
-	result := make([]CSTToken, 0, len(tokens))
+func nonTriviaTokens(tokens []SyntaxToken) []SyntaxToken {
+	result := make([]SyntaxToken, 0, len(tokens))
 	for _, token := range tokens {
 		switch token.Kind {
-		case CSTTokenWhitespace, CSTTokenNewline, CSTTokenComment:
+		case SyntaxTokenWhitespace, SyntaxTokenNewline, SyntaxTokenComment:
 			continue
 		default:
 			result = append(result, token)
@@ -18,8 +18,8 @@ func nonTriviaTokens(tokens []CSTToken) []CSTToken {
 	return result
 }
 
-func tokenKinds(tokens []CSTToken) []CSTTokenKind {
-	result := make([]CSTTokenKind, len(tokens))
+func tokenKinds(tokens []SyntaxToken) []SyntaxTokenKind {
+	result := make([]SyntaxTokenKind, len(tokens))
 	for i, token := range tokens {
 		result[i] = token.Kind
 	}
@@ -30,24 +30,24 @@ func TestLexCFXScalarsAndPunctuation(t *testing.T) {
 	source := []byte("name = \"hello\"\nitems = [1, 2, true, null]\n")
 	tokens := nonTriviaTokens(lexCFX(source, "test.cfx"))
 
-	wantKinds := []CSTTokenKind{
-		CSTTokenBareKey,
-		CSTTokenPunctuation,
-		CSTTokenString,
-		CSTTokenBareKey,
-		CSTTokenPunctuation,
-		CSTTokenPunctuation,
-		CSTTokenInteger,
-		CSTTokenPunctuation,
-		CSTTokenInteger,
-		CSTTokenPunctuation,
-		CSTTokenBoolean,
-		CSTTokenPunctuation,
-		CSTTokenNull,
-		CSTTokenPunctuation,
-		CSTTokenEOF,
+	wantKinds := []SyntaxTokenKind{
+		SyntaxTokenBareKey,
+		SyntaxTokenPunctuation,
+		SyntaxTokenString,
+		SyntaxTokenBareKey,
+		SyntaxTokenPunctuation,
+		SyntaxTokenPunctuation,
+		SyntaxTokenInteger,
+		SyntaxTokenPunctuation,
+		SyntaxTokenInteger,
+		SyntaxTokenPunctuation,
+		SyntaxTokenBoolean,
+		SyntaxTokenPunctuation,
+		SyntaxTokenNull,
+		SyntaxTokenPunctuation,
+		SyntaxTokenEOF,
 	}
-	if got := tokenKinds(tokens); !cstTokenKindsEqual(got, wantKinds) {
+	if got := tokenKinds(tokens); !syntaxTokenKindsEqual(got, wantKinds) {
 		t.Fatalf("token kinds = %v, want %v", got, wantKinds)
 	}
 
@@ -70,14 +70,14 @@ func TestLexLineSyntaxModeSpecificComments(t *testing.T) {
 		t.Fatalf("INI tokens = %#v", ini)
 	}
 
-	var confComment, iniComment CSTToken
+	var confComment, iniComment SyntaxToken
 	for _, token := range conf {
-		if token.Kind == CSTTokenComment {
+		if token.Kind == SyntaxTokenComment {
 			confComment = token
 		}
 	}
 	for _, token := range ini {
-		if token.Kind == CSTTokenComment {
+		if token.Kind == SyntaxTokenComment {
 			iniComment = token
 		}
 	}
@@ -91,7 +91,7 @@ func TestLexCFXCommentsAndNumbers(t *testing.T) {
 	tokens := lexCFX(source, "test.cfx")
 	var comments int
 	for _, token := range tokens {
-		if token.Kind == CSTTokenComment {
+		if token.Kind == SyntaxTokenComment {
 			comments++
 		}
 	}
@@ -99,7 +99,7 @@ func TestLexCFXCommentsAndNumbers(t *testing.T) {
 		t.Fatalf("comment count = %d, want 3", comments)
 	}
 
-	var numeric, float, bareKey CSTToken
+	var numeric, float, bareKey SyntaxToken
 	for _, token := range tokens {
 		switch token.Text {
 		case "-42":
@@ -110,26 +110,26 @@ func TestLexCFXCommentsAndNumbers(t *testing.T) {
 			bareKey = token
 		}
 	}
-	if numeric.Kind != CSTTokenInteger || float.Kind != CSTTokenFloat || bareKey.Kind != CSTTokenBareKey {
+	if numeric.Kind != SyntaxTokenInteger || float.Kind != SyntaxTokenFloat || bareKey.Kind != SyntaxTokenBareKey {
 		t.Fatalf("numeric kinds = %v, %v, %v", numeric.Kind, float.Kind, bareKey.Kind)
 	}
 }
 
 func TestLexCFXArraySeparatorUsesExactBareScan(t *testing.T) {
 	tokens := nonTriviaTokens(lexCFX([]byte("---\n---- = 1\n---abc = 2\n"), "test.cfx"))
-	if tokens[0].Kind != CSTTokenPunctuation || tokens[0].Text != "---" {
+	if tokens[0].Kind != SyntaxTokenPunctuation || tokens[0].Text != "---" {
 		t.Fatalf("separator token = %#v", tokens[0])
 	}
 	for _, token := range tokens {
 		if token.Text == "----" || token.Text == "---abc" {
-			if token.Kind != CSTTokenBareKey {
+			if token.Kind != SyntaxTokenBareKey {
 				t.Fatalf("hyphen key token %q = %s", token.Text, token.Kind)
 			}
 		}
 	}
 	conf := nonTriviaTokens(lexLineSyntax([]byte("--- = value\n"), ModeConf, "test.conf"))
 	ini := nonTriviaTokens(lexLineSyntax([]byte("--- = value\n"), ModeIni, "test.ini"))
-	if len(conf) == 0 || len(ini) == 0 || conf[0].Kind != CSTTokenPunctuation || ini[0].Kind != CSTTokenPunctuation {
+	if len(conf) == 0 || len(ini) == 0 || conf[0].Kind != SyntaxTokenPunctuation || ini[0].Kind != SyntaxTokenPunctuation {
 		t.Fatalf("line-language hyphen punctuation changed: CONF=%#v INI=%#v", conf, ini)
 	}
 }
@@ -137,10 +137,10 @@ func TestLexCFXArraySeparatorUsesExactBareScan(t *testing.T) {
 func TestLexPositionsAndBOM(t *testing.T) {
 	source := append([]byte{0xef, 0xbb, 0xbf}, []byte("é = 1\r\nb = 2")...)
 	tokens := lexCFX(source, "test.cfx")
-	if tokens[0].Kind != CSTTokenBOM || tokens[0].Start != 0 || tokens[0].End != 3 {
+	if tokens[0].Kind != SyntaxTokenBOM || tokens[0].Start != 0 || tokens[0].End != 3 {
 		t.Fatalf("BOM token = %#v", tokens[0])
 	}
-	var first, second CSTToken
+	var first, second SyntaxToken
 	for _, token := range tokens {
 		if token.Text == "é" {
 			first = token
@@ -160,7 +160,7 @@ func TestLexPositionsAndBOM(t *testing.T) {
 func TestLexInvalidBytesBecomeErrorTokens(t *testing.T) {
 	for _, input := range [][]byte{{'@'}, {0}} {
 		tokens := lexCFX(input, "test.cfx")
-		if len(tokens) != 2 || tokens[0].Kind != CSTTokenError || tokens[0].Text != string(input) || tokens[1].Kind != CSTTokenEOF {
+		if len(tokens) != 2 || tokens[0].Kind != SyntaxTokenError || tokens[0].Text != string(input) || tokens[1].Kind != SyntaxTokenEOF {
 			t.Fatalf("input %v tokens = %#v", input, tokens)
 		}
 	}
@@ -185,7 +185,7 @@ func TestLexValidationHelpers(t *testing.T) {
 	}
 }
 
-func cstTokenKindsEqual(a, b []CSTTokenKind) bool {
+func syntaxTokenKindsEqual(a, b []SyntaxTokenKind) bool {
 	if len(a) != len(b) {
 		return false
 	}

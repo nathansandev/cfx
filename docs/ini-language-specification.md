@@ -1,151 +1,146 @@
----
-title: "INI Language Specification"
-status: Approved
-created: 2026-08-29
-last_updated: 2026-09-24
-author: cfx team
-language: INI
-version: CFX repository Git tag
----
+______________________________________________________________________
+
+## title: "INI Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: INI
 
 # INI Language Specification
 
-This document defines the repository-owned INI language. It adopts a strict, documented common
-core and does not define application-specific dialect behavior.
+This specification defines the INI dialect for `.ini` files. A document contains
+string assignments in a root table or in named sections one level below it.
 
-The specification is **Approved** and is the complete, self-contained authority for the closed and
-current INI language content. Its release label follows the CFX repository Git tag. Its executable
-specification fixtures are the flat files in
-`tests/fixtures/spec/ini/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
-semantic changes require a separately approved version.
+This specification describes how to write a document, what values it produces,
+how errors are reported, and how a document is written back to text. It also
+defines how to count input and output against configured limits.
 
-This document contains the INI grammar, lexical rules, semantic values and declaration rules,
-diagnostics, resource accounting, and textual encodings. It is complete for INI. It does not
-define host-language APIs or application behavior.
+## Reading guide
 
-## Scope and identity
+### Words used in rules
 
-- The language name is **INI**.
-- INI is a repository-owned closed configuration language for `.ini` files.
-- INI is not a profile of CFX and not an alias for Python `configparser`, EditorConfig, or any
-  other external INI-like dialect.
-- INI values are strings and tables only.
-- The root is a string-keyed table. Sections select one level of child tables.
-- Section names and keys are case-sensitive.
-- Reopening a section extends the existing section. Duplicate assignments are errors.
-- Assignment uses `=` only. A colon is not an alternate separator.
-- INI has no interpolation, inheritance, repeated-key arrays, continuation lines, platform
-  registry semantics, executable directives, or implicit type conversion.
+- **MUST** means you are required to do it.
+- **MUST NOT** means it is forbidden.
+- **SHOULD** means you are expected to do it unless you have a good reason to
+  skip it.
+- **SHOULD NOT** means you are expected to avoid it unless you have a good
+  reason to do it.
+- **MAY** means it is optional.
 
-There is no universal INI grammar and no claim of compatibility with external dialects. The
-compatibility boundary is summarized in the compatibility section below. An application-specific
-behavior is not part of this specification merely because it is common in one implementation.
+Consider the consequences before departing from a recommendation. Rules stated
+without these words still apply.
 
-## Conformance terms
+### Glossary
 
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
-**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
-state recommendations that may be set aside only when the consequences are understood and a valid
-reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
-is normative.
+| Term | Meaning | |---|---| | Source | The original text of the document. | |
+EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
+Parser | Software that checks the source and reads its structure and values. | |
+Assignment | A statement that sets a key to a value, such as `name = "Ada"`. | |
+Root table | The top-level collection of keys and values. | | UTF-8 byte order |
+Compare the bytes from left to right. At the first difference, the smaller byte
+sorts first. If one sequence is a prefix of the other, the shorter one sorts
+first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
+ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
+return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
+three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
+| | Unicode scalar value | A Unicode code point outside the surrogate range
+U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
+| The number of bytes from the start of the file to a position. The first byte
+is at offset 0. | | Error code | The fixed name for a type of error, such as
+`duplicate-key`. | | Parsed result | The tables and values read from the
+document. | | Canonical output | Text written in a standard form, with
+prescribed ordering and formatting. | | Source-preserving output | A copy of the
+original text, including its formatting and comments. | | Resource limits |
+Configured maximums for quantities such as input bytes or table entries. | |
+Escape sequence | A backslash and the characters that follow it to represent a
+character in a quoted value, such as `\t` for a tab. | | Surrogate pair | Two
+UTF-16 code units, a high surrogate followed by a low surrogate, that together
+represent one Unicode scalar value. |
 
-The grammar and all INI language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, resource
-accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
-are outside the language definition.
+## Values and tables
 
-The grammar's `document` production treats a final statement without a line ending as `final-line`.
-The `end-of-input` terminal is a zero-width marker used only at the end of that production; it is not
-an input character and is never placed inside a repetition.
+### Value types
 
-## Semantic model
+Implementations MUST use the identifiers below when naming value types in
+portable APIs, error reports, test fixtures, or saved forms of the parsed
+result.
 
-### Permitted value kinds
+| Stable identifier | Meaning | Produced by INI | |---|---|---| | `string` | A
+valid UTF-8 sequence representing Unicode scalars. | yes | | `table` | A
+string-keyed collection of values. | structural |
 
-The following lowercase ASCII identifiers are the stable INI value-kind spellings. They are
-identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
-internally, but any portable API, diagnostic, fixture, or serialized semantic result that names an
-INI value kind MUST use one of these spellings.
+INI assignments produce `string` values only. The root and each named section
+are tables.
 
-| Stable identifier | Meaning | Produced by INI |
-|---|---|---|
-| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
-| `table` | A string-keyed collection of values. | structural |
+### Parsed result
 
-INI assignments produce `string` values only. The root table and the one-level section tables
-exist in the semantic projection but are not values produced by an INI assignment.
+The parsed result is the root table, including its string values and named
+sections. Entries in a table have no required order.
 
-INI does not produce `integer`, `float`, `boolean`, `null`, or `array` values. Those identifiers
-are not INI value kinds. The model is deliberately finite. It has no date, duration, bytes,
-expression, schema, executable, or implementation-defined custom kind. A later kind requires a
-governed language change.
+Comments, whitespace, source order, and source spelling are not part of INI
+parsed values. A source-preserving representation MAY retain those details, but
+this specification does not define its data structures or editing operations.
 
-### Semantic result
+### When values are equal
 
-The semantic result of a valid INI document is a root `table` containing the string values and
-table structure defined by this specification. Tables have no semantic order.
+Compare strings and tables as follows.
 
-Comments, whitespace, source order, and source spelling are not part of INI semantic values. A
-source-preserving representation MAY retain those details, but this specification does not define
-its data structures or editing operations.
+- Two `string` values are equal only when their decoded Unicode scalar sequences
+  are identical.
+- Two `table` values are equal when they have the same set of decoded keys and
+  each corresponding value is equal. The order of the entries does not affect
+  equality.
 
-### Equality
+Compare strings as written after parsing, with no conversion to numbers or
+booleans.
 
-INI value equality is recursive and type-sensitive:
+### When documents are equivalent
 
-- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
-- Two `table` values are equal when they have the same decoded key set and each corresponding
-  value is equal. Table insertion or source order is ignored.
+Two valid INI documents are equivalent if they produce equal root tables.
 
-There is no coercion in value equality. An INI value is never compared as a number, Boolean, or
-other non-string kind.
-
-### Semantic equivalence
-
-Two valid INI documents are semantically equivalent when their semantic results compare equal:
-
-- The root tables and all values are compared using the rules above.
-- Whitespace, comments, line endings, statement order, quote or escape spelling, and other source
-  trivia are ignored.
-- Application context and host implementation are not part of the semantic result.
+Formatting, comments, and source spelling do not affect this comparison.
+Statement order matters only insofar as it determines which table receives each
+assignment.
 
 ## Encoding and source positions
 
 ### Input encoding
 
 1. Input MUST be valid UTF-8.
-2. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is excluded from
-    semantic content, retained by source-preserving rendering, and omitted by canonical encoding.
-3. LF and CRLF line endings are accepted. A bare CR is rejected.
-4. A final line MAY omit its line ending.
-5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
-   Raw control scalars are rejected except U+0009 when matched as horizontal whitespace. LF and
-   CRLF are permitted only as line endings. Quoted escapes are the permitted way to represent
-   controlled semantic characters.
+1. At most one UTF-8 BOM is accepted, and only at byte offset zero. The BOM is
+   excluded from semantic content, retained by source-preserving output, and
+   omitted by canonical output.
+1. LF and CRLF line endings are accepted. A bare CR is rejected.
+1. A final line MAY omit its line ending.
+1. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it
+   includes NUL and DEL. Raw control scalars are rejected except U+0009 when
+   matched as horizontal whitespace. LF and CRLF are permitted only as line
+   endings. Quoted escapes are the permitted way to represent controlled
+   semantic characters.
 
 ### Positions
 
-Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
-and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
-cells. A position is either present with all three values or absent.
+A location has three fields. Count byte offsets from 0. Count lines and columns
+from 1, with one column per Unicode scalar. If an error has no location, omit
+all three fields.
 
-Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
-line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
-CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
-at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
-column is the next scalar position after the complete valid scalars on that line.
+Byte offsets include an accepted three-byte UTF-8 BOM. The first scalar after
+the BOM is at line 1, column 1. Each LF or CRLF advances the line by one and
+resets the column to 1. The byte offset at end of input equals the input length.
+An invalid UTF-8 byte takes the column immediately after the preceding valid
+scalars on its line.
 
-The first offending position is selected from the original source, before semantic trimming or
-escape decoding. An error is positioned at the first byte or scalar that makes the current
-production impossible. A duplicate or conflict is positioned at the second declaration's key or
-section name, not the first; the source position of the first declaration is retained when one
-exists. A resource-profile failure is positioned before the source range whose accounting would
-exceed the selected profile.
+Use the original text to locate an error. Report the first byte or character
+that violates the rule. For a duplicate or conflict, report the second key or
+section name and also report the first declaration’s location if available. See
+[Resource limits](#resource-limits) for the location of a limit error.
 
 ## Grammar
 
-The following grammar is repository EBNF v1. Terminals are Unicode scalar values unless stated
-otherwise. `end-of-input` is a zero-width marker and is not an input character.
+Each grammar rule defines a named pattern. Quoted text matches itself. A comma
+joins items in order, `|` separates alternatives, `[ ]` marks an optional item,
+and `{ }` allows zero or more repetitions. Parentheses group items. Text between
+two question marks describes a pattern in words. A rule ends with a semicolon.
+
+The `%x` notation gives a Unicode character or inclusive range in hexadecimal.
+Inside quotes, `\t`, `\n`, and `\r` stand for tab, LF, and CR. The
+`end-of-input` rule checks that no input remains.
 
 ```ebnf
 (* INI grammar. *)
@@ -189,210 +184,204 @@ document = [ bom ], { line }, [ final-line ], end-of-input ;
    defined by this specification. *)
 ```
 
-## Lexical rules
+## Whitespace, comments, and text
 
 ### Keys and sections
 
-A bare key MUST contain one or more ASCII characters. Its first character MUST be an ASCII letter,
-underscore, or hyphen. Remaining characters MUST be ASCII letters, decimal digits, underscores, or
-hyphens. Keys are case-sensitive. Key spellings that resemble Boolean or numeric values remain
-keys because INI has no reserved value words.
+A bare key MUST contain one or more ASCII characters. Its first character MUST
+be an ASCII letter, underscore, or hyphen. Remaining characters MUST be ASCII
+letters, decimal digits, underscores, or hyphens. Keys are case-sensitive. Key
+spellings that resemble Boolean or numeric values remain keys because INI has no
+reserved value words.
 
-Quoted keys are not part of INI. A quote at key position is an `invalid-key` error. Section
-names use the same bare-key grammar, are trimmed of horizontal whitespace inside brackets, and
-cannot contain dots, quotes, brackets, line endings, or control characters.
+Quoted keys are not part of INI. A quote at key position is an `invalid-key`
+error. Section names use the same bare-key grammar, are trimmed of horizontal
+whitespace inside brackets, and cannot contain dots, quotes, brackets, line
+endings, or control characters.
 
 ### Whitespace and comments
 
-Horizontal whitespace MAY precede statements, surround a key and the `=` separator, and surround a
-section name inside brackets. Unquoted value edge whitespace is removed semantically. Whitespace
-inside a quoted value is preserved.
+Horizontal whitespace MAY precede statements, surround a key and the `=`
+separator, and surround a section name inside brackets. Remove spaces and tabs
+at the edges of an unquoted value. Whitespace inside a quoted value is
+preserved.
 
-`#` and `;` begin full-line comments after optional indentation. They begin inline comments only
-outside a quoted value and only when immediately preceded by horizontal whitespace. A marker
-without preceding horizontal whitespace is part of an unquoted value. Comments end at LF, CRLF,
-or end of input and may be retained byte-for-byte by a source-preserving representation.
+`#` and `;` begin full-line comments after optional indentation. They begin
+inline comments only outside a quoted value and only when immediately preceded
+by horizontal whitespace. A marker without preceding horizontal whitespace is
+part of an unquoted value. Comments end at LF, CRLF, or end of input and may be
+retained byte-for-byte by a source-preserving representation.
 
-The grammar permits the unquoted-value and inline-comment alternatives to meet at the same source
-characters. Implementations MUST resolve that boundary by scanning left to right: a marker outside a
-quoted value begins an inline comment only when its immediately preceding source scalar is horizontal
-whitespace. A marker without that boundary remains part of unquoted-value, including one immediately
-following `=`.
+Check for the comment in the original line before removing spaces and tabs
+around the value. In `key= #note`, the value is empty. In `key=#note`, the value
+is `#note`.
 
-## Syntax and semantics
+## Document structure
 
 ### Document and sections
 
-A document is an ordered sequence of blank lines, comments, section declarations, and assignments.
-The root table exists before parsing. A section declaration selects a one-level child table;
-reopening that section selects the same table and permits new assignments. An empty section name is
-invalid.
+A document is an ordered sequence of blank lines, comments, section
+declarations, and assignments. Assignments belong to the root table until the
+first section header. Each section header selects the table for subsequent
+assignments. The root table exists before parsing. A section declaration selects
+a one-level child table; reopening that section selects the same table and
+permits new assignments. An empty section name is invalid.
 
 ### Assignments
 
-An assignment requires a bare key and `=`. A line containing a key without `=` is invalid; INI does
-not support valueless options. The value is either an unquoted value, a double-quoted value, or the
-empty value. A missing value after `=`—including before an inline comment or line ending—is valid
-and has semantic value `""`.
+An assignment requires a bare key and `=`. A line containing a key without `=`
+is invalid; INI does not support valueless options. The value is either an
+unquoted value, a double-quoted value, or the empty value. An assignment with no
+value after `=` produces the empty string.
 
-An unquoted value extends to the first line ending or recognized inline comment. Its horizontal edge
-whitespace is removed semantically. All remaining permitted characters, including quote marks,
-backslashes, commas, brackets, and colons, are literal. A marker immediately following `=` is not
-preceded by horizontal whitespace and is therefore literal.
+An unquoted value extends to the first line ending or recognized inline comment.
+Its horizontal edge whitespace is trimmed. Interior tabs are rejected as
+`unexpected-token`. Permitted characters are literal, including quotes,
+backslashes, commas, brackets, and colons.
 
-A quoted value begins when the first non-whitespace character after `=` is `"`. It ends at the
-next unescaped `"`. After the closing quote, only horizontal whitespace, an inline comment, or the
-line ending is allowed. An empty quoted value is valid. Single quotes do not delimit a value; they
-are ordinary characters in an unquoted value.
+A quoted value begins when the first non-whitespace character after `=` is `"`.
+It ends at the next unescaped `"`. After the closing quote, the line may contain
+horizontal whitespace and an inline comment. Empty quoted values are valid.
+Single quotes are literal in unquoted values.
 
-The leading quote is a lexical dispatch decision, not a preference. Once selected, quoted-value
-cannot fall back to unquoted-value after a malformed escape, missing closing quote, or trailing
-non-comment content. Horizontal whitespace after a valid closing quote is permitted before the
-optional inline comment or line ending.
+A leading double quote commits the parser to `quoted-value`. A malformed escape,
+missing closing quote, or trailing non-comment text causes a parse failure.
 
 ### Quoted-value escapes
 
-The only valid escapes are `\\`, `\"`, `\n`, `\r`, `\t`, and `\u` followed by exactly four
-hexadecimal digits. A `\u` escape representing a UTF-16 high surrogate MUST be immediately followed
-by a second `\u` escape representing a low surrogate; the pair decodes to one Unicode scalar.
-Lone surrogates, invalid pairs, non-hexadecimal digits, and unknown escapes are `invalid-escape`
-errors positioned at the backslash introducing the escape. A raw control scalar or line ending in a
-quoted value is an `invalid-string` positioned at that scalar. A missing closing quote is an
-`invalid-string` positioned at the opening quote, and non-whitespace content after a closing quote is
-an `invalid-string` positioned at its first scalar. Raw control characters are not permitted inside
-quoted values.
+The only valid escapes are `\\`, `\"`, `\n`, `\r`, `\t`, and `\u` followed by
+exactly four hexadecimal digits. A `\u` escape representing a UTF-16 high
+surrogate MUST be immediately followed by a second `\u` escape representing a
+low surrogate; the pair decodes to one Unicode scalar. Lone surrogates, invalid
+pairs, non-hexadecimal digits, and unknown escapes are `invalid-escape` errors
+positioned at the backslash introducing the escape. A raw control scalar or line
+ending in a quoted value is an `invalid-string` positioned at that scalar. A
+missing closing quote is an `invalid-string` positioned at the opening quote,
+and non-whitespace content after a closing quote is an `invalid-string`
+positioned at its first scalar.
 
 ### Duplicates and conflicts
 
-Two assignments with the same key in the same table are `duplicate-key` errors. The same key may
-occur once in the root and once in a section. Repeated section declarations are allowed and are not
-duplicate sections. An assignment whose key names an existing table, or a section whose name names
-an existing scalar, is a `scalar-table-conflict` error.
+Two assignments with the same key in the same table are `duplicate-key` errors.
+The same key may occur once in the root and once in a section. Repeated section
+declarations are allowed and are not duplicate sections. An assignment whose key
+names an existing table, or a section whose name names an existing scalar, is a
+`scalar-table-conflict` error.
 
-## Stable diagnostics
+## Error codes and locations
 
-INI implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
-identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
-these categories is portable. The category names below are the exact INI spellings.
+For a parse error with a location, implementations MUST report the error code,
+byte offset, line, and column. See
+[Encoding and source positions](#encoding-and-source-positions) for how to count
+each position. Implementations MAY phrase the accompanying error message
+differently. Compare errors by the code shown in the table, regardless of
+message text or any number an implementation assigns to the code.
 
-| Stable category | Use | Required source target or position |
-|---|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
-| `unexpected-token` | A token cannot begin the required production, including a colon separator or continuation line. | The first token or scalar that makes the production impossible. |
-| `invalid-key` | A key or section name violates the key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
-| `invalid-string` | A quoted value is malformed or has trailing non-comment content. | The opening delimiter, offending scalar, or line ending selected by this specification. |
-| `invalid-escape` | A quoted value contains an invalid escape or Unicode escape sequence. | The backslash introducing the escape. |
-| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
-| `scalar-table-conflict` | An assignment and section disagree about a name’s kind. | The second conflicting key or section name. The first declaration position is required when it exists. |
-| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, declaration, token, or source range whose accounting would exceed the profile. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its INI string value. | No source position is required. |
+| Error code | When it occurs | Where to report it | |---|---|---| |
+`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
+`unexpected-token` | The input does not match the grammar at this point,
+including a colon separator or continuation line. | The first token or character
+that violates the rule. | | `invalid-key` | A key or section name violates the
+key rules. | The first invalid byte or character, or the quote or bracket
+specified by the relevant rule. | | `invalid-string` | A quoted value is
+malformed or has trailing non-comment content. | The opening delimiter,
+offending scalar, or line ending selected by this specification. | |
+`invalid-escape` | A quoted value contains an invalid escape or Unicode escape
+sequence. | The backslash introducing the escape. | | `duplicate-key` | An
+assignment duplicates a key in its table. | The second declaration's key. The
+first declaration position is required in the diagnostic when it exists. | |
+`scalar-table-conflict` | A name in the root table is used for both a value and
+a section. | The second conflicting key or section name. The first declaration
+position is required when it exists. | | `resource-limit` | The input or output
+exceeds a configured limit. | The first byte, declaration, token, or source
+range that would put the count over the limit. | | `unsupported-representation`
+| Writing a value would change its INI string value. | No source position is
+required. |
 
-An INI parser MUST NOT emit any other category spelling.
+An INI parser MUST use the category spellings above.
 
-Error comparison uses category and source position, not localized message text.
+## Resource limits
 
-## Resource accounting
+An implementation may enforce configured limits on input or output. These limits
+affect whether an operation succeeds. The grammar and the values it defines stay
+the same.
 
-Resource limits do not change INI grammar or semantic values. An explicit specification profile
-MAY impose finite limits. This specification defines the logical accounting and failure positions
-used when such a profile is selected; profile defaults and configuration interfaces are not
-language rules.
+### What counts toward each limit
 
-### Accounting rules
+Use the counts below regardless of how much memory an implementation uses.
 
-The following counters are logical counters, not host allocation sizes:
-
-- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
-  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
-  independent of decoded string or key expansion.
-- **Nesting depth** does not apply. INI rejects constructs beyond the specified root plus one
-  section level and does not use this dimension.
-- **Total values** count each semantic value node once, before it is stored. Each assignment
-  contributes one `string`; the root and one-level section tables are structural and do not
-  contribute a value node. Comments, whitespace, and source delimiters do not count.
-- **Table entries** count each key/value member inserted into any semantic table once, in one
-  global document counter. Reopening a section adds only new members. A duplicate does not create
-  a successful member. The root table itself is not an entry.
+- **Input bytes** count the complete original input, including an accepted BOM.
+  A parser with an input limit stops at the first input byte that would exceed
+  the limit. Count the original bytes before decoding strings or keys.
+- **Nesting depth** does not apply. INI rejects constructs beyond the specified
+  root plus one section level and does not use this dimension.
+- **Total values** count one string per assignment, before storing it. The root
+  table, section tables, comments, whitespace, and punctuation add nothing to
+  this count.
+- **Table entries** count each key/value member inserted into any semantic table
+  once, in one global document counter. Reopening a section adds only new
+  members. A rejected duplicate adds no entry. The root table itself is not an
+  entry.
 - **Array elements** do not apply. INI has no arrays.
-- **String bytes** count UTF-8 bytes in decoded semantic string values after quote and escape
-  processing and after INI unquoted-value edge trimming. The count is global across the document;
-  an empty string contributes zero.
-- **Key bytes** count UTF-8 bytes in decoded semantic key components, including section names.
-  The count is global; brackets and other structural delimiters are not decoded key bytes.
-- **Retained comment bytes** count source bytes of comments retained by a source-preserving
-  representation, including the marker, comment text, and its source line-ending bytes. A parse
-  that discards comments does not charge this counter.
-- **Output bytes** count emitted UTF-8/source bytes in the canonical or source-preserving result.
-  If a selected profile would be exceeded, the result is unsuccessful. Output accounting is based
-  on bytes, not characters.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after
+  quote and escape processing and after INI unquoted-value edge trimming. The
+  count is global across the document; an empty string contributes zero.
+- **Key bytes** count UTF-8 bytes in decoded keys and key components, including
+  section names. The count is global; brackets and other structural delimiters
+  are not decoded key bytes.
+- **Retained comment bytes** count source bytes of comments retained by a
+  source-preserving representation, including the marker, comment text, and its
+  source line-ending bytes. A parse that discards comments does not charge this
+  counter.
+- **Output bytes** count emitted UTF-8/source bytes in the canonical or
+  source-preserving result. If a configured limit would be exceeded, the result
+  is unsuccessful. Output accounting is based on bytes, not characters.
 
-When a selected profile rejects input, the failure is positioned before the source range whose
-accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
-inclusion would exceed the limit. For the other limits, it is the declaration or source range
-whose accounting would exceed the profile.
+Report a limit error where the input first puts the count over the limit. For an
+input-byte limit, report the first byte that would exceed it. For the other
+limits, it is the declaration or source range that would put the count over the
+limit.
 
-The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`, and
-`too-large.limits` sets `input-bytes=1`.
+## Canonical output
 
-## Canonical encoding
-
-Canonical encoding serializes the semantic result without comments or source trivia.
+Canonical output writes the parsed result in a standard form and omits comments.
 
 1. The output is valid UTF-8 with LF line endings.
-2. Section headers contain no interior padding (`[name]`). Root assignments are emitted before
-   sections.
-3. Root keys and section names are sorted by decoded UTF-8 bytes in lexicographic order.
-4. Assignments within each section are sorted by decoded UTF-8 bytes.
-5. Assignments use exactly one ASCII space on each side of `=`.
-6. Root assignments and sections are separated by exactly one empty LF line. Consecutive sections
-   are separated by exactly one empty LF line. No leading or trailing empty line is emitted.
-7. An empty value is emitted as `key =` with no trailing horizontal whitespace. A value is emitted
-   unquoted only when it is nonempty, has no edge whitespace, does not begin with `"`, `#`, or `;`,
-   contains no control character, and contains no comment marker preceded by horizontal whitespace.
-   Otherwise it is emitted as a double-quoted value. Within a quoted value, backslash and double
-   quote are always escaped, raw LF/CR/tab use `\n`, `\r`, and `\t`, and all other permitted
-   non-control Unicode scalars are emitted literally. Other semantic control characters use
-   `\u` followed by four uppercase hexadecimal digits.
-8. An empty semantic result encodes as zero bytes. A non-empty document ends with exactly one
-   LF.
+1. Section headers contain no interior padding (`[name]`). Root assignments are
+   emitted before sections.
+1. Root keys and section names are sorted by the UTF-8 bytes of the decoded
+   names.
+1. Assignments within each section are sorted by decoded UTF-8 bytes.
+1. Assignments with nonempty values use exactly one ASCII space on each side of
+   `=`.
+1. Emit exactly one blank line between the root assignments and the first
+   section when both are present, and between consecutive sections. Omit leading
+   and trailing blank lines.
+1. An empty value is emitted as `key =` with no trailing horizontal whitespace.
+   A value is emitted unquoted only when it is nonempty, has no edge whitespace,
+   does not begin with `"`, `#`, or `;`, contains no control character, and
+   contains no comment marker preceded by horizontal whitespace. Otherwise it is
+   emitted as a double-quoted value. Within a quoted value, backslash and double
+   quote are always escaped, LF, CR, and tab use `\n`, `\r`, and `\t`, and all
+   other permitted non-control Unicode scalars are emitted literally. Other
+   semantic control characters use `\u` followed by four uppercase hexadecimal
+   digits.
+1. An empty root table encodes as zero bytes. Nonempty output ends with exactly
+   one LF.
 
-Canonical output MUST reparse to an equivalent semantic result. The canonical quote form is
- double quotes; the canonical escapes are `\\`, `\"`, `\n`, `\r`, and `\t`, while other permitted
- non-control Unicode scalars are emitted literally. Other semantic control characters use `\u`
- followed by four uppercase hexadecimal digits. Comments are never emitted by semantic canonical encoding.
+Canonical output MUST reparse to an equivalent parsed result.
 
-## Source-preserving rendering
+## Source-preserving output
 
-Source-preserving rendering is separate from the semantic result. If an implementation provides it,
-rendering an unmodified valid INI source MUST reproduce the input byte-for-byte,
-including BOM, line endings, final-newline state, indentation, blank lines, comment marker choice,
-quote style, escape spelling, raw value spelling, and statement order.
+Source-preserving rendering is separate from the parsed result. If an
+implementation provides it, rendering an unmodified valid INI source MUST
+reproduce the input byte-for-byte, including BOM, line endings, final-newline
+state, indentation, blank lines, comment marker choice, quote style, escape
+spelling, raw value spelling, and statement order.
 
-The semantic result does not include source trivia. This specification does not define
-source-preserving data structures or editing operations.
+Host APIs and editing operations are outside this specification.
 
-## Executable examples and coverage
-
-The executable fixture corpus is the five flat category directories under
-[`tests/fixtures/spec/ini/`](../tests/fixtures/spec/ini/). A source file and its artifacts are
-sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
-`<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
-ordinary lossless cases use expected output, and limits cases use `<stem>.limits` plus expected
-values or an expected error. An optional lossless modification case also carries
-`<stem>.changes` together with post-change `<stem>.expected.values` and
-`<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
-instructions for a host configuration-modification API; it is not INI grammar. The Go
-language-local specification test scans these directories deterministically; there is no separate
-index or validator command.
-
-The specification corpus covers root and section assignments, quoted and unquoted strings, both comment
-markers, inline marker boundaries, escapes, repeated sections, duplicates, conflicts, rejected dialect
-features, valid and invalid UTF-8, BOM handling, canonical quoting and ordering, source-preserving
-identity, optional configuration-modification cases under lossless, and accepted/rejected limit
-settings. Every source has its expected artifact beside it.
-
-## Explicit non-features
+## Features outside this format
 
 INI does not define:
 
@@ -405,17 +394,16 @@ INI does not define:
 - implicit Boolean, number, date, duration, or null conversion;
 - case-insensitive lookup or key normalization.
 
-## Compatibility evidence and versioning
+## Dialect compatibility
 
-There is no universal INI grammar. The reviewed sources are evidence of dialect variation, not INI
-rules:
+The INI dialect defined here is independent of CFX, Python `configparser`, and
+EditorConfig.
 
-| Source | Owner | Scope and relevant behavior | Disposition and rationale | Review date |
-|---|---|---|---|---|
-| [Python `configparser`](https://docs.python.org/3/library/configparser.html) | Python Software Foundation and Python core developers | A configurable INI-like parser with selectable delimiters, comments, duplicate handling, case transformation, interpolation, and continuations. | Adopted only as evidence of configurable dialect choices; its defaults, extensions, and API behavior are not general INI rules. | 2026-08-29 |
-| [EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) | EditorConfig Team | An INI-like application format with sections, `=` pairs, comment lines, trimmed values, globs, discovery, and precedence. | Adopted only as evidence of a separate specified format; globs, discovery, precedence, properties, and plugin semantics are rejected as general INI rules. | 2026-08-29 |
-
-INI is closed after approval. Later changes may correct contradictions or clarify text, but
-changes to accepted syntax or semantics require a separately approved version.
-
-Last reviewed: 2026-09-22
+| Source | Owner | Scope and relevant behavior | Review date | |---|---|---|---|
+| [Python `configparser`](https://docs.python.org/3/library/configparser.html) |
+Python Software Foundation and Python core developers | A configurable INI-like
+parser with selectable delimiters, comments, duplicate handling, case
+transformation, interpolation, and continuations. | 2026-08-29 | |
+[EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) |
+EditorConfig Team | An INI-like application format with sections, `=` pairs,
+comment lines, trimmed values, globs, discovery, and precedence. | 2026-08-29 |

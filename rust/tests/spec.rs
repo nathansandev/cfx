@@ -1,4 +1,4 @@
-use cfx::{Document, Error, ErrorKind, Mode, Options, OwnedValue, Position, Table};
+use cfx::{Config, Error, ErrorKind, Mode, Options, OwnedValue, Position, Table};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -92,8 +92,8 @@ fn run_language(language: Language) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_case(language, &id, &case);
         }));
-        // The verifier expects each record at the start of a line. With
-        // --nocapture, libtest can print progress without a trailing newline.
+        // Start each record on a new line because libtest can print
+        // progress without a trailing newline when using --nocapture.
         match outcome {
             Ok(()) => println!("\nCFX_CASE {case_id} passed"),
             Err(_) => {
@@ -317,12 +317,13 @@ fn run_case(language: Language, id: &str, case: &FixtureCase) {
         options = parse_limits(&read_utf8(path).unwrap(), language.mode)
             .unwrap_or_else(|error| panic!("{id}: parse limits: {error}"));
     }
-    let parsed = cfx::parse_with_filename(
-        &source,
-        language.mode,
-        Some(&source_path.display().to_string()),
-        &options,
-    );
+    let filename = source_path.display().to_string();
+    let parsed = if id.starts_with("lossless/") {
+        cfx::SyntaxDocument::with_options(&source, Some(&filename), &options)
+            .map(|syntax| syntax.copy_values())
+    } else {
+        cfx::parse_with_filename(&source, language.mode, Some(&filename), &options)
+    };
     let expected_error = case
         .error
         .as_ref()
@@ -348,7 +349,7 @@ fn run_case(language: Language, id: &str, case: &FixtureCase) {
     if let Some(path) = &case.output {
         if id.starts_with("canonical/") {
             let actual = document
-                .canonical()
+                .encode()
                 .unwrap_or_else(|error| panic!("{id}: encode: {error}"));
             let expected = fs::read(path).unwrap();
             assert_eq!(actual, expected, "{id}: canonical output differs");
@@ -402,7 +403,7 @@ fn assert_expected_error(id: &str, actual: &Error, expected: &ExpectedError) {
     }
 }
 
-fn parse_expected_values(text: &str) -> Result<Document, String> {
+fn parse_expected_values(text: &str) -> Result<Config, String> {
     let mut root = OwnedValue::table(Table::new());
     let mut assertions = BTreeMap::new();
     let mut declared = BTreeSet::new();
@@ -451,7 +452,7 @@ fn parse_expected_values(text: &str) -> Result<Document, String> {
         OwnedValue::Table(root) => root,
         _ => unreachable!(),
     };
-    Ok(Document::with_metadata(
+    Ok(Config::with_metadata(
         Mode::ModeAuto,
         None,
         root,
@@ -975,17 +976,17 @@ fn parse_changes(text: &str) -> Result<Vec<Change>, String> {
     Ok(changes)
 }
 
-fn apply_change(document: &mut Document, change: Change) -> cfx::Result<()> {
+fn apply_change(document: &mut Config, change: Change) -> cfx::Result<()> {
     match change {
         Change::ReplaceScalar(path, value) => document.replace_scalar_path(&path, value),
         Change::InsertAssignment(path, value) => document.insert_assignment_path(&path, value),
         Change::RemoveAssignment(path) => document.remove_assignment_path(&path),
-        Change::CreateTable(path) => document.create_table_path(&path),
-        Change::RemoveTable(path) => document.remove_table_path(&path),
+        Change::CreateTable(path) => document.create_section_path(&path),
+        Change::RemoveTable(path) => document.remove_section_path(&path),
         Change::AppendArray(path, value) => document.append_array_element_path(&path, value),
-        Change::AppendArrayEntry(path, value) => document.append_array_entry_path(&path, value),
+        Change::AppendArrayEntry(path, value) => document.append_array_table_entry_path(&path, value),
         Change::RemoveArrayElement(path, index) => document.remove_array_element_path(&path, index),
-        Change::RemoveArrayEntry(path, index) => document.remove_array_entry_path(&path, index),
+        Change::RemoveArrayEntry(path, index) => document.remove_array_table_entry_path(&path, index),
         Change::SetAssertion(path, assertion) => document.set_assertion_path(&path, &assertion),
         Change::RemoveAssertion(path) => document.remove_assertion_path(&path),
     }

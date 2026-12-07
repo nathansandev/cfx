@@ -11,67 +11,66 @@ import (
 	"sync"
 )
 
-// CSTNodeID is stable for the lifetime of the corresponding CST subtree. A
-// successful edit preserves IDs for unchanged nodes; removed nodes cease to
-// resolve.  IDs are opaque and have no ordering significance.
-type CSTNodeID uint64
+// SyntaxNodeID is an opaque identifier for a syntax tree node. Successful edits
+// preserve IDs for unchanged nodes. Removed nodes cease to resolve.
+type SyntaxNodeID uint64
 
-// CSTNodeKind identifies a concrete syntax-tree node.
-type CSTNodeKind string
+// SyntaxNodeKind identifies a concrete syntax-tree node.
+type SyntaxNodeKind string
 
 const (
-	CSTNodeDocument       CSTNodeKind = "document"
-	CSTNodeBOM            CSTNodeKind = "bom"
-	CSTNodeTrivia         CSTNodeKind = "trivia"
-	CSTNodeBlankLine      CSTNodeKind = "blank-line"
-	CSTNodeComment        CSTNodeKind = "comment"
-	CSTNodeSection        CSTNodeKind = "section"
-	CSTNodeArraySection   CSTNodeKind = "array-section"
-	CSTNodeArrayEntry     CSTNodeKind = "array-entry"
-	CSTNodeArraySeparator CSTNodeKind = "array-separator"
-	CSTNodeAssignment     CSTNodeKind = "assignment"
-	CSTNodePath           CSTNodeKind = "path"
-	CSTNodeKey            CSTNodeKind = "key"
-	CSTNodeAssertion      CSTNodeKind = "assertion"
-	CSTNodeValue          CSTNodeKind = "value"
-	CSTNodeString         CSTNodeKind = "string"
-	CSTNodeInteger        CSTNodeKind = "integer"
-	CSTNodeFloat          CSTNodeKind = "float"
-	CSTNodeBoolean        CSTNodeKind = "boolean"
-	CSTNodeNull           CSTNodeKind = "null"
-	CSTNodeArray          CSTNodeKind = "array"
-	CSTNodeArrayElement   CSTNodeKind = "array-element"
-	CSTNodeInlineTable    CSTNodeKind = "inline-table"
-	CSTNodeTableEntry     CSTNodeKind = "table-entry"
-	CSTNodeToken          CSTNodeKind = "token"
+	SyntaxNodeDocument       SyntaxNodeKind = "document"
+	SyntaxNodeBOM            SyntaxNodeKind = "bom"
+	SyntaxNodeTrivia         SyntaxNodeKind = "trivia"
+	SyntaxNodeBlankLine      SyntaxNodeKind = "blank-line"
+	SyntaxNodeComment        SyntaxNodeKind = "comment"
+	SyntaxNodeSection        SyntaxNodeKind = "section"
+	SyntaxNodeArraySection   SyntaxNodeKind = "array-section"
+	SyntaxNodeArrayEntry     SyntaxNodeKind = "array-entry"
+	SyntaxNodeArraySeparator SyntaxNodeKind = "array-separator"
+	SyntaxNodeAssignment     SyntaxNodeKind = "assignment"
+	SyntaxNodePath           SyntaxNodeKind = "path"
+	SyntaxNodeKey            SyntaxNodeKind = "key"
+	SyntaxNodeAssertion      SyntaxNodeKind = "assertion"
+	SyntaxNodeValue          SyntaxNodeKind = "value"
+	SyntaxNodeString         SyntaxNodeKind = "string"
+	SyntaxNodeInteger        SyntaxNodeKind = "integer"
+	SyntaxNodeFloat          SyntaxNodeKind = "float"
+	SyntaxNodeBoolean        SyntaxNodeKind = "boolean"
+	SyntaxNodeNull           SyntaxNodeKind = "null"
+	SyntaxNodeArray          SyntaxNodeKind = "array"
+	SyntaxNodeArrayElement   SyntaxNodeKind = "array-element"
+	SyntaxNodeInlineTable    SyntaxNodeKind = "inline-table"
+	SyntaxNodeTableEntry     SyntaxNodeKind = "table-entry"
+	SyntaxNodeToken          SyntaxNodeKind = "token"
 )
 
-// CSTTokenKind identifies a lexical unit.  Trivia is retained rather than
+// SyntaxTokenKind identifies a lexical unit.  Trivia is retained rather than
 // discarded, so an identity render never has to reconstruct it.
-type CSTTokenKind string
+type SyntaxTokenKind string
 
 const (
-	CSTTokenEOF         CSTTokenKind = "eof"
-	CSTTokenBOM         CSTTokenKind = "bom"
-	CSTTokenWhitespace  CSTTokenKind = "whitespace"
-	CSTTokenNewline     CSTTokenKind = "newline"
-	CSTTokenComment     CSTTokenKind = "comment"
-	CSTTokenBareKey     CSTTokenKind = "bare-key"
-	CSTTokenQuotedKey   CSTTokenKind = "quoted-key"
-	CSTTokenString      CSTTokenKind = "string"
-	CSTTokenInteger     CSTTokenKind = "integer"
-	CSTTokenFloat       CSTTokenKind = "float"
-	CSTTokenBoolean     CSTTokenKind = "boolean"
-	CSTTokenNull        CSTTokenKind = "null"
-	CSTTokenPunctuation CSTTokenKind = "punctuation"
-	CSTTokenError       CSTTokenKind = "error"
+	SyntaxTokenEOF         SyntaxTokenKind = "eof"
+	SyntaxTokenBOM         SyntaxTokenKind = "bom"
+	SyntaxTokenWhitespace  SyntaxTokenKind = "whitespace"
+	SyntaxTokenNewline     SyntaxTokenKind = "newline"
+	SyntaxTokenComment     SyntaxTokenKind = "comment"
+	SyntaxTokenBareKey     SyntaxTokenKind = "bare-key"
+	SyntaxTokenQuotedKey   SyntaxTokenKind = "quoted-key"
+	SyntaxTokenString      SyntaxTokenKind = "string"
+	SyntaxTokenInteger     SyntaxTokenKind = "integer"
+	SyntaxTokenFloat       SyntaxTokenKind = "float"
+	SyntaxTokenBoolean     SyntaxTokenKind = "boolean"
+	SyntaxTokenNull        SyntaxTokenKind = "null"
+	SyntaxTokenPunctuation SyntaxTokenKind = "punctuation"
+	SyntaxTokenError       SyntaxTokenKind = "error"
 )
 
-// CSTToken is a source-backed lexical unit. Start is inclusive and End is
+// SyntaxToken is a source-backed lexical unit. Start is inclusive and End is
 // exclusive.  Text is copied so retaining a token never retains a mutable
 // caller-owned input buffer.
-type CSTToken struct {
-	Kind   CSTTokenKind
+type SyntaxToken struct {
+	Kind   SyntaxTokenKind
 	Start  int
 	End    int
 	Line   int
@@ -79,25 +78,22 @@ type CSTToken struct {
 	Text   string
 }
 
-// CSTNode is a stable handle to a concrete syntax-tree node. Start and End are a snapshot taken
-// when the handle is obtained; methods refresh the handle against its owning
-// CST when possible.  A handle obtained before a mutation is therefore
-// safe to retain, but callers must reacquire it to observe the new range.
-type CSTNode struct {
-	ID        CSTNodeID
-	Kind      CSTNodeKind
+// SyntaxNode is a stable handle to a concrete syntax tree node. Start and End
+// record the range when you obtain the handle. You can keep the handle
+// after an edit. Call Range or obtain a new handle for the current range.
+type SyntaxNode struct {
+	ID        SyntaxNodeID
+	Kind      SyntaxNodeKind
 	Start     int
 	End       int
 	Path      string
 	Key       string
 	Assertion string
 
-	doc *CST
+	doc *SyntaxDocument
 }
 
-// sourceVisitKey is used only while converting host values for an edit.  It is
-// intentionally private; CST handles never expose host pointer
-// identities.
+// sourceVisitKey identifies a Go value during conversion for an edit.
 type sourceVisitKey struct {
 	kind reflect.Kind
 	ptr  uintptr
@@ -173,8 +169,8 @@ func normalizeOptions(opts Options) (limits, error) {
 }
 
 type nodeData struct {
-	id        CSTNodeID
-	kind      CSTNodeKind
+	id        SyntaxNodeID
+	kind      SyntaxNodeKind
 	start     int
 	end       int
 	path      string
@@ -214,7 +210,7 @@ type documentState struct {
 	rootNode      *nodeData
 	topLevel      []*nodeData
 	statements    []*statement
-	nodes         map[CSTNodeID]*nodeData
+	nodes         map[SyntaxNodeID]*nodeData
 	assignments   map[string]*nodeData
 	sections      map[string][]*nodeData
 	arraySections map[string][]*nodeData
@@ -229,11 +225,11 @@ type resourceUsage struct {
 	keyBytes     int64
 }
 
-// CST is a source-backed concrete syntax tree with a semantic snapshot.  The
-// source buffer is owned by the CST.  Methods are safe
-// for concurrent read-only use; edits take an exclusive lock and invalidate
-// snapshots returned by Tokens and Source only by replacing their copies.
-type CST struct {
+// SyntaxDocument holds the source text, its concrete syntax tree, and parsed values.
+// Methods support concurrent reads, and edits take an exclusive lock.
+// Tokens and Source return independent snapshots. Edits leave previously
+// returned snapshots unchanged.
+type SyntaxDocument struct {
 	mu sync.RWMutex
 
 	source   []byte
@@ -241,27 +237,31 @@ type CST struct {
 	mode     Mode
 	opts     Options
 	limits   limits
+	lossless bool
 
-	tokens   []CSTToken
+	tokens   []SyntaxToken
 	state    documentState
-	semantic *Document
-	nextID   CSTNodeID
+	semantic *Config
+	nextID   SyntaxNodeID
 	revision uint64
 	decls    map[string]*statement
 	usage    resourceUsage
 	comments []sourceRange
 }
 
-// ParseCST parses a complete source buffer into a lossless concrete syntax tree.  The
-// input is copied before parsing, so later caller mutations cannot affect the
-// CST or any borrowed source range.
-func ParseCST(data []byte, opts Options) (*CST, error) {
-	return parseCST(data, "", opts)
+// ParseSyntaxBytes parses a complete source buffer and retains an independent
+// copy for rendering and edits.
+func ParseSyntaxBytes(data []byte, opts Options) (*SyntaxDocument, error) {
+	return parseSyntax(data, "", opts)
 }
 
-// ParseCSTReader reads and parses a source stream.  The input-byte limit is
+// ParseSyntaxReader reads and parses a source stream. The input-byte limit is
 // enforced while buffering; the byte beyond the limit is not retained.
-func ParseCSTReader(r io.Reader, opts Options) (*CST, error) {
+func ParseSyntaxReader(r io.Reader, opts Options) (*SyntaxDocument, error) {
+	return parseSourceReader(r, opts, true)
+}
+
+func parseSourceReader(r io.Reader, opts Options, lossless bool) (*SyntaxDocument, error) {
 	if r == nil {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Message: "nil reader"}
 	}
@@ -279,25 +279,29 @@ func ParseCSTReader(r io.Reader, opts Options) (*CST, error) {
 	if exceeded {
 		return nil, inputBytesLimitError(data, "", lim.inputBytes)
 	}
-	return parseCST(data, "", opts)
+	return parseSource(data, "", opts, lossless)
 }
 
-// ParseCSTFile parses path.  ModeAuto is resolved from the final extension
+// ParseSyntaxFile parses path. ModeAuto is resolved from the final extension
 // before opening the file, so an unknown extension is never reported as I/O.
-func ParseCSTFile(path string, opts Options) (*CST, error) {
+func ParseSyntaxFile(path string, opts Options) (*SyntaxDocument, error) {
+	return parseSourceFile(path, opts, true)
+}
+
+func parseSourceFile(path string, opts Options, lossless bool) (*SyntaxDocument, error) {
 	mode, err := resolveFileMode(path, opts.Mode)
 	if err != nil {
 		return nil, err
 	}
 	opts.Mode = mode
-	if _, err := normalizeOptions(opts); err != nil {
+	lim, err := normalizeOptions(opts)
+	if err != nil {
 		return nil, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, &Error{Category: ErrorCategoryIOFailure, Filename: path, Message: "reading file", Cause: err}
 	}
-	lim, _ := normalizeOptions(opts)
 	data, exceeded, readErr := readSourceLimited(file, lim.inputBytes)
 	closeErr := file.Close()
 	if readErr != nil {
@@ -309,10 +313,14 @@ func ParseCSTFile(path string, opts Options) (*CST, error) {
 	if exceeded {
 		return nil, inputBytesLimitError(data, path, lim.inputBytes)
 	}
-	return parseCST(data, path, opts)
+	return parseSource(data, path, opts, lossless)
 }
 
-func parseCST(data []byte, filename string, opts Options) (*CST, error) {
+func parseSyntax(data []byte, filename string, opts Options) (*SyntaxDocument, error) {
+	return parseSource(data, filename, opts, true)
+}
+
+func parseSource(data []byte, filename string, opts Options, lossless bool) (*SyntaxDocument, error) {
 	mode := opts.Mode
 	if err := validateConcreteMode(mode); err != nil {
 		return nil, err
@@ -331,35 +339,40 @@ func parseCST(data []byte, filename string, opts Options) (*CST, error) {
 			Offset: pos.Offset, OffsetValid: true, Line: pos.Line, Column: pos.Column,
 			Position: &pos, Message: fmt.Sprintf("input exceeds limit of %d bytes", lim.inputBytes)}
 	}
-	owned := append([]byte(nil), data...)
-	if err := validateUTF8(owned, filename); err != nil {
+	if lossless {
+		data = append([]byte(nil), data...)
+	}
+	if err := validateUTF8(data, filename); err != nil {
 		return nil, err
 	}
-	if err := validateLineEndings(owned, filename); err != nil {
+	if err := validateLineEndings(data, filename); err != nil {
 		return nil, err
 	}
 
-	d := &CST{
-		source:   owned,
+	d := &SyntaxDocument{
+		source:   data,
 		filename: filename,
 		mode:     mode,
 		opts:     opts,
 		limits:   lim,
+		lossless: lossless,
 		nextID:   1,
 	}
 	d.initState()
 	if err := d.parse(); err != nil {
 		return nil, err
 	}
-	if err := d.checkRetainedCommentLimit(); err != nil {
-		return nil, err
+	if lossless {
+		if err := d.checkRetainedCommentLimit(); err != nil {
+			return nil, err
+		}
+		d.semantic = cloneConfig(d.semantic)
 	}
-	d.semantic = d.makeSemantic()
 	return d, nil
 }
 
-// Mode returns the concrete language mode of the CST.
-func (d *CST) Mode() Mode {
+// Mode returns the concrete language mode of the SyntaxDocument.
+func (d *SyntaxDocument) Mode() Mode {
 	if d == nil {
 		return ModeAuto
 	}
@@ -369,7 +382,7 @@ func (d *CST) Mode() Mode {
 }
 
 // Filename returns the optional filename context used while parsing.
-func (d *CST) Filename() string {
+func (d *SyntaxDocument) Filename() string {
 	if d == nil {
 		return ""
 	}
@@ -379,7 +392,7 @@ func (d *CST) Filename() string {
 }
 
 // Source returns an owned copy of the complete current source buffer.
-func (d *CST) Source() []byte {
+func (d *SyntaxDocument) Source() []byte {
 	if d == nil {
 		return nil
 	}
@@ -390,7 +403,7 @@ func (d *CST) Source() []byte {
 
 // String returns the current source as a string.  It is intended for display;
 // use Render when output-limit failures must be observed.
-func (d *CST) String() string {
+func (d *SyntaxDocument) String() string {
 	if d == nil {
 		return ""
 	}
@@ -399,12 +412,12 @@ func (d *CST) String() string {
 	return string(d.source)
 }
 
-// Render emits the complete lossless source.  An unmodified CST returns
-// exactly the bytes supplied to ParseCST.  The output limit is checked before a
+// Render emits the complete lossless source.  An unmodified SyntaxDocument returns
+// exactly the bytes supplied to ParseSyntaxBytes.  The output limit is checked before a
 // result is returned.
-func (d *CST) Render() ([]byte, error) {
+func (d *SyntaxDocument) Render() ([]byte, error) {
 	if d == nil {
-		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil CST"}
+		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil SyntaxDocument"}
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -417,7 +430,7 @@ func (d *CST) Render() ([]byte, error) {
 // RenderTo writes lossless output to w and reports a structured I/O failure.
 // The complete result is checked against the output limit before the first
 // write, so a limit failure cannot produce partial successful output.
-func (d *CST) RenderTo(w io.Writer) error {
+func (d *SyntaxDocument) RenderTo(w io.Writer) error {
 	if w == nil {
 		return &Error{Category: ErrorCategoryIOFailure, Message: "nil writer"}
 	}
@@ -437,17 +450,17 @@ func (d *CST) RenderTo(w io.Writer) error {
 
 // Tokens returns a copied snapshot of every token, including whitespace,
 // comments, newline units, and EOF.
-func (d *CST) Tokens() []CSTToken {
+func (d *SyntaxDocument) Tokens() []SyntaxToken {
 	if d == nil {
 		return nil
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return append([]CSTToken(nil), d.tokens...)
+	return append([]SyntaxToken(nil), d.tokens...)
 }
 
-// Root returns the CST root handle.
-func (d *CST) Root() *CSTNode {
+// Root returns the SyntaxDocument root handle.
+func (d *SyntaxDocument) Root() *SyntaxNode {
 	if d == nil {
 		return nil
 	}
@@ -456,15 +469,15 @@ func (d *CST) Root() *CSTNode {
 	return d.publicNodeLocked(d.state.rootNode)
 }
 
-// Nodes returns the top-level CST nodes in source order.  The returned slice
-// is independent; nodes themselves remain handles owned by the CST.
-func (d *CST) Nodes() []*CSTNode {
+// Nodes returns the top-level SyntaxDocument nodes in source order.  The returned slice
+// is independent; nodes themselves remain handles owned by the SyntaxDocument.
+func (d *SyntaxDocument) Nodes() []*SyntaxNode {
 	if d == nil {
 		return nil
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	result := make([]*CSTNode, 0, len(d.state.topLevel))
+	result := make([]*SyntaxNode, 0, len(d.state.topLevel))
 	for _, n := range d.state.topLevel {
 		result = append(result, d.publicNodeLocked(n))
 	}
@@ -473,7 +486,7 @@ func (d *CST) Nodes() []*CSTNode {
 
 // Node returns a node by its stable opaque ID.  It returns nil after the node
 // has been removed by an edit.
-func (d *CST) Node(id CSTNodeID) *CSTNode {
+func (d *SyntaxDocument) Node(id SyntaxNodeID) *SyntaxNode {
 	if d == nil || id == 0 {
 		return nil
 	}
@@ -482,29 +495,27 @@ func (d *CST) Node(id CSTNodeID) *CSTNode {
 	return d.publicNodeLocked(d.state.nodes[id])
 }
 
-func (d *CST) publicNodeLocked(n *nodeData) *CSTNode {
+func (d *SyntaxDocument) publicNodeLocked(n *nodeData) *SyntaxNode {
 	if n == nil {
 		return nil
 	}
-	return &CSTNode{ID: n.id, Kind: n.kind, Start: n.start, End: n.end,
+	return &SyntaxNode{ID: n.id, Kind: n.kind, Start: n.start, End: n.end,
 		Path: n.path, Key: n.key, Assertion: n.assertion, doc: d}
 }
 
-// Values returns a deep immutable snapshot of the current semantic values.
-// Returning a copy prevents callers from mutating the CST's
-// semantic state through the map-backed model.
-func (d *CST) Values() *Document {
+// Values returns a deep copy of the current semantic values. Changes to
+// the returned document leave the SyntaxDocument unchanged.
+func (d *SyntaxDocument) Values() *Config {
 	if d == nil {
 		return nil
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return cloneSemantic(d.semantic)
+	return cloneConfig(d.semantic)
 }
 
-// Value looks up a semantic value by a dotted or indexed path and returns a copy of the
-// value tree.  It is a convenience for callers that do not need a CST node.
-func (d *CST) Value(path string) (Value, bool) {
+// Value returns a copy of the semantic value at a dotted or indexed path.
+func (d *SyntaxDocument) Value(path string) (Value, bool) {
 	sem := d.Values()
 	if sem == nil {
 		return nil, false
@@ -518,7 +529,7 @@ func (d *CST) Value(path string) (Value, bool) {
 
 // Lookup resolves an assignment, section, or nested value node by dotted or indexed path.
 // Quoted key components containing dots should use LookupPath instead.
-func (d *CST) Lookup(path string) (*CSTNode, error) {
+func (d *SyntaxDocument) Lookup(path string) (*SyntaxNode, error) {
 	parts, ok := parsePublicPath(path)
 	if !ok {
 		return nil, &Error{Category: ErrorCategoryInvalidEditOperation,
@@ -528,9 +539,9 @@ func (d *CST) Lookup(path string) (*CSTNode, error) {
 }
 
 // LookupPath resolves a path supplied as decoded key components.
-func (d *CST) LookupPath(parts []string) (*CSTNode, error) {
+func (d *SyntaxDocument) LookupPath(parts []string) (*SyntaxNode, error) {
 	if d == nil {
-		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil CST"}
+		return nil, &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil SyntaxDocument"}
 	}
 	if len(parts) == 0 {
 		return d.Root(), nil
@@ -567,7 +578,7 @@ func (d *CST) LookupPath(parts []string) (*CSTNode, error) {
 
 // Node methods -------------------------------------------------------------
 
-func (n *CSTNode) current() *nodeData {
+func (n *SyntaxNode) current() *nodeData {
 	if n == nil || n.doc == nil {
 		return nil
 	}
@@ -578,7 +589,7 @@ func (n *CSTNode) current() *nodeData {
 
 // Text returns the exact source slice covered by the node.  It returns an
 // empty string for a removed or invalidated node.
-func (n *CSTNode) Text() string {
+func (n *SyntaxNode) Text() string {
 	if n == nil || n.doc == nil {
 		return ""
 	}
@@ -592,7 +603,7 @@ func (n *CSTNode) Text() string {
 }
 
 // Range returns the current half-open byte range of the node.
-func (n *CSTNode) Range() (start, end int, ok bool) {
+func (n *SyntaxNode) Range() (start, end int, ok bool) {
 	cur := n.current()
 	if cur == nil {
 		return 0, 0, false
@@ -601,7 +612,7 @@ func (n *CSTNode) Range() (start, end int, ok bool) {
 }
 
 // Value returns the semantic value represented by a value or assignment node.
-func (n *CSTNode) Value() (Value, bool) {
+func (n *SyntaxNode) Value() (Value, bool) {
 	if n == nil || n.doc == nil {
 		return nil, false
 	}
@@ -614,8 +625,8 @@ func (n *CSTNode) Value() (Value, bool) {
 	return cloneValue(cur.value), true
 }
 
-// Children returns the direct CST children in source order.
-func (n *CSTNode) Children() []*CSTNode {
+// Children returns the direct SyntaxDocument children in source order.
+func (n *SyntaxNode) Children() []*SyntaxNode {
 	if n == nil || n.doc == nil {
 		return nil
 	}
@@ -625,17 +636,15 @@ func (n *CSTNode) Children() []*CSTNode {
 	if cur == nil {
 		return nil
 	}
-	result := make([]*CSTNode, 0, len(cur.children))
+	result := make([]*SyntaxNode, 0, len(cur.children))
 	for _, child := range cur.children {
 		result = append(result, n.doc.publicNodeLocked(child))
 	}
 	return result
 }
 
-// Parent returns the nearest CST parent of the handle, or nil for the
-// CST root and removed nodes.  Parent lookup is derived from the owned
-// tree rather than exposing mutable node pointers.
-func (n *CSTNode) Parent() *CSTNode {
+// Parent returns the node's parent, or nil for the root and removed nodes.
+func (n *SyntaxNode) Parent() *SyntaxNode {
 	if n == nil || n.doc == nil {
 		return nil
 	}
@@ -660,7 +669,7 @@ func (n *CSTNode) Parent() *CSTNode {
 }
 
 // AssertionName returns the normalized assertion metadata for an assignment.
-func (n *CSTNode) AssertionName() (string, bool) {
+func (n *SyntaxNode) AssertionName() (string, bool) {
 	if n == nil || n.doc == nil {
 		return "", false
 	}
@@ -674,10 +683,10 @@ func (n *CSTNode) AssertionName() (string, bool) {
 }
 
 // IsRemoved reports whether a previously obtained handle no longer resolves.
-func (n *CSTNode) IsRemoved() bool { return n == nil || n.current() == nil }
+func (n *SyntaxNode) IsRemoved() bool { return n == nil || n.current() == nil }
 
 // IsValue reports whether this node represents a semantic value.
-func (n *CSTNode) IsValue() bool {
+func (n *SyntaxNode) IsValue() bool {
 	cur := n.current()
 	return cur != nil && cur.value != nil
 }
@@ -761,7 +770,13 @@ func resolveFileMode(path string, requested Mode) (Mode, error) {
 		}
 		return requested, nil
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
+	extension := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, filepath.Ext(path))
+	switch extension {
 	case ".conf":
 		return ModeConf, nil
 	case ".ini":
@@ -774,7 +789,13 @@ func resolveFileMode(path string, requested Mode) (Mode, error) {
 	}
 }
 
-func (d *CST) checkRetainedCommentLimit() error {
+func (d *SyntaxDocument) recordComment(start, end int) {
+	if d.lossless {
+		d.comments = append(d.comments, sourceRange{start: start, end: end})
+	}
+}
+
+func (d *SyntaxDocument) checkRetainedCommentLimit() error {
 	var total int64
 	for _, comment := range d.comments {
 		end := comment.end

@@ -1,16 +1,8 @@
-use crate::document::Document;
+use crate::config::Config;
 use crate::error::Result;
 
-pub(crate) fn parse(
-    source: &[u8],
-    options: &crate::limits::Options,
-    filename: Option<&str>,
-) -> Result<Document> {
-    crate::parser::parse_line(source, crate::Mode::ModeIni, options, filename)
-}
-
-pub fn parse_ini(source: &[u8]) -> Result<Document> {
-    crate::parser::parse(source, crate::Mode::ModeIni)
+pub fn parse_ini(source: &[u8]) -> Result<Config> {
+    crate::parser::parse_bytes(source, crate::Mode::ModeIni)
 }
 
 #[cfg(test)]
@@ -34,7 +26,7 @@ mod tests {
     fn canonical_encoding_quotes_values_that_need_protection() {
         let document = parse_ini(b"z = edge\nroot = \"#start\"\n").unwrap();
         assert_eq!(
-            document.canonical().unwrap(),
+            document.encode().unwrap(),
             b"root = \"#start\"\nz = edge\n"
         );
     }

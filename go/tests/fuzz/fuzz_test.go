@@ -7,7 +7,7 @@ import (
 	cfx "github.com/nathansandev/cfx/go"
 )
 
-// FuzzLexer exercises the lexer through the lossless CST API and checks that
+// FuzzLexer exercises the lexer through the lossless SyntaxDocument API and checks that
 // every retained token remains backed by a valid source range.
 func FuzzLexer(f *testing.F) {
 	f.Add([]byte("key = 1\n"))
@@ -18,12 +18,12 @@ func FuzzLexer(f *testing.F) {
 	f.Add([]byte("--- = 5\n---- = 5\n---abc = 5\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		doc, err := cfx.ParseCST(data, cfx.Options{Mode: cfx.ModeCfx})
+		doc, err := cfx.ParseSyntaxBytes(data, cfx.Options{Mode: cfx.ModeCfx})
 		if err != nil {
 			return
 		}
 		if doc == nil {
-			t.Fatal("successful parse returned a nil CST")
+			t.Fatal("successful parse returned a nil SyntaxDocument")
 		}
 		source := doc.Source()
 		tokens := doc.Tokens()
@@ -41,7 +41,7 @@ func FuzzLexer(f *testing.F) {
 				t.Fatalf("token %d has invalid position %d:%d", i, token.Line, token.Column)
 			}
 		}
-		if tokens[len(tokens)-1].Kind != cfx.CSTTokenEOF {
+		if tokens[len(tokens)-1].Kind != cfx.SyntaxTokenEOF {
 			t.Fatal("token stream did not end with EOF")
 		}
 	})
@@ -58,7 +58,7 @@ func FuzzParser(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		for _, mode := range []cfx.Mode{cfx.ModeConf, cfx.ModeIni, cfx.ModeCfx} {
-			doc, err := cfx.ParseCST(data, cfx.Options{Mode: mode})
+			doc, err := cfx.ParseSyntaxBytes(data, cfx.Options{Mode: mode})
 			if err != nil {
 				continue
 			}
@@ -76,9 +76,9 @@ func FuzzParser(f *testing.F) {
 	})
 }
 
-// FuzzMarshalRoundTrip checks the semantic invariant that canonical CFX output
+// FuzzEncodeRoundTrip checks the semantic invariant that canonical CFX output
 // can be parsed back to the same value and assertion projection.
-func FuzzMarshalRoundTrip(f *testing.F) {
+func FuzzEncodeRoundTrip(f *testing.F) {
 	f.Add([]byte("name = \"demo\"\n"))
 	f.Add([]byte("[server]\nport = 8080\nitems = [1, 2, true]\n"))
 	f.Add([]byte("value: INT = 1\n"))
@@ -86,20 +86,20 @@ func FuzzMarshalRoundTrip(f *testing.F) {
 	f.Add([]byte("[[products]]\nname: STRING = \"Hammer\"\n---\nname = \"Nail\"\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		doc, err := cfx.ParseCST(data, cfx.Options{Mode: cfx.ModeCfx})
+		doc, err := cfx.ParseSyntaxBytes(data, cfx.Options{Mode: cfx.ModeCfx})
 		if err != nil {
 			return
 		}
 		want := doc.Values()
-		out, err := cfx.Marshal(want, cfx.Options{Mode: cfx.ModeCfx})
+		out, err := cfx.Encode(want, cfx.Options{Mode: cfx.ModeCfx})
 		if err != nil {
-			t.Fatalf("Marshal of parsed values failed: %v", err)
+			t.Fatalf("Encode of parsed values failed: %v", err)
 		}
-		roundTrip, err := cfx.ParseCST(out, cfx.Options{Mode: cfx.ModeCfx})
+		roundTrip, err := cfx.ParseSyntaxBytes(out, cfx.Options{Mode: cfx.ModeCfx})
 		if err != nil {
 			t.Fatalf("canonical output did not parse: %v", err)
 		}
-		if !cfx.DocumentEqual(want, roundTrip.Values()) {
+		if !cfx.ConfigEqual(want, roundTrip.Values()) {
 			t.Fatal("canonical round-trip changed the semantic projection")
 		}
 	})
@@ -119,7 +119,7 @@ func FuzzDecoder(f *testing.F) {
 			"length": cfx.Int{I: int64(len(data))},
 			"values": cfx.Array{V: []cfx.Value{cfx.Bool{B: len(data)%2 == 0}, cfx.Null{}}},
 		}
-		if doc, err := cfx.ParseCST(data, cfx.Options{Mode: cfx.ModeCfx}); err == nil {
+		if doc, err := cfx.ParseSyntaxBytes(data, cfx.Options{Mode: cfx.ModeCfx}); err == nil {
 			table = doc.Values().Root
 		}
 

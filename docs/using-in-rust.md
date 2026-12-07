@@ -1,46 +1,92 @@
 # Using CFX from Rust
 
-The Rust implementation is the `cfx` crate under `rust/`. In a separate Cargo consumer project,
-declare it as a local path dependency. For a consumer directory beside the CFX checkout, add this
-to `Cargo.toml`:
+## Add CFX to your project
+
+Add this entry to the `[dependencies]` section of your project's `Cargo.toml`.
 
 ```toml
-[package]
-name = "my-app"
-version = "0.1.0"
-edition = "2021"
-
 [dependencies]
-cfx = { path = "../cfx/rust" }
+cfx = { git = "https://github.com/nathansandev/cfx.git" }
 ```
 
-The dependency path is relative to the consumer project's manifest. Use crate-root imports with
-`use cfx::{...};`, as the public API is re-exported from `lib.rs`. In `src/main.rs`:
+Cargo fetches the repository and finds the `cfx` crate under `rust/`. To pin a
+release, add `tag` with the release tag. To pin a commit, add `rev` with its
+hash.
+
+If you're working with a local copy of CFX, use
+`cfx = { path = "/path/to/cfx/rust" }` instead. The path must point to the
+directory that contains the CFX crate's `Cargo.toml`.
+
+## Read a configuration file
+
+Given a `settings.cfx` file with this content:
+
+```cfx
+port = 8080
+```
+
+Call `parse_file` to load a `Config` and `lookup_typed` to read the setting.
+With this file, `load_port("settings.cfx")` returns `Ok(8080)`.
 
 ```rust
-use cfx::{parse, ModeCfx, VERSION};
+use std::path::Path;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("CFX {VERSION}");
-    let document = parse(b"port = 8080\n", ModeCfx)?;
-    let port: i64 = document.lookup_typed("port")?;
-    println!("{port}");
-    Ok(())
+use cfx::{parse_file, ModeAuto, Options};
+
+fn load_port(path: impl AsRef<Path>) -> Result<i64, Box<dyn std::error::Error>> {
+    let options = Options {
+        mode: ModeAuto,
+        ..Default::default()
+    };
+    let config = parse_file(path, &options)?;
+    Ok(config.lookup_typed("port")?)
 }
 ```
 
-Run `cargo run` in the consumer project; it prints the CFX version followed by `8080`. The maintained
-separate-project fixture is in [`rust/examples/`](../rust/examples/).
+## Choose a file format
 
-Memory parsing requires a concrete mode. `parse_file` can use `ModeAuto` to select a format from a
-`.conf`, `.ini`, or `.cfx` extension. `encode_document` emits canonical text, and `parse_syntax`
-provides a lossless syntax document for source-preserving edits.
+`ModeAuto` uses the file extension to select CFX, INI, or CONF. If you already
+have the bytes in memory, use `parse_bytes` with `ModeCfx`, `ModeIni`, or
+`ModeConf`. Read INI and CONF assignment values as strings. Use
+`encode(&config)` to produce canonical output. Use `parse_syntax_bytes` or
+`parse_syntax_file` to retain source text and formatting in a `SyntaxDocument`.
 
-Cargo requires a literal version in each manifest. The source crate manifest therefore uses the
-neutral local-checkout value `0.0.0`; `rust/build.rs` invokes the shared resolver and generates an
-ignored `src/version_generated.rs` beside the committed fallback. Cargo package metadata is
-materialized in a temporary staging copy by `tools/rust-package-metadata.sh`, without editing the
-source manifest. Source archives without Git metadata or a stamp build with the committed fallback.
-The approved CONF and INI specifications define closed syntax and semantics, and their release
-labels follow that repository tag. The numeric C ABI token `0.1` is used only for binary
-compatibility negotiation, not as a separate release version.
+## Change a value and keep the comments
+
+This example updates `service.port` while keeping the original spacing and
+comment.
+
+```cfx
+[service]
+port  = 8080 # HTTP listener
+```
+
+```rust
+use std::path::Path;
+
+use cfx::{parse_syntax_file, ModeCfx, Options, OwnedValue};
+
+fn render_service_port(
+    path: impl AsRef<Path>,
+    port: i64,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let options = Options {
+        mode: ModeCfx,
+        ..Default::default()
+    };
+    let mut syntax = parse_syntax_file(path, &options)?;
+    syntax.replace_scalar("service.port", OwnedValue::integer(port))?;
+    Ok(syntax.render()?)
+}
+```
+
+Calling `render_service_port("settings.cfx", 9000)` returns the updated text.
+
+```cfx
+[service]
+port  = 9000 # HTTP listener
+```
+
+To save the edit, write the bytes returned by `render` to your file.
+
+See the [standalone consumer example](../rust/examples/) for a complete project.

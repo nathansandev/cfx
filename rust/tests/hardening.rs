@@ -21,7 +21,7 @@ fn shared_fuzz_seeds_are_consumed_in_place_by_lexer_parser_and_encoder() {
         let parsed = no_panic(|| parse_with_options(&source, &options));
         if let Ok(document) = parsed {
             let _ = no_panic(|| document.render());
-            let _ = no_panic(|| document.canonical());
+            let _ = no_panic(|| document.encode());
         }
         options.max_output_bytes = 1;
         if let Ok(document) = no_panic(|| parse_with_options(&source, &options)) {
@@ -43,7 +43,7 @@ fn malformed_bytes_return_errors_without_panicking() {
     for source in malformed {
         for mode in [Mode::ModeConf, Mode::ModeIni, Mode::ModeCfx] {
             let _ = no_panic(|| lex(&source, mode));
-            let _ = no_panic(|| cfx::parse(&source, mode));
+            let _ = no_panic(|| cfx::parse_bytes(&source, mode));
         }
     }
 }
@@ -75,7 +75,7 @@ fn nesting_limits_stop_recursive_values_before_publication() {
 #[test]
 fn canonical_cfx_encoding_retains_type_assertions() {
     let document = cfx::parse_cfx(b"value: INT = 1\n").unwrap();
-    assert_eq!(document.canonical().unwrap(), b"value:int = 1\n");
+    assert_eq!(document.encode().unwrap(), b"value:int = 1\n");
 }
 
 #[test]
@@ -92,13 +92,13 @@ fn canonical_array_limits_apply_per_array_including_inline_values() {
         "[[values]]\na = 1\n---\na = 2\n",
     ] {
         let document = cfx::parse_cfx(source.as_bytes()).unwrap();
-        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        let error = cfx::encode_with_options(&document, &options).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ResourceLimit);
         assert!(error.message.contains("array-elements"));
     }
 
     let document = cfx::parse_cfx(b"a = [[1]]\nb = [2]\nempty = []\n").unwrap();
-    let output = cfx::encode_document_with_options(&document, &options).unwrap();
+    let output = cfx::encode_with_options(&document, &options).unwrap();
     assert!(parse_with_options(&output, &options).is_ok());
 }
 
@@ -115,12 +115,12 @@ fn canonical_nesting_charges_empty_containers_at_their_opening_depth() {
         "[[empty]]\n",
     ] {
         let document = cfx::parse_cfx(source.as_bytes()).unwrap();
-        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        let error = cfx::encode_with_options(&document, &options).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ResourceLimit);
         assert!(error.message.contains("nesting-depth"));
 
         options.max_nesting_depth = 2;
-        let output = cfx::encode_document_with_options(&document, &options).unwrap();
+        let output = cfx::encode_with_options(&document, &options).unwrap();
         assert!(parse_with_options(&output, &options).is_ok());
         options.max_nesting_depth = 1;
     }
@@ -134,16 +134,16 @@ fn canonical_output_limit_counts_utf8_escapes_and_layout_bytes() {
         (Mode::ModeCfx, "name = \"é\\t\"\n\n[[empty]]\n\n---\n"),
     ];
     for (mode, source) in cases {
-        let document = cfx::parse(source.as_bytes(), mode).unwrap();
+        let document = cfx::parse_bytes(source.as_bytes(), mode).unwrap();
         let mut options = Options {
             mode,
             max_output_bytes: source.len() as i64,
             ..Options::default()
         };
-        let output = cfx::encode_document_with_options(&document, &options).unwrap();
+        let output = cfx::encode_with_options(&document, &options).unwrap();
         assert_eq!(output, source.as_bytes());
         options.max_output_bytes -= 1;
-        let error = cfx::encode_document_with_options(&document, &options).unwrap_err();
+        let error = cfx::encode_with_options(&document, &options).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ResourceLimit);
         assert!(error.message.contains("output-bytes"));
     }
@@ -218,7 +218,9 @@ fn comments_reject_raw_controls_at_their_source_positions() {
 
 #[test]
 fn failed_edits_leave_source_semantics_and_revision_unchanged() {
-    let mut document = cfx::parse_cfx(b"value = 1\n").unwrap();
+    let mut document = cfx::parse_syntax_bytes(b"value = 1\n", Mode::ModeCfx)
+        .unwrap()
+        .copy_values();
     let source = document.render().unwrap();
     let semantic = document.clone();
     let revision = document.revision();

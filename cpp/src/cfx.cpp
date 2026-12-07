@@ -7,10 +7,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <new>
 #include <optional>
 #include <sstream>
@@ -260,6 +260,7 @@ std::string trim_hspace(std::string_view source) {
 
 struct declaration {
   std::size_t offset{};
+  std::size_t statement_start{};
   std::size_t line_start{};
   std::size_t line_end{};
   std::size_t value_start{};
@@ -283,7 +284,7 @@ struct parse_state {
   mode language;
   std::string_view source;
   limits resource_limits{};
-  document output;
+  config output;
   std::map<std::string, declaration> declarations;
   std::map<std::string, bool> open_tables;
   std::map<std::string, bool> open_arrays;
@@ -339,7 +340,8 @@ struct parse_state {
   }
 
   result<void> account_comment(std::size_t bytes, std::size_t offset) {
-    if (comment_bytes + static_cast<std::int64_t>(bytes) > resource_limits.retained_comment_bytes) {
+    if (syntax == nullptr) return {};
+    if (bytes > static_cast<std::uint64_t>(resource_limits.retained_comment_bytes - comment_bytes)) {
       return positioned_void(error_category::resource_limit, source, offset,
                              "retained comments exceed limit");
     }
@@ -641,6 +643,7 @@ struct parse_state {
     (*entries)[leaf] = std::move(item);
     declaration record;
     record.offset = offset;
+    record.statement_start = offset;
     record.line_start = line_start;
     record.line_end = line_end;
     record.value_start = value_start;
@@ -1129,6 +1132,7 @@ class cfx_parser {
     state_.open_tables[path_key(selected)] = true;
     declaration record;
     record.offset = path_offset(0, start + 1);
+    record.statement_start = start;
     record.line_start = line_start(start);
     record.line_end = line_end.value();
     record.path = selected;
@@ -1239,6 +1243,7 @@ class cfx_parser {
 
     declaration header;
     header.offset = path_offset(0, start + 2);
+    header.statement_start = start;
     header.line_start = line_start(start);
     header.line_end = line_end.value();
     header.path = base;
@@ -1288,6 +1293,7 @@ class cfx_parser {
     if (!line_end) return line_end.error_value();
     declaration record;
     record.offset = start;
+    record.statement_start = start;
     record.line_start = line_start(start);
     record.line_end = line_end.value();
     record.path = entry_path;
@@ -1698,13 +1704,7 @@ struct line_parser {
     const bool full_comment = source[first] == '#' ||
                               (state.language == mode::ini && source[first] == ';');
     if (full_comment) {
-      auto counted = state.account_comment(line.content_end - first, first);
-      if (!counted) return counted;
-      if (line.end > line.content_end) {
-        counted = state.account_comment(line.end - line.content_end, line.content_end);
-      }
-      if (!counted) return counted;
-      return {};
+      return state.account_comment(line.end - first, first);
     }
     if (source[first] == '[') return parse_section(line, first);
     return parse_assignment(line, first);
@@ -1738,6 +1738,10 @@ struct line_parser {
       return positioned_void(error_category::unexpected_token, source, pos,
                              "unexpected section content");
     }
+    if (pos < line.content_end) {
+      auto counted = state.account_comment(line.end - pos, pos);
+      if (!counted) return counted;
+    }
     const std::vector<std::string> path{key};
     result<void> status;
     auto* table = state.mutable_table_at(path, key_start, true, status);
@@ -1746,6 +1750,7 @@ struct line_parser {
     state.open_tables[path_key(path)] = true;
     declaration record;
     record.offset = key_start;
+    record.statement_start = first;
     record.line_start = line.start;
     record.line_end = line.end;
     record.path = path;
@@ -1811,6 +1816,10 @@ struct line_parser {
       if (!value_counted) return value_counted;
       auto string_counted = state.account_string(text, value_start);
       if (!string_counted) return string_counted;
+      if (comment < line.content_end) {
+        auto counted = state.account_comment(line.end - comment, comment);
+        if (!counted) return counted;
+      }
       auto installed = state.install(append_path(section, key), value(std::move(text)), first,
                                      line.start, line.end, value_start, value_end);
       if (!installed) return installed;
@@ -1830,6 +1839,7 @@ struct line_parser {
         return positioned_void(error_category::invalid_string, source, after,
                                "content follows quoted value");
       }
+      comment = after;
     } else {
       comment = line.content_end;
       for (std::size_t i = value_base; i < line.content_end; ++i) {
@@ -1858,6 +1868,10 @@ struct line_parser {
     if (!value_counted) return value_counted;
     auto string_counted = state.account_string(text, value_start);
     if (!string_counted) return string_counted;
+    if (comment < line.content_end) {
+      auto counted = state.account_comment(line.end - comment, comment);
+      if (!counted) return counted;
+    }
     auto installed = state.install(append_path(section, key), value(std::move(text)), first,
                                    line.start, line.end, value_start, value_end);
     if (!installed) return installed;
@@ -2162,17 +2176,17 @@ result<float> value_view::as_float() const {
                         "value cannot be converted to a finite exact float");
 }
 
-// document ------------------------------------------------------------------
+// config ------------------------------------------------------------------
 
-document::document() : root_(value::table({})) {}
-document::document(value root) : root_(std::move(root)) {}
-value_view document::lookup(std::string_view dotted) const noexcept {
+config::config() : root_(value::table({})) {}
+config::config(value root) : root_(std::move(root)) {}
+value_view config::lookup(std::string_view dotted) const noexcept {
   if (dotted.empty()) return value_view(&root_);
   const auto path = split_path(dotted);
   if (path.empty()) return {};
   return lookup(path);
 }
-value_view document::lookup(const std::vector<std::string>& path) const noexcept {
+value_view config::lookup(const std::vector<std::string>& path) const noexcept {
   const value* current = &root_;
   for (const auto& component : path) {
     std::size_t index{};
@@ -2191,7 +2205,7 @@ value_view document::lookup(const std::vector<std::string>& path) const noexcept
   }
   return value_view(current);
 }
-std::string_view document::assertion(std::string_view dotted) const noexcept {
+std::string_view config::assertion(std::string_view dotted) const noexcept {
   for (const auto& entry : assertions_) {
     if (entry.first.size() == dotted.size() &&
         entry.first.compare(0, entry.first.size(), dotted.data(), dotted.size()) == 0) {
@@ -2200,11 +2214,11 @@ std::string_view document::assertion(std::string_view dotted) const noexcept {
   }
   return {};
 }
-void document::set_assertion(std::string path, std::string name) {
+void config::set_assertion(std::string path, std::string name) {
   assertions_[std::move(path)] = std::move(name);
 }
-bool document::equal(const document& other) const noexcept { return document_equal(*this, other); }
-bool document::is_open_table(std::string_view key) const noexcept {
+bool config::equal(const config& other) const noexcept { return config_equal(*this, other); }
+bool config::is_open_table(std::string_view key) const noexcept {
   for (const auto& entry : open_tables_) {
     if (entry.first.size() == key.size() &&
         entry.first.compare(0, entry.first.size(), key.data(), key.size()) == 0) {
@@ -2213,8 +2227,8 @@ bool document::is_open_table(std::string_view key) const noexcept {
   }
   return false;
 }
-void document::mark_open_table(std::string key) { open_tables_[std::move(key)] = true; }
-bool document_equal(const document& left, const document& right) noexcept {
+void config::mark_open_table(std::string key) { open_tables_[std::move(key)] = true; }
+bool config_equal(const config& left, const config& right) noexcept {
   return value_equal(left.root_, right.root_) && left.assertions_ == right.assertions_;
 }
 
@@ -2257,11 +2271,19 @@ const char* mode_name(mode selected) noexcept {
 mode mode_from_extension(std::string_view filename) noexcept {
   const auto dot = filename.find_last_of('.');
   if (dot == std::string_view::npos) return mode::auto_detect;
-  std::string extension(filename.substr(dot));
-  extension = lower_ascii(std::move(extension));
-  if (extension == ".conf") return mode::conf;
-  if (extension == ".ini") return mode::ini;
-  if (extension == ".cfx") return mode::cfx;
+  const auto extension = filename.substr(dot);
+  const auto matches = [extension](std::string_view expected) {
+    return std::equal(extension.begin(), extension.end(), expected.begin(), expected.end(),
+                      [](char candidate, char lower) {
+                        if (candidate >= 'A' && candidate <= 'Z') {
+                          candidate = static_cast<char>(candidate - 'A' + 'a');
+                        }
+                        return candidate == lower;
+                      });
+  };
+  if (matches(".conf")) return mode::conf;
+  if (matches(".ini")) return mode::ini;
+  if (matches(".cfx")) return mode::cfx;
   return mode::auto_detect;
 }
 
@@ -2271,10 +2293,12 @@ struct syntax_document::implementation {
   struct node {
     std::uint64_t id{};
     syntax_node_kind kind{syntax_node_kind::document};
+    std::size_t statement_start{};
     std::size_t start{};
     std::size_t end{};
     std::string path;
     std::string key;
+    std::vector<std::string> components;
     std::size_t value_start{};
     std::size_t value_end{};
     std::size_t key_end{};
@@ -2289,7 +2313,7 @@ struct syntax_document::implementation {
   mode language{mode::auto_detect};
   options opts{};
   std::string source;
-  document semantic;
+  config semantic;
   std::vector<node> nodes;
   std::uint64_t next_id{1};
   std::uint64_t revision{};
@@ -2304,10 +2328,12 @@ void parse_state::add_syntax_record(const declaration& record) {
              : record.array_separator ? syntax_node_kind::array_separator
              : record.section         ? syntax_node_kind::section
                                       : syntax_node_kind::assignment;
+  node.statement_start = record.statement_start;
   node.start = record.line_start;
   node.end = record.line_end;
   node.path = dotted_path(record.array_section ? record.array_base : record.path);
   node.key = record.array_separator || record.path.empty() ? std::string{} : record.path.back();
+  node.components = record.path;
   node.value_start = record.value_start;
   node.value_end = record.value_end;
   node.key_end = record.key_end;
@@ -2322,38 +2348,39 @@ void parse_state::add_syntax_record(const declaration& record) {
 
 namespace {
 
-result<syntax_document::implementation*> parse_impl(std::string_view source, const options& opts,
-                                                      std::string filename) {
+result<config> parse_config(std::string_view source, const options& opts,
+                            syntax_document::implementation* syntax = nullptr) {
   if (opts.language == mode::auto_detect) {
-    return failure<syntax_document::implementation*>(error_category::invalid_mode,
-                                                      "memory parsing requires a concrete mode");
+    return failure<config>(error_category::invalid_mode, "memory parsing requires a concrete mode");
   }
   if (opts.language != mode::conf && opts.language != mode::ini && opts.language != mode::cfx) {
-    return failure<syntax_document::implementation*>(error_category::invalid_mode,
-                                                      "unknown language mode");
+    return failure<config>(error_category::invalid_mode, "unknown language mode");
   }
   auto effective = normalize(opts);
   if (!effective) return effective.error_value();
   auto valid = validate_source(source, effective.value());
   if (!valid) return valid.error_value();
-  auto* implementation = new syntax_document::implementation;
+  parse_state state{opts.language, source, effective.value()};
+  state.syntax = syntax;
+  auto parsed = opts.language == mode::cfx ? cfx_parser(state).run()
+                                          : line_parser{state, {}}.run();
+  if (!parsed) return parsed.error_value();
+  for (const auto& [key, open] : state.open_tables) {
+    if (open) state.output.mark_open_table(key);
+  }
+  return std::move(state.output);
+}
+
+result<std::unique_ptr<syntax_document::implementation>> parse_impl(
+    std::string_view source, const options& opts, std::string_view filename) {
+  auto implementation = std::make_unique<syntax_document::implementation>();
+  auto semantic = parse_config(source, opts, implementation.get());
+  if (!semantic) return semantic.error_value();
   implementation->language = opts.language;
   implementation->opts = opts;
   implementation->source.assign(source);
-  implementation->filename = std::move(filename);
-  parse_state state{opts.language, implementation->source, effective.value()};
-  state.syntax = implementation;
-  result<void> parsed;
-  if (opts.language == mode::cfx) parsed = cfx_parser(state).run();
-  else parsed = line_parser{state, {}}.run();
-  if (!parsed) {
-    delete implementation;
-    return parsed.error_value();
-  }
-  implementation->semantic = std::move(state.output);
-  for (const auto& [key, open] : state.open_tables) {
-    if (open) implementation->semantic.mark_open_table(key);
-  }
+  implementation->filename.assign(filename);
+  implementation->semantic = std::move(semantic).value();
   return implementation;
 }
 
@@ -2495,7 +2522,7 @@ std::string format_cfx_key(std::string_view key) {
 
 class encoder {
  public:
-  encoder(const document& source, const options& opts, limits resource_limits)
+  encoder(const config& source, const options& opts, limits resource_limits)
       : document_(source), opts_(opts), limits_(resource_limits) {}
   result<std::string> run() {
     if (opts_.language == mode::conf) return encode_line(false);
@@ -2508,7 +2535,7 @@ class encoder {
   }
 
  private:
-  const document& document_;
+  const config& document_;
   const options& opts_;
   limits limits_;
   std::string output_;
@@ -2886,7 +2913,7 @@ result<std::string> format_edit_value(mode language, const value& item) {
     return format_ini_scalar(*item.string_value());
   }
   options opts; opts.language = mode::cfx;
-  document wrapper(value::table({{"x", item}}));
+  config wrapper(value::table({{"x", item}}));
   auto encoded = encoder(wrapper, opts, limits{default_max_input_bytes, default_max_nesting_depth,
                                                 default_max_total_values, default_max_table_entries,
                                                 default_max_array_elements, default_max_string_bytes,
@@ -2896,69 +2923,92 @@ result<std::string> format_edit_value(mode language, const value& item) {
   return encoded.value();
 }
 
-result<std::string> read_file_bounded(std::string_view filename, const limits& lim) {
-  std::error_code status;
-  const auto size = std::filesystem::file_size(std::filesystem::path(std::string(filename)), status);
-  if (!status && size > static_cast<std::uintmax_t>(lim.input_bytes)) {
-    return failure<std::string>(error_category::resource_limit, "input exceeds configured limit");
-  }
+result<std::string> read_file_bounded(std::string_view filename, std::uint64_t max_bytes) {
   std::ifstream file(std::string(filename), std::ios::binary);
   if (!file) return failure<std::string>(error_category::io_failure, "unable to open file");
   std::string contents;
-  if (!status) contents.reserve(static_cast<std::size_t>(size));
-  contents.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-  if (!file.good() && !file.eof()) return failure<std::string>(error_category::io_failure, "unable to read file");
-  if (static_cast<std::int64_t>(contents.size()) > lim.input_bytes) {
-    return failure<std::string>(error_category::resource_limit, "input exceeds configured limit");
+  char buffer[8192];
+  while (contents.size() < max_bytes) {
+    const auto count = std::min<std::uint64_t>(max_bytes - contents.size(), sizeof(buffer));
+    file.read(buffer, static_cast<std::streamsize>(count));
+    if (file.bad() || (file.fail() && !file.eof())) {
+      return failure<std::string>(error_category::io_failure, "unable to read file");
+    }
+    contents.append(buffer, static_cast<std::size_t>(file.gcount()));
+    if (file.eof()) return contents;
   }
-  return contents;
+  const auto excluded = file.peek();
+  if (file.bad() || (file.fail() && !file.eof())) {
+    return failure<std::string>(error_category::io_failure, "unable to read file");
+  }
+  if (excluded == std::char_traits<char>::eof()) return contents;
+  auto where = make_position(contents, contents.size());
+  // A BOM can straddle a very small input limit. Probe only a matching prefix.
+  constexpr std::string_view bom = "\xef\xbb\xbf";
+  if (contents.size() < bom.size() && bom.starts_with(contents)) {
+    std::size_t matched = contents.size();
+    while (matched < bom.size() &&
+           file.get() == std::char_traits<char>::to_int_type(bom[matched])) {
+      ++matched;
+    }
+    if (matched == bom.size()) where.column = 1;
+  }
+  return failure<std::string>(error_category::resource_limit, "input exceeds configured limit", where);
+}
+
+result<options> select_file_mode(std::string_view filename, options opts) {
+  if (opts.language == mode::auto_detect) {
+    opts.language = mode_from_extension(filename);
+    if (opts.language == mode::auto_detect) {
+      return failure<options>(error_category::invalid_mode, "unknown file extension");
+    }
+  }
+  if (opts.language != mode::conf && opts.language != mode::ini && opts.language != mode::cfx) {
+    return failure<options>(error_category::invalid_mode, "unknown language mode");
+  }
+  return opts;
+}
+
+error with_filename(error diagnostic, std::string_view filename) {
+  diagnostic.filename.assign(filename);
+  return diagnostic;
 }
 
 }  // namespace
 
 // parser public entry points ------------------------------------------------
 
-result<document> parse_document(std::string_view source, const options& opts) {
+result<config> parse_text(std::string_view source, const options& opts) {
   try {
-    auto parsed = parse_impl(source, opts, {});
-    if (!parsed) return parsed.error_value();
-    document result = parsed.value()->semantic;
-    delete parsed.value();
-    return result;
+    return parse_config(source, opts);
   } catch (const std::bad_alloc&) {
-    return failure<document>(error_category::resource_limit, "allocation failed");
+    return failure<config>(error_category::resource_limit, "allocation failed");
   } catch (...) {
-    return failure<document>(error_category::unexpected_token, "parser failed");
+    return failure<config>(error_category::unexpected_token, "parser failed");
   }
 }
 
-result<document> parse_file(std::string_view filename, const options& opts) {
-  try {
-  if (opts.language != mode::auto_detect && opts.language != mode::conf &&
-      opts.language != mode::ini && opts.language != mode::cfx) {
-    return failure<document>(error_category::invalid_mode, "unknown language mode");
-  }
-  const mode selected = opts.language == mode::auto_detect ? mode_from_extension(filename) : opts.language;
-  if (selected == mode::auto_detect) return failure<document>(error_category::invalid_mode, "unknown file extension");
-  options concrete = opts; concrete.language = selected;
-  auto normalized = normalize(concrete);
-  if (!normalized) return normalized.error_value();
-  (void)normalized;
-  auto contents = read_file_bounded(filename, normalized.value());
-  if (!contents) return contents.error_value();
-  return parse_document(contents.value(), concrete);
-  } catch (const std::bad_alloc&) {
-    return failure<document>(error_category::resource_limit, "allocation failed");
-  } catch (...) {
-    return failure<document>(error_category::io_failure, "file input failed");
-  }
+result<config> parse_file(std::string_view filename, const options& opts) try {
+  auto concrete = select_file_mode(filename, opts);
+  if (!concrete) return with_filename(concrete.error_value(), filename);
+  auto normalized = normalize(concrete.value());
+  if (!normalized) return with_filename(normalized.error_value(), filename);
+  auto contents = read_file_bounded(filename, normalized.value().input_bytes);
+  if (!contents) return with_filename(contents.error_value(), filename);
+  auto parsed = parse_config(contents.value(), concrete.value());
+  if (!parsed) return with_filename(parsed.error_value(), filename);
+  return parsed;
+} catch (const std::bad_alloc&) {
+  return failure<config>(error_category::resource_limit, "allocation failed");
+} catch (...) {
+  return error{error_category::io_failure, {}, {}, std::string(filename), "file input failed"};
 }
 
-result<syntax_document> parse_syntax(std::string_view source, const options& opts) {
+result<syntax_document> parse_syntax_text(std::string_view source, const options& opts) {
   try {
     auto parsed = parse_impl(source, opts, {});
     if (!parsed) return parsed.error_value();
-    return syntax_document(parsed.value());
+    return syntax_document(parsed.value().release());
   } catch (const std::bad_alloc&) {
     return failure<syntax_document>(error_category::resource_limit, "allocation failed");
   } catch (...) {
@@ -2966,31 +3016,25 @@ result<syntax_document> parse_syntax(std::string_view source, const options& opt
   }
 }
 
-result<syntax_document> parse_syntax_file(std::string_view filename, const options& opts) {
-  try {
-  if (opts.language != mode::auto_detect && opts.language != mode::conf &&
-      opts.language != mode::ini && opts.language != mode::cfx) {
-    return failure<syntax_document>(error_category::invalid_mode, "unknown language mode");
-  }
-  const mode selected = opts.language == mode::auto_detect ? mode_from_extension(filename) : opts.language;
-  if (selected == mode::auto_detect) return failure<syntax_document>(error_category::invalid_mode, "unknown file extension");
-  options concrete = opts; concrete.language = selected;
-  auto normalized = normalize(concrete);
-  if (!normalized) return normalized.error_value();
-  (void)normalized;
-  auto contents = read_file_bounded(filename, normalized.value());
-  if (!contents) return contents.error_value();
-  return parse_syntax(contents.value(), concrete);
-  } catch (const std::bad_alloc&) {
-    return failure<syntax_document>(error_category::resource_limit, "allocation failed");
-  } catch (...) {
-    return failure<syntax_document>(error_category::io_failure, "file input failed");
-  }
+result<syntax_document> parse_syntax_file(std::string_view filename, const options& opts) try {
+  auto concrete = select_file_mode(filename, opts);
+  if (!concrete) return with_filename(concrete.error_value(), filename);
+  auto normalized = normalize(concrete.value());
+  if (!normalized) return with_filename(normalized.error_value(), filename);
+  auto contents = read_file_bounded(filename, normalized.value().input_bytes);
+  if (!contents) return with_filename(contents.error_value(), filename);
+  auto parsed = parse_impl(contents.value(), concrete.value(), filename);
+  if (!parsed) return with_filename(parsed.error_value(), filename);
+  return syntax_document(parsed.value().release());
+} catch (const std::bad_alloc&) {
+  return failure<syntax_document>(error_category::resource_limit, "allocation failed");
+} catch (...) {
+  return error{error_category::io_failure, {}, {}, std::string(filename), "file input failed"};
 }
 
 // encoder public entry points ----------------------------------------------
 
-result<std::string> encode(const document& source, const options& opts) {
+result<std::string> encode(const config& source, const options& opts) {
   try {
     if (opts.language == mode::auto_detect) return failure<std::string>(error_category::invalid_mode, "encoding requires a concrete mode");
     auto effective = normalize(opts);
@@ -3003,30 +3047,27 @@ result<std::string> encode(const document& source, const options& opts) {
   }
 }
 
-result<void> encode_file(const document& source, std::string_view filename, const options& opts) {
-  try {
-  if (opts.language != mode::auto_detect && opts.language != mode::conf &&
-      opts.language != mode::ini && opts.language != mode::cfx) {
-    return failure_void(error_category::invalid_mode, "unknown language mode");
-  }
-  options concrete = opts;
-  if (concrete.language == mode::auto_detect) concrete.language = mode_from_extension(filename);
-  if (concrete.language == mode::auto_detect) return failure_void(error_category::invalid_mode, "unknown file extension");
-  auto normalized = normalize(concrete);
-  if (!normalized) return normalized.error_value();
-  (void)normalized;
-  auto encoded = encode(source, concrete);
-  if (!encoded) return encoded.error_value();
+result<void> encode_file(const config& source, std::string_view filename, const options& opts) try {
+  auto concrete = select_file_mode(filename, opts);
+  if (!concrete) return with_filename(concrete.error_value(), filename);
+  auto encoded = encode(source, concrete.value());
+  if (!encoded) return with_filename(encoded.error_value(), filename);
   std::ofstream file(std::string(filename), std::ios::binary | std::ios::trunc);
-  if (!file) return failure_void(error_category::io_failure, "unable to open output file");
-  file.write(encoded.value().data(), static_cast<std::streamsize>(encoded.value().size()));
-  if (!file) return failure_void(error_category::io_failure, "unable to write output file");
-  return {};
-  } catch (const std::bad_alloc&) {
-    return failure_void(error_category::resource_limit, "allocation failed");
-  } catch (...) {
-    return failure_void(error_category::io_failure, "file output failed");
+  if (!file) {
+    return error{error_category::io_failure, {}, {}, std::string(filename),
+                 "unable to open output file"};
   }
+  file.write(encoded.value().data(), static_cast<std::streamsize>(encoded.value().size()));
+  file.close();
+  if (!file) {
+    return error{error_category::io_failure, {}, {}, std::string(filename),
+                 "unable to write output file"};
+  }
+  return {};
+} catch (const std::bad_alloc&) {
+  return failure_void(error_category::resource_limit, "allocation failed");
+} catch (...) {
+  return error{error_category::io_failure, {}, {}, std::string(filename), "file output failed"};
 }
 
 // syntax document API -------------------------------------------------------
@@ -3040,11 +3081,11 @@ syntax_document& syntax_document::operator=(syntax_document&& other) noexcept {
 syntax_document::~syntax_document() { delete impl_; }
 mode syntax_document::language() const noexcept { return impl_ == nullptr ? mode::auto_detect : impl_->language; }
 std::string_view syntax_document::source() const noexcept { return impl_ == nullptr ? std::string_view{} : impl_->source; }
-const document& syntax_document::values() const noexcept {
-  static const document empty;
+const config& syntax_document::values() const noexcept {
+  static const config empty;
   return impl_ == nullptr ? empty : impl_->semantic;
 }
-document syntax_document::copy_values() const { return impl_ == nullptr ? document{} : impl_->semantic; }
+config syntax_document::copy_values() const { return impl_ == nullptr ? config{} : impl_->semantic; }
 syntax_node_view syntax_document::root() const noexcept { return syntax_node_view(this, 0); }
 syntax_node_view syntax_document::lookup(std::string_view path) const noexcept {
   if (impl_ == nullptr) return {};
@@ -3064,16 +3105,27 @@ std::string newline_for(std::string_view source) {
   const auto lf = source.find('\n');
   return crlf != std::string_view::npos && (lf == std::string_view::npos || crlf <= lf) ? "\r\n" : "\n";
 }
-result<void> reparsed_impl(syntax_document::implementation* impl, std::string candidate) {
+result<void> reparsed_impl(syntax_document::implementation* impl, std::string candidate,
+                           const std::vector<std::string>* inserted_path = nullptr) {
   options opts = impl->opts;
   auto parsed = parse_impl(candidate, opts, impl->filename);
   if (!parsed) {
-    error failure = parsed.error_value();
+    auto failure = with_filename(parsed.error_value(), impl->filename);
     failure.category = failure.category == error_category::resource_limit
                            ? error_category::resource_limit : error_category::invalid_edit_operation;
     return failure;
   }
-  auto* next = parsed.value();
+  auto& next = parsed.value();
+  if (inserted_path != nullptr) {
+    const bool inserted = std::any_of(next->nodes.begin(), next->nodes.end(),
+                                     [&](const auto& node) {
+      return node.kind == syntax_node_kind::assignment && node.components == *inserted_path;
+    });
+    if (!inserted || !next->semantic.lookup(*inserted_path).valid()) {
+      return failure_void(error_category::invalid_edit_operation,
+                          "assignment was not inserted at the requested path");
+    }
+  }
   for (auto& next_node : next->nodes) next_node.id = 0;
   std::vector<bool> used(impl->nodes.size(), false);
   for (auto& next_node : next->nodes) {
@@ -3101,12 +3153,12 @@ result<void> reparsed_impl(syntax_document::implementation* impl, std::string ca
   impl->nodes = std::move(next->nodes);
   impl->next_id = next_id;
   ++impl->revision;
-  delete next;
   return {};
 }
-result<void> reparsed(syntax_document::implementation* impl, std::string candidate) noexcept {
+result<void> reparsed(syntax_document::implementation* impl, std::string candidate,
+                      const std::vector<std::string>* inserted_path = nullptr) {
   try {
-    return reparsed_impl(impl, std::move(candidate));
+    return reparsed_impl(impl, std::move(candidate), inserted_path);
   } catch (const std::bad_alloc&) {
     return failure_void(error_category::resource_limit, "allocation failed");
   } catch (...) {
@@ -3350,66 +3402,77 @@ result<void> syntax_document::replace_scalar(std::string_view path, const value&
 
 result<void> syntax_document::insert_assignment(std::string_view path, const value& replacement) try {
   if (impl_ == nullptr) return failure_void(error_category::invalid_edit_operation, "null syntax document");
-  auto parts = split_path(path);
-  if (parts.empty() || find_node(impl_, path) != nullptr) return failure_void(error_category::invalid_edit_operation, "assignment already exists");
-  if (impl_->language != mode::cfx && parts.size() > 2) return failure_void(error_category::invalid_edit_operation, "path is too deep");
+  const auto parts = split_path(path);
+  if (parts.empty()) {
+    return failure_void(error_category::invalid_edit_operation, "invalid assignment path");
+  }
+  if (impl_->semantic.lookup(parts).valid()) {
+    return failure_void(error_category::invalid_edit_operation, "assignment already exists");
+  }
+  if (impl_->language != mode::cfx && parts.size() > 2) {
+    return failure_void(error_category::invalid_edit_operation, "path is too deep");
+  }
+
+  const auto is_header = [](const implementation::node& node) {
+    return !node.removed && (node.kind == syntax_node_kind::section ||
+                            node.kind == syntax_node_kind::array_section ||
+                            node.kind == syntax_node_kind::array_separator);
+  };
   std::size_t prefix = 0;
-  std::size_t at = impl_->source.size();
-  if (impl_->language != mode::cfx) {
-    if (parts.size() == 2) {
-      auto* section = find_node(impl_, parts[0]);
-      if (section == nullptr || section->kind != syntax_node_kind::section) {
-        return failure_void(error_category::invalid_edit_operation, "section was not found");
-      }
-      at = impl_->source.size();
-      for (const auto& candidate : impl_->nodes) {
-        if (!candidate.removed && candidate.kind == syntax_node_kind::section &&
-            candidate.start > section->start) { at = candidate.start; break; }
-      }
-      prefix = 1;
-    } else {
-      for (const auto& candidate : impl_->nodes) {
-        if (!candidate.removed && candidate.kind == syntax_node_kind::section) {
-          at = candidate.start; break;
-        }
-      }
-    }
-  } else {
-    for (std::size_t length = parts.size(); length > 0; --length) {
-      const std::vector<std::string> candidate_parts(parts.begin(), parts.begin() + length);
-      const std::string candidate_path = dotted_path(candidate_parts);
-      auto* section = find_node(impl_, candidate_path);
-      if (section != nullptr && section->kind == syntax_node_kind::section) {
-        prefix = length;
-        at = impl_->source.size();
-        for (const auto& candidate : impl_->nodes) {
-          if (!candidate.removed && candidate.kind == syntax_node_kind::section &&
-              candidate.start > section->start) { at = candidate.start; break; }
-        }
-        break;
-      }
+  std::size_t scope_begin = 0;
+  for (std::size_t i = 0; i < impl_->nodes.size(); ++i) {
+    const auto& node = impl_->nodes[i];
+    if (!is_header(node)) continue;
+    const auto& scope = node.kind == syntax_node_kind::section ? node.components
+                                                              : node.array_entry_path;
+    if (scope.size() >= prefix && scope.size() < parts.size() &&
+        std::equal(scope.begin(), scope.end(), parts.begin())) {
+      prefix = scope.size();
+      scope_begin = i + 1;
     }
   }
+  if (impl_->language != mode::cfx && parts.size() == 2 && prefix == 0) {
+    return failure_void(error_category::invalid_edit_operation, "section was not found");
+  }
+
+  const std::string_view source = impl_->source;
+  const std::size_t bom_size = source.starts_with("\xef\xbb\xbf") ? 3 : 0;
+  std::size_t at = source.size();
+  std::string_view indentation;
+  for (std::size_t i = scope_begin; i < impl_->nodes.size(); ++i) {
+    const auto& node = impl_->nodes[i];
+    if (node.removed) continue;
+    const auto line_start = std::max(node.start, bom_size);
+    const auto leading = source.substr(line_start, node.statement_start - line_start);
+    if (is_header(node)) {
+      // A multi-line block comment may end on the same line as the header.
+      at = std::all_of(leading.begin(), leading.end(), is_hspace)
+               ? line_start : node.statement_start;
+      break;
+    }
+    if (node.kind == syntax_node_kind::assignment &&
+        std::all_of(leading.begin(), leading.end(), is_hspace)) {
+      indentation = leading;
+    }
+  }
+
   std::string lhs;
   for (std::size_t i = prefix; i < parts.size(); ++i) {
-    std::size_t index{};
-    if (impl_->language == mode::cfx && parse_index_path_part(parts[i], index)) {
-      lhs += "[" + std::to_string(index) + "]";
-    } else {
-      if (i != prefix) lhs += '.';
-      lhs += impl_->language == mode::cfx ? format_cfx_key(parts[i]) : parts[i];
+    if (is_index_path_part(parts[i])) {
+      return failure_void(error_category::invalid_edit_operation,
+                          "array index has no editable entry scope");
     }
+    if (i != prefix) lhs += '.';
+    lhs += impl_->language == mode::cfx ? format_cfx_key(parts[i]) : parts[i];
   }
   auto formatted = format_edit_value(impl_->language, replacement);
   if (!formatted) return formatted.error_value();
-  std::string line = lhs + " = " + formatted.value() + newline_for(impl_->source);
-  if (at > 0 && at != 3 && at <= impl_->source.size() && impl_->source[at - 1] != '\n' &&
-      impl_->source[at - 1] != '\r') line.insert(0, newline_for(impl_->source));
-  if (at == impl_->source.size() && !impl_->source.empty() &&
-      impl_->source.back() != '\n' && impl_->source.back() != '\r') {
-    if (line.empty() || line.front() != '\n') line.insert(0, newline_for(impl_->source));
-  }
-  return reparsed(impl_, replace_range(impl_->source, at, at, line));
+  const auto newline = newline_for(source);
+  std::string line;
+  if (at > bom_size && source[at - 1] != '\n') line = newline;
+  line += indentation;
+  line += lhs + " = " + formatted.value() + newline;
+  return reparsed(impl_, replace_range(impl_->source, at, at, line), &parts);
 } catch (const std::bad_alloc&) {
   return failure_void(error_category::resource_limit, "allocation failed");
 } catch (...) {
@@ -3427,7 +3490,7 @@ result<void> syntax_document::remove_assignment(std::string_view path) try {
   return failure_void(error_category::invalid_edit_operation, "edit failed");
 }
 
-result<void> syntax_document::create_table(std::string_view path) try {
+result<void> syntax_document::create_section(std::string_view path) try {
   if (impl_ == nullptr) return failure_void(error_category::invalid_edit_operation, "null syntax document");
   if (find_node(impl_, path) != nullptr) return failure_void(error_category::invalid_edit_operation, "table already exists");
   const auto line_end = newline_for(impl_->source);
@@ -3448,7 +3511,7 @@ result<void> syntax_document::create_table(std::string_view path) try {
   return failure_void(error_category::invalid_edit_operation, "edit failed");
 }
 
-result<void> syntax_document::remove_table(std::string_view path) try {
+result<void> syntax_document::remove_section(std::string_view path) try {
   if (impl_ == nullptr) return failure_void(error_category::invalid_edit_operation, "null syntax document");
   auto* section = find_node(impl_, path);
   if (section == nullptr || section->kind != syntax_node_kind::section) {
@@ -3469,7 +3532,7 @@ result<void> syntax_document::remove_table(std::string_view path) try {
   return failure_void(error_category::invalid_edit_operation, "edit failed");
 }
 
-result<void> syntax_document::append_array(std::string_view path, const value& replacement) try {
+result<void> syntax_document::append_array_element(std::string_view path, const value& replacement) try {
   if (impl_ == nullptr || impl_->language != mode::cfx) return failure_void(error_category::invalid_edit_operation, "arrays are only available in CFX");
   auto* node = find_node(impl_, path);
   if (node == nullptr) return failure_void(error_category::invalid_edit_operation, "array was not found");
@@ -3537,7 +3600,7 @@ result<void> syntax_document::remove_array_element(std::string_view path, std::s
   return failure_void(error_category::invalid_edit_operation, "edit failed");
 }
 
-result<void> syntax_document::append_array_entry(std::string_view path,
+result<void> syntax_document::append_array_table_entry(std::string_view path,
                                                  const value& replacement) try {
   if (impl_ == nullptr || impl_->language != mode::cfx) {
     return failure_void(error_category::invalid_edit_operation,
@@ -3599,7 +3662,7 @@ result<void> syntax_document::append_array_entry(std::string_view path,
   return failure_void(error_category::invalid_edit_operation, "edit failed");
 }
 
-result<void> syntax_document::remove_array_entry(std::string_view path,
+result<void> syntax_document::remove_array_table_entry(std::string_view path,
                                                  std::size_t index) try {
   if (impl_ == nullptr || impl_->language != mode::cfx) {
     return failure_void(error_category::invalid_edit_operation,

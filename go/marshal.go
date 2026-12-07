@@ -120,9 +120,15 @@ func (s *marshalState) writeByte(c byte) error {
 	return s.write([]byte{c})
 }
 
+// Encode serializes a Config in the selected language's canonical format.
+// It preserves type assertions and inline-table placement when representable.
+func Encode(config *Config, opts Options) ([]byte, error) {
+	return Marshal(config, opts)
+}
+
 // Marshal serializes v into canonical configuration text. The target v must
-// be a struct, map, Document, or pointer to one of those; values from a
-// parsed Document (such as doc.Root) are accepted as-is. Pass the Document
+// be a struct, map, Config, or pointer to one of those; values from a
+// parsed Config (such as doc.Root) are accepted as-is. Pass the Config
 // itself to retain type assertions and inline-table placement. opts.Mode selects
 // CONF, INI, or CFX. ModeAuto is rejected because a byte slice has no
 // filename. Output is deterministic: keys are emitted in sorted order.
@@ -224,13 +230,13 @@ func enterMarshalVisit(active map[marshalVisitKey]struct{}, value reflect.Value)
 	return func() { delete(active, key) }, nil
 }
 
-func marshalInput(v any, state *marshalState) (*Document, error) {
+func marshalInput(v any, state *marshalState) (*Config, error) {
 	switch value := v.(type) {
-	case Document:
+	case Config:
 		return &value, nil
-	case *Document:
+	case *Config:
 		if value == nil {
-			return nil, marshalUnsupported("top-level value must be a struct, map, or Document")
+			return nil, marshalUnsupported("top-level value must be a struct, map, or Config")
 		}
 		return value, nil
 	}
@@ -248,9 +254,9 @@ func marshalInput(v any, state *marshalState) (*Document, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, marshalUnsupported("top-level value must be a struct, map, or Document")
+		return nil, marshalUnsupported("top-level value must be a struct, map, or Config")
 	}
-	return &Document{Root: table}, nil
+	return &Config{Root: table}, nil
 }
 
 // marshalReflectValue converts a reflected Go value into the root Value
@@ -454,7 +460,7 @@ func normalizeMarshalValue(value Value) (Value, error) {
 
 // marshalTableEntries sorts direct assignments and child tables by key.
 // CFX passes an inline predicate to retain table-valued assignments.
-func marshalTableEntries(tbl Table, path []string, document *Document) (
+func marshalTableEntries(tbl Table, path []string, document *Config) (
 	[]string,
 	[]string,
 	map[string]Value,
@@ -483,7 +489,7 @@ func marshalTableEntries(tbl Table, path []string, document *Document) (
 	return scalarKeys, tableKeys, scalars, tables, nil
 }
 
-func marshalInlineTable(document *Document, path []string, key string) bool {
+func marshalInlineTable(document *Config, path []string, key string) bool {
 	if document == nil || (len(document.closedTables) == 0 && len(document.Assertions) == 0) {
 		return false
 	}
@@ -492,11 +498,11 @@ func marshalInlineTable(document *Document, path []string, key string) bool {
 		return true
 	}
 	// A section header cannot carry an assertion. This also supports a
-	// manually constructed Document whose asserted table has no provenance.
+	// manually constructed Config whose asserted table has no provenance.
 	if len(document.Assertions) == 0 {
 		return false
 	}
-	_, asserted := document.Assertions[displayPath(fullPath)]
+	_, asserted := document.Assertions[assertionPath(fullPath)]
 	return asserted
 }
 
@@ -514,7 +520,7 @@ func marshalUnsupported(message string) *Error {
 }
 
 // marshalCanonical is the single language dispatch for semantic encoding.
-func marshalCanonical(document *Document, mode Mode, state *marshalState) error {
+func marshalCanonical(document *Config, mode Mode, state *marshalState) error {
 	switch mode {
 	case ModeConf:
 		if len(document.Assertions) != 0 {
@@ -786,12 +792,29 @@ func quoteCanonicalINI(s string) string {
 
 type cfxMarshalWriter struct {
 	state    *marshalState
-	document *Document
+	document *Config
 	used     map[string]bool
 	active   map[marshalVisitKey]struct{}
 }
 
-func marshalCFX(document *Document, state *marshalState) error {
+func marshalCFX(document *Config, state *marshalState) error {
+	if len(document.Assertions) != 0 {
+		// Use canonical paths for documents constructed by callers too.
+		normalized := *document
+		normalized.Assertions = make(map[string]string, len(document.Assertions))
+		for path, name := range document.Assertions {
+			parts, ok := parseAssertionPath(path)
+			if !ok || len(parts) == 0 {
+				return marshalUnsupported(fmt.Sprintf("invalid type assertion path %q", path))
+			}
+			canonical := assertionPath(parts)
+			if _, exists := normalized.Assertions[canonical]; exists {
+				return marshalUnsupported(fmt.Sprintf("duplicate type assertion for %q", canonical))
+			}
+			normalized.Assertions[canonical] = name
+		}
+		document = &normalized
+	}
 	writer := &cfxMarshalWriter{
 		state:    state,
 		document: document,
@@ -909,7 +932,7 @@ func splitBlockArrayKeys(keys []string, values map[string]Value, path []string, 
 		value, ok := values[key].(Array)
 		if ok && len(value.V) > 0 && allTableArray(value) && !pathHasArrayIndex(path) {
 			arrayPath := append(append([]string(nil), path...), key)
-			if _, asserted := assertions[displayPath(arrayPath)]; !asserted {
+			if _, asserted := assertions[assertionPath(arrayPath)]; !asserted {
 				block = append(block, key)
 				continue
 			}
@@ -1100,7 +1123,7 @@ func (w *cfxMarshalWriter) writeAssignment(path []string, key string, value Valu
 		return err
 	}
 	fullPath := append(append([]string(nil), path...), key)
-	pathText := displayPath(fullPath)
+	pathText := assertionPath(fullPath)
 	assertion, err := w.takeAssertion(pathText, normalized)
 	if err != nil {
 		return err

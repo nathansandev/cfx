@@ -1,79 +1,71 @@
----
-title: "CFX Language Specification"
-status: Approved
-created: 2026-08-29
-last_updated: 2026-09-24
-author: cfx team
-language: CFX
-version: CFX repository Git tag
----
+______________________________________________________________________
+
+## title: "CFX Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: CFX
 
 # CFX Language Specification
 
-This document defines CFX as an independent, deterministic, typed configuration data language.
+CFX is a typed configuration language for `.cfx` files. A document defines a
+root table with string keys.
 
-The specification is **Approved** and is the complete, self-contained authority for CFX. Its
-executable specification fixtures are the flat files in
-`tests/fixtures/spec/cfx/{valid,invalid,canonical,lossless,limits}/`. Future accepted syntax or
-semantic changes are defined by this specification.
+This specification describes how to write a document, what values it produces,
+how errors are reported, and how a document is written back to text. It also
+defines how to count input and output against configured limits.
 
-This document contains the CFX grammar, lexical rules, semantic values and declaration rules,
-diagnostics, resource accounting, and textual encodings. It is complete for CFX. It does not
-define host-language APIs or application behavior.
+## Reading guide
 
-## Scope and identity
+### Words used in rules
 
-- The language name is **CFX**, derived from **Config Extended**.
-- CFX is the repository-owned configuration data language for `.cfx` files.
-- CFX is a configuration data language, not a schema language.
-- CONF and INI are separate closed languages in the same library family; CFX is not a superset
-  claim over external `.conf` or `.ini` dialects.
-- The root is a string-keyed table.
-- The execution model is data-only: parsing does not import files, read the environment,
-  interpolate values, execute code, or resolve secrets.
+- **MUST** means you are required to do it.
+- **MUST NOT** means it is forbidden.
+- **SHOULD** means you are expected to do it unless you have a good reason to
+  skip it.
+- **SHOULD NOT** means you are expected to avoid it unless you have a good
+  reason to do it.
+- **MAY** means it is optional.
 
-The grammar and all CFX language rules are in this document. The EBNF below defines the syntactic
-productions; the surrounding sections define lexical context, semantics, diagnostics, resource
-accounting, canonical encoding, and source-preserving rendering. Host APIs and editing operations
-are outside the language definition. CFX includes anonymous array-of-tables sections with the
-entry-boundary rules defined below.
+Consider the consequences before departing from a recommendation. Rules stated
+without these words still apply.
 
-## Implementation evidence (non-normative)
+### Glossary
 
-The Go implementation before this specification was inspected on 2026-08-29. Its behavior is
-evidence for decisions, not a compatibility requirement for CFX.
-
-| Area | Observed pre-baseline behavior | CFX decision | Evidence |
-|---|---|---|---|
-| Encoding | A leading BOM is rejected and invalid UTF-8 can survive quoted strings. | One leading BOM is accepted under the rules above; invalid UTF-8 fails at its first invalid byte. | `go/lexer.go`; `go/lexer_test.go` |
-| Newlines | Bare CR is treated as a line ending. | Only LF and CRLF are accepted. | `go/lexer.go` |
-| Keys and paths | Bare ASCII keys and dotted sections exist; quoted keys and dotted assignments do not. | Quoted Unicode keys, literal dots, dotted assignments, and exact path conflicts are specified here. | `go/parser.go`; `go/parser_test.go` |
-| Comments | Only `#` line comments exist; comments inside compounds are rejected. | `#`, `//`, and non-nested block comments are accepted at the grammar-defined trivia positions. | `go/lexer.go`; `go/parser.go` |
-| Strings | Basic strings have a limited escape set and multiline strings are absent. | Basic and triple-quoted multiline strings use the escape and delimiter rules above. | `go/parser.go`; `go/parser_test.go` |
-| Numbers | Host conversion does not define portable overflow, underflow, or negative-zero behavior. | Signed 64-bit integers and finite binary64 floats use the exact lexical and conversion rules above. | `go/parser.go`; `go/parser_test.go` |
-| Assertions | A limited set of assertions is validated and discarded. | Eight assertion names are retained as normalized assignment metadata without creating schemas. | `go/parser.go`; `go/parser_test.go` |
-| Semantic values | The existing parser decodes `null`, arrays, and inline tables, but not under a portable specification. | Null, arrays, inline tables, and their exact depth/value rules are normative here. | `go/parser.go`; `go/parser_test.go` |
-| Diagnostics and positions | Errors expose token line/column values; stable categories, byte offsets, Unicode columns, and first-definition positions are not defined. | Stable categories, byte offsets, Unicode columns, and first-definition positions are normative. | `go/errors.go`; `go/parser.go` |
-| Limits | Array and nesting limits are fixed parser constants. | Input, value, table, string, depth, and output accounting are configurable as specified above. | `go/options.go`; `go/parser.go` |
-| Canonical ordering | The existing marshal path is deterministic but is not the CFX canonical contract. | CFX defines exact section/key ordering, float spelling, escaping, and empty-document behavior. | `go/marshal.go`; `go/marshal_test.go` |
-| Source-preserving rendering | No source-preserving identity renderer exists. | Source-preserving rendering is defined below; editing is outside this language specification. | `go/cst.go`; `go/cst_test.go` |
-
-The grammar's `end-of-input` terminal is a zero-width marker used only at the end of the
-`document` production. `statement-separator` requires a line ending, so a completed top-level
-statement cannot be followed by another top-level statement on the same physical line.
-
-## Conformance terms
-
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are used as follows:
-**MUST** and **MUST NOT** state absolute requirements and prohibitions. **SHOULD** and **SHOULD NOT**
-state recommendations that may be set aside only when the consequences are understood and a valid
-reason exists. **MAY** marks an optional behavior. A requirement without an explicit qualification
-is normative.
+| Term | Meaning | |---|---| | Source | The original text of the document. | |
+EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
+Parser | Software that checks the source and reads its structure and values. | |
+Assignment | A statement that sets a key to a value, such as `name = "Ada"`. | |
+Root table | The top-level collection of keys and values. | | UTF-8 byte order |
+Compare the bytes from left to right. At the first difference, the smaller byte
+sorts first. If one sequence is a prefix of the other, the shorter one sorts
+first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
+ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
+return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
+three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
+| | Unicode scalar value | A Unicode code point outside the surrogate range
+U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
+| The number of bytes from the start of the file to a position. The first byte
+is at offset 0. | | Error code | The fixed name for a type of error, such as
+`duplicate-key`. | | Parsed result | The tables and values read from the
+document, including any type checks attached to assignments. | | Canonical
+output | Text written in a standard form, with prescribed ordering and
+formatting. | | Source-preserving output | A copy of the original text,
+including its formatting and comments. | | Resource limits | Configured maximums
+for quantities such as input bytes or table entries. | | Path | A key or a
+dot-separated list of keys that leads to a value or section, such as
+`server.port`. | | Type assertion | A check attached to an assignment that
+requires the value to be of an accepted type. For example, `port:int = 80`
+requires an integer. | | Escape sequence | A backslash and the characters that
+follow it to represent a character, such as `\n` for a line feed. | | Binary64 |
+The IEEE 754 double-precision floating-point format. |
 
 ## Grammar
 
-The following grammar is repository EBNF v1. Terminals are Unicode scalar values unless stated
-otherwise. `end-of-input` is a zero-width marker and is not an input character.
+Each grammar rule defines a named pattern. Quoted text matches itself. A comma
+joins items in order, `|` separates alternatives, `[ ]` marks an optional item,
+and `{ }` allows zero or more repetitions. Parentheses group items. Text between
+two question marks describes a pattern in words. A rule ends with a semicolon.
+
+The `%x` notation gives a Unicode character or inclusive range in hexadecimal.
+Inside quotes, `\t`, `\n`, and `\r` stand for tab, LF, and CR. The
+`end-of-input` rule checks that no input remains.
 
 ```ebnf
 (* CFX grammar. *)
@@ -99,8 +91,8 @@ hex-digit = digit | %x41-46 | %x61-66 ;
 hspace = { hspace-char } ;
 line-comment = ( "#" | "/", "/" ), { comment-char } ;
 block-comment = "/", "*", { block-char }, "*", "/" ;
-trivia = { hspace-char | line-end | line-comment | block-comment } ;
-inline-trivia = { hspace-char | block-comment } ;
+spaces-tabs-line-endings-and-comments = { hspace-char | line-end | line-comment | block-comment } ;
+spaces-tabs-and-block-comments = { hspace-char | block-comment } ;
 key-start = ascii-letter | "_" | "-" ;
 key-char = ascii-letter | digit | "_" | "-" ;
 bare-key = key-start, { key-char } ;
@@ -116,7 +108,7 @@ string = multiline-string | basic-string ;
 quoted-key = %x22, quoted-key-content, %x22 ;
 quoted-key-content = ( string-char | escape ), { string-char | escape } ;
 key = bare-key | quoted-key ;
-path = key, { inline-trivia, ".", inline-trivia, key } ;
+path = key, { spaces-tabs-and-block-comments, ".", spaces-tabs-and-block-comments, key } ;
 type-name = ascii-letter, { ascii-letter } ;
 integer-absolute = "0" | nonzero-digit, { digit } ;
 integer = [ "-" ], integer-absolute ;
@@ -130,22 +122,31 @@ non-finite-literal = "NaN" | "nan" | [ "-" ], ( "Inf" | "inf" | "Infinity" | "in
 boolean = "true" | "false" ;
 null = "null" ;
 value = string | integer | float | boolean | null | array | inline-table ;
-array = "[", trivia, [ value, trivia, { ",", trivia, value, trivia }, [ ",", trivia ] ], "]" ;
-pair = key, inline-trivia, "=", trivia, value ;
-inline-table = "{", trivia, [ pair, trivia, { ",", trivia, pair, trivia }, [ ",", trivia ] ], "}" ;
-section-body = hspace, "[", inline-trivia, path, inline-trivia, "]", inline-trivia, [ line-comment ] ;
-array-section-body = hspace, "[", "[", inline-trivia, path, inline-trivia, "]", inline-trivia,
-                     "]", inline-trivia, [ line-comment ] ;
-array-separator-body = hspace, "-", "-", "-", inline-trivia, [ line-comment ] ;
-assignment-body = hspace, path, inline-trivia, [ ":", inline-trivia, type-name ], inline-trivia,
-                   "=", inline-trivia, value, inline-trivia, [ line-comment ] ;
+array = "[", spaces-tabs-line-endings-and-comments, [ value, spaces-tabs-line-endings-and-comments,
+    { ",", spaces-tabs-line-endings-and-comments, value, spaces-tabs-line-endings-and-comments }, [
+    ",", spaces-tabs-line-endings-and-comments ] ], "]" ;
+pair = key, spaces-tabs-and-block-comments, "=", spaces-tabs-line-endings-and-comments, value ;
+inline-table = "{", spaces-tabs-line-endings-and-comments, [ pair,
+    spaces-tabs-line-endings-and-comments, { ",", spaces-tabs-line-endings-and-comments, pair,
+    spaces-tabs-line-endings-and-comments }, [ ",", spaces-tabs-line-endings-and-comments ] ], "}"
+    ;
+section-body = hspace, "[", spaces-tabs-and-block-comments, path, spaces-tabs-and-block-comments,
+    "]", spaces-tabs-and-block-comments, [ line-comment ] ;
+array-section-body = hspace, "[", "[", spaces-tabs-and-block-comments, path,
+    spaces-tabs-and-block-comments, "]", spaces-tabs-and-block-comments,
+                     "]", spaces-tabs-and-block-comments, [ line-comment ] ;
+array-separator-body = hspace, "-", "-", "-", spaces-tabs-and-block-comments, [ line-comment ] ;
+assignment-body = hspace, path, spaces-tabs-and-block-comments, [ ":",
+    spaces-tabs-and-block-comments, type-name ], spaces-tabs-and-block-comments,
+                   "=", spaces-tabs-and-block-comments, value, spaces-tabs-and-block-comments, [
+    line-comment ] ;
 statement = array-section-body | array-separator-body | section-body | assignment-body ;
-statement-separator = line-end, trivia ;
-document = [ bom ], trivia, [ statement, { statement-separator, statement } ], trivia, end-of-input ;
+statement-separator = line-end, spaces-tabs-line-endings-and-comments ;
+document = [ bom ], spaces-tabs-line-endings-and-comments, [ statement, { statement-separator,
+    statement } ], spaces-tabs-line-endings-and-comments, end-of-input ;
 
-(* non-finite-literal and numeric-candidate are diagnostic-only rejected-token productions. A
-   numeric candidate is scanned maximally before classification. Comments, quoted-key emptiness,
-   Unicode scalar validation, numeric range behavior, and semantic conflicts are defined above. *)
+(* The Numbers section explains how numeric-candidate and non-finite-literal
+   help identify number errors. Neither rule adds a valid value to the grammar. *)
 ```
 
 ## Encoding and source positions
@@ -153,302 +154,306 @@ document = [ bom ], trivia, [ statement, { statement-separator, statement } ], t
 ### Input encoding
 
 1. Input MUST be valid UTF-8.
-2. At most one UTF-8 BOM is accepted, and only at byte offset zero. It is excluded from semantic
-    content, retained by source-preserving rendering, and omitted by canonical encoding.
-3. LF and CRLF line endings are accepted. A bare CR is rejected.
-4. A final statement MAY end at end of input without a line ending.
-5. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it includes NUL and DEL.
-   Raw control scalars are rejected except U+0009 in horizontal whitespace or a multiline body, and
-   LF/CRLF in line-ending positions. A defined escape may represent a control character semantically.
+1. At most one UTF-8 BOM is accepted, and only at byte offset zero. It is
+   excluded from semantic content, retained by source-preserving output, and
+   omitted by canonical output.
+1. LF and CRLF line endings are accepted. A bare CR is rejected.
+1. A final statement MAY end at end of input without a line ending.
+1. A `control-scalar` is U+0000 through U+001F or U+007F through U+009F; it
+   includes NUL and DEL. Raw control scalars are rejected except U+0009 in
+   horizontal whitespace or a multiline body, and LF/CRLF in line-ending
+   positions. A defined escape may represent a control character semantically.
 
 ### Positions
 
-Every positioned parse failure MUST identify a zero-based byte offset, a one-based source line,
-and a one-based column counted in Unicode scalar positions rather than UTF-8 bytes or display
-cells. A position is either present with all three values or absent.
+A location has three fields. Count byte offsets from 0. Count lines and columns
+from 1, with one column per Unicode scalar. If an error has no location, omit
+all three fields.
 
-Byte offsets include the three bytes of an accepted UTF-8 BOM. The BOM does not advance semantic
-line or column numbering, so the first non-BOM scalar is line 1, column 1. LF advances one line;
-CRLF advances one line and consumes one line-ending unit. A final end-of-input position is allowed
-at offset equal to the input length. For an invalid byte that is not a Unicode scalar, its
-column is the next scalar position after the complete valid scalars on that line.
+Byte offsets include an accepted three-byte UTF-8 BOM. The first scalar after
+the BOM is at line 1, column 1. Each LF or CRLF advances the line by one and
+resets the column to 1. The byte offset at end of input equals the input length.
+An invalid UTF-8 byte takes the column immediately after the preceding valid
+scalars on its line.
 
-The first offending position is selected from the original source, before semantic trimming or
-escape decoding. A lexical error is positioned at the first offending byte. A syntax error is
-positioned at the first token that makes the production impossible. Duplicate and conflict
-diagnostics are positioned at the start of the second declaration path, not at the first
-declaration or at the leaf or later component where the conflict is discovered. For a dotted
-assignment, the path starts at its first key component. For a section path, it starts at the first
-key component after the opening bracket. The source position of the first declaration is retained
-when one exists. A resource-profile failure is positioned before the allocation or append that
-would exceed the selected profile.
+Report positions in the original text, before removing spaces or decoding
+escapes. Report an invalid byte at that byte and a grammar error at the first
+token that violates the rule. For a duplicate or conflict, report the start of
+the second path and also report the first declaration’s location if available. A
+path starts at its first key, after the opening brackets for a section header.
 
-## Lexical rules
+## Whitespace, comments, and text
 
 ### Whitespace and comments
 
-Whitespace is permitted wherever the grammar uses `trivia` or `inline-trivia`.
+The grammar names the exact characters and comments allowed between parts of the
+input.
 
-- `#` and `//` begin line comments. A line comment ends immediately before LF, CRLF, or end of
-  input. A line comment is recognized only where whitespace is permitted.
-- `/*` begins a block comment and the first following `*/` ends it. Block comments do not nest and
-  may contain LF or CRLF. An unterminated block comment is an `unexpected-token` error positioned
-  at its opening delimiter.
-- A stray `*/` outside a block comment is an `unexpected-token` error positioned at the `*`.
-- Comment markers inside basic strings, multiline strings, and quoted keys are literal characters.
-- Comments may occur between tokens and inside arrays and inline tables wherever `trivia` is
-  allowed.
+| Grammar rule | What it allows | |---|---| |
+`spaces-tabs-line-endings-and-comments` | Any sequence of spaces, tabs, line
+endings, line comments, and block comments. | | `spaces-tabs-and-block-comments`
+| Any sequence of spaces, tabs, and block comments. A block comment may itself
+contain line endings. |
+
+- `#` and `//` begin line comments. A line comment ends immediately before LF,
+  CRLF, or end of input. The grammar shows where line comments may appear.
+- `/*` begins a block comment and the first following `*/` ends it. Block
+  comments do not nest and may contain LF or CRLF. An unterminated block comment
+  is an `unexpected-token` error positioned at its opening delimiter.
+- A stray `*/` outside a block comment is an `unexpected-token` error positioned
+  at the `*`.
+- Comment markers inside basic strings, multiline strings, and quoted keys are
+  literal characters.
 
 ### Keys and paths
 
-A bare key starts with an ASCII letter, underscore, or hyphen and continues with ASCII letters,
-decimal digits, underscores, or hyphens. Bare keys are case-sensitive. The words `true`, `false`,
-and `null` are reserved as value literals when a value is expected but remain valid bare keys in key
-position.
+A bare key starts with an ASCII letter, underscore, or hyphen and continues with
+ASCII letters, decimal digits, underscores, or hyphens. Bare keys are
+case-sensitive. The words `true`, `false`, and `null` are reserved as value
+literals when a value is expected but remain valid bare keys in key position.
 
-A quoted key is a basic double-quoted string used as one key component. Its decoded content MUST be
-non-empty and MUST NOT contain a control character. Bare and quoted components that decode to the
-same Unicode scalar sequence identify the same semantic key. A dot inside a quoted key is literal;
-it does not split a path. Quoted keys are never multiline.
+A quoted key is a basic double-quoted string used as one key component. Its
+decoded content MUST be non-empty and MUST NOT contain a control character. Bare
+and quoted components that decode to the same Unicode scalar sequence identify
+the same semantic key. A dot inside a quoted key is literal; it does not split a
+path. Quoted keys are never multiline.
 
-A path is one or more key components separated by dots. Dots and surrounding inline trivia are
-separators only outside quoted keys. A path component may therefore contain a literal dot only
-when it is quoted.
+A path consists of one or more key components separated by dots. Spaces, tabs,
+and block comments may surround a separating dot. A dot within a quoted
+component is part of the key.
 
-At a CFX statement position, a bare scan that consists of exactly three hyphens is the `---`
-array-entry separator punctuation. The scan is maximal before classification. Consequently
-`--- = 5` is not an assignment, while `---- = 5` and `---abc = 5` remain assignments with bare
-keys. This punctuation rule is CFX-specific; CONF and INI retain their existing lexers.
+At the start of a statement, read the entire unquoted word before deciding what
+it means. Exactly three hyphens mark a new array entry. For example, `--- = 5`
+is invalid, while `---- = 5` and `---abc = 5` are valid assignments.
 
 ### Strings
 
-Basic strings use double quotes and cannot contain raw line endings. Multiline strings use exactly
-three double quotes as both delimiters and may contain LF and CRLF. The first unescaped triple
-quote closes a multiline string. There is no indentation stripping: every source scalar between
-the delimiters is part of the string after line-ending normalization.
+Basic strings use double quotes and cannot contain raw line endings. Multiline
+strings use exactly three double quotes as both delimiters and may contain LF
+and CRLF. The first unescaped triple quote closes a multiline string. The parser
+decodes escapes and normalizes raw CRLF to LF. It preserves indentation and
+other body whitespace.
 
-At a string value position, the lexer tests the triple-double-quote delimiter before the basic
-double-quote delimiter. This longest-delimiter rule makes `""""""` one empty multiline string;
-it is not three empty basic strings. An incomplete triple-quote prefix is diagnosed as an
-`invalid-string` rather than being reinterpreted as a basic string. At a quoted-key position only
-the basic delimiter is available.
+At a string value position, the lexer tests the triple-double-quote delimiter
+before the basic double-quote delimiter. This longest-delimiter rule makes
+`""""""` one empty multiline string; it is not three empty basic strings. An
+incomplete triple-quote prefix is diagnosed as an `invalid-string` rather than
+being reinterpreted as a basic string. At a quoted-key position only the basic
+delimiter is available.
 
-The valid escapes in both string forms are backslash, double quote, `b`, `f`, `n`, `r`, `t`,
-`u` followed by four hexadecimal digits, and `U` followed by eight hexadecimal digits. The Unicode
-escape value MUST be a Unicode scalar and MUST NOT be a surrogate. An unknown escape, malformed
-hexadecimal sequence, lone surrogate, or out-of-range scalar is an `invalid-escape` positioned at
-the introducing backslash. Raw control characters are rejected in basic strings and keys; the
-multiline body additionally permits raw U+0009 tab, as specified by `multiline-char`. Other raw
-controls are `invalid-string` errors positioned at the offending scalar. A missing closing delimiter
-is an `invalid-string` positioned at its opening delimiter. Escaping one quote prevents it from
+The valid escapes in both string forms are backslash, double quote, `b`, `f`,
+`n`, `r`, `t`, `u` followed by four hexadecimal digits, and `U` followed by
+eight hexadecimal digits. The Unicode escape value MUST be a Unicode scalar and
+MUST NOT be a surrogate. An unknown escape, malformed hexadecimal sequence, lone
+surrogate, or out-of-range scalar is an `invalid-escape` positioned at the
+introducing backslash. Raw control characters are rejected in basic strings and
+keys; the multiline body additionally permits raw U+0009 tab, as specified by
+`multiline-char`. Other raw controls are `invalid-string` errors positioned at
+the offending scalar. A missing closing delimiter is an `invalid-string`
+positioned at its opening delimiter. Escaping one quote prevents it from
 contributing to a closing triple-quote sequence.
 
-When a string delimiter has no matching closing delimiter, the `invalid-string` position is the
-opening delimiter. A raw LF or CRLF inside a basic string is instead positioned at that line-ending
-scalar. This distinction keeps unterminated multiline strings deterministic even when end of input
-follows a valid multiline body prefix.
+A raw LF or CRLF in a basic string is an `invalid-string` at the start of the
+line ending.
 
-## Semantic values
+## Values and tables
 
-The following lowercase ASCII identifiers are the stable CFX value-kind spellings. They are
-identifiers, not host-language enum ordinals. Implementations MAY use native enum or class names
-internally, but any portable API, diagnostic, fixture, or serialized semantic result that names a
-value kind MUST use one of these spellings. A fixture record such as an assertion metadata record
-is not itself a value kind.
+Implementations MUST use the identifiers below when naming value types in
+portable APIs, error reports, test fixtures, or saved forms of the parsed
+result.
 
-| Stable identifier | Meaning |
-|---|---|
-| `string` | A valid UTF-8 sequence representing Unicode scalars. |
-| `integer` | A signed 64-bit integer in the inclusive range -2^63 through 2^63-1. |
-| `float` | A finite IEEE 754 binary64 value. The sign of zero is retained. |
-| `boolean` | One of the two Boolean values, true or false. |
-| `null` | The single null value. |
-| `array` | An ordered, heterogeneous sequence of values. |
-| `table` | A string-keyed collection of values. Tables are semantically unordered. |
+| Stable identifier | Meaning | |---|---| | `string` | A valid UTF-8 sequence
+representing Unicode scalars. | | `integer` | A signed 64-bit integer in the
+inclusive range -2^63 through 2^63-1. | | `float` | A finite IEEE 754 binary64
+value. The sign of zero is retained. | | `boolean` | One of the two Boolean
+values, true or false. | | `null` | The single null value. | | `array` | An
+ordered list whose values may have different types. | | `table` | A string-keyed
+collection of values. The order of entries does not affect the table. |
 
-CFX uses `table` both for open tables created by sections or paths and for closed inline-table
-values, subject to the conflict rules in this specification.
+CFX uses `table` both for open tables created by sections or paths and for
+closed inline-table values, subject to the conflict rules in this specification.
 
-The CFX assertion spellings `int`, `bool`, and `number` are language-specific assertion names;
-they are not alternate value-kind identifiers. In particular, an assertion does not turn an
-`integer` into a `float`, and a CFX assignment's assertion is not part of the underlying value.
+The CFX assertion spellings `int`, `bool`, and `number` are language-specific
+assertion names; they are not alternate value-kind identifiers. In particular,
+an assertion does not turn an `integer` into a `float`, and a CFX assignment's
+assertion is not part of the underlying value.
 
-The model is deliberately finite. It has no date, duration, bytes, expression, schema,
-executable, or implementation-defined custom kind. A later kind requires a governed language
-change.
+### Parsed result
 
-### Semantic result
+The parsed result contains the root table and every type assertion attached to
+an assignment. Store assertion names in lowercase. Comments, whitespace outside
+values, line endings, and how a value was spelled are details of the source.
 
-The semantic result of a valid CFX document is a root `table` containing the values and
-declaration metadata defined by this specification. Tables have no semantic order. A CFX
-assignment retains its optional type assertion as normalized declaration metadata; the assertion
-name is lowercase in the semantic result.
+### When values are equal
 
-Comments, whitespace, source order, quote or escape spelling, and line-ending style are not part of
-CFX semantic values. A source-preserving representation MAY retain those details, but
-this specification does not define its data structures or editing operations.
+Compare values by type. For arrays and tables, apply the same rules to the
+values they contain.
 
-### Equality
-
-CFX value equality is recursive and type-sensitive:
-
-- Two `string` values are equal only when their decoded Unicode scalar sequences are identical.
-- Two `integer` values are equal only when their signed 64-bit values are identical.
-- Two `float` values are equal only when their IEEE 754 binary64 bit patterns are identical.
-  Consequently, positive zero and negative zero are different values. Non-finite values are not
-  in the model.
+- Two `string` values are equal only when their decoded Unicode scalar sequences
+  are identical.
+- Two `integer` values are equal only when their signed 64-bit values are
+  identical.
+- Two `float` values are equal only when their IEEE 754 binary64 bit patterns
+  are identical. Consequently, positive zero and negative zero are different
+  values. Non-finite values are not in the model.
 - Two `boolean` values are equal when their Boolean values are identical.
 - All instances of `null` are equal to one another and to no other kind.
-- Two `array` values are equal when they have the same length and pairwise equal elements in the
-  same order.
-- Two `table` values are equal when they have the same decoded key set and each corresponding
-  value is equal. Table insertion or source order is ignored.
+- Two `array` values are equal when they have the same length and pairwise equal
+  elements in the same order.
+- Two `table` values are equal when they have the same set of decoded keys and
+  each corresponding value is equal. The order of the entries does not affect
+  equality.
 
-There is no numeric coercion in value equality. In particular, an `integer` with value `1` is not
-equal to a `float` with value `1.0`. A value's CFX type assertion is ignored.
+Compare numbers in their original types, so the integer `1` and the float `1.0`
+differ. Ignore type assertions when comparing individual values.
 
-### Semantic equivalence
+### When documents are equivalent
 
-Two valid CFX documents are semantically equivalent when their semantic results, including
-assignment metadata that CFX defines as semantic, compare equal:
+Two valid CFX documents are equivalent if they produce equal root tables and the
+same type assertions on the same assignments. Compare assertion names in
+lowercase. An assignment with an assertion differs from the same assignment
+without one.
 
-- The root tables and all values are compared using the rules above.
-- A CFX assertion is compared by its normalized lowercase name and its attachment to the
-  assignment. An assertion and no assertion are different documents even when their values are
-  equal.
-- Assertion source spelling, whitespace, comments, line endings, statement order, and section
-  versus dotted-assignment representation are ignored.
-- Table openness, path-created structural parents, and inline-table representation are ignored
-  when the resulting semantic projection is otherwise the same; the CFX conflict rules still
-  determine whether the source was valid.
+Ignore comments, formatting, and differences in how an equal table was written.
+For example, a section and a dotted assignment can produce the same table. The
+rules for valid section and path declarations still apply before comparing the
+results.
 
 ## Numbers
 
-Integers are base-ten, optionally negative, with no leading zero except the single digit zero. A
-plus sign, hexadecimal prefix, octal prefix, binary prefix, underscore, decimal point, or exponent
-does not belong to an integer.
+Integers are base-ten, optionally negative, with no leading zero except the
+single digit zero. A plus sign, hexadecimal prefix, octal prefix, binary prefix,
+underscore, decimal point, or exponent does not belong to an integer.
 
-Floats require either a decimal point followed by at least one digit or an exponent. A decimal
-point is preceded by at least one digit. The exponent has an optional sign and at least one digit.
-Leading zeros are not allowed in the integer part except for zero. A trailing decimal point and a
-leading decimal point are invalid.
+Floats require either a decimal point followed by at least one digit or an
+exponent. A decimal point is preceded by at least one digit. The exponent has an
+optional sign and at least one digit. Leading zeros are not allowed in the
+integer part except for zero. A trailing decimal point and a leading decimal
+point are invalid.
 
-Numeric text is converted using correctly rounded round-to-nearest, ties-to-even binary64
-conversion. An integer outside signed 64-bit range is `integer-overflow`. A float whose result is
-non-finite is `non-finite-float`. A nonzero finite mathematical value that rounds to zero is
-`float-underflow`; subnormal results that do not round to zero are permitted. Non-finite spellings
-are not values and produce `non-finite-float` when recognized in value position. The exact
-case-sensitive reserved spellings are `NaN`, `nan`, `Inf`, `inf`, `Infinity`, and `infinity`, with
-an optional leading `-` for the infinity spellings. Other spellings, including `INF` and a leading
-`+`, are not non-finite literals and are diagnosed according to the ordinary token rules. Negative
-zero is preserved for a float and is not interchangeable with positive zero in float equality or
-canonical output.
+An integer outside the signed 64-bit range produces `integer-overflow`. Float
+literals are converted to binary64 using round-to-nearest, ties-to-even. A float
+whose result is non-finite is `non-finite-float`. A nonzero finite mathematical
+value that rounds to zero is `float-underflow`; subnormal results that do not
+round to zero are permitted. Non-finite spellings are not values and produce
+`non-finite-float` when recognized in value position. The exact case-sensitive
+reserved spellings are `NaN`, `nan`, `Inf`, `inf`, `Infinity`, and `infinity`,
+with an optional leading `-` for the infinity spellings. Other spellings,
+including `INF` and a leading `+`, are not non-finite literals and are diagnosed
+according to the ordinary token rules. Negative zero is preserved for a float
+and is not interchangeable with positive zero in float equality or canonical
+output.
 
-The C library rejects float candidates of 256 bytes or more with
-`CFX_STATUS_UNSUPPORTED_REPRESENTATION` before conversion. In that implementation, this length limit
-takes precedence over numeric underflow classification.
+The `non-finite-literal` grammar production exists only so the lexer can
+recognize and classify a reserved rejected token; it never produces a semantic
+value or a successful parse.
 
-The `non-finite-literal` grammar production exists only so the lexer can recognize and classify a
-reserved rejected token; it never produces a semantic value or a successful parse.
+When a value starts like a number, read the whole run of adjacent number
+characters before checking whether it is valid. The `numeric-character` rule
+lists those characters. A candidate is never accepted as a valid prefix while
+leaving a numeric character to be parsed as a separate token. Therefore `01` is
+one invalid numeric candidate and reports `invalid-number` at its first digit,
+not an unexpected trailing `1`. Read the whole run before reporting integer
+overflow, float underflow, or a non-finite float.
 
-At a value position, a numeric-looking candidate is scanned maximally before classification: the
-candidate includes the optional sign and contiguous ASCII digits, decimal point, and exponent
-characters that could belong to one numeric token. A candidate is never accepted as a valid prefix
-while leaving a numeric character to be parsed as a separate token. Therefore `01` is one invalid
-numeric candidate and reports `invalid-number` at its first digit, not an unexpected trailing `1`.
-The same maximal-token rule applies before reporting integer overflow, float underflow, or
-non-finite-float.
-
-## Syntax and document semantics
+## Document structure
 
 ### Documents and statements
 
-A document contains sections, array sections, array-entry separators, assignments, whitespace, and
-comments. A top-level assignment, section declaration, array-section declaration, or array-entry
-separator ends at LF, CRLF, or end of input. Compound values may contain line endings and comments
-internally. A second top-level statement cannot begin on the same line after a completed statement.
+A document contains sections, array sections, array-entry separators,
+assignments, whitespace, and comments. A top-level assignment, section
+declaration, array-section declaration, or array-entry separator ends at LF,
+CRLF, or end of input. Compound values may contain line endings and comments
+internally. A second top-level statement cannot begin on the same line after a
+completed statement.
 
 ### Assignments
 
-An assignment consists of a path, an optional local type assertion, `=`, and one value. The path
-identifies the containing table and leaf key. Missing intermediate tables are created for dotted
-assignments and section paths. An assignment at an existing leaf is a `duplicate-key` error,
-including when the source spelling of an equivalent quoted or bare key differs.
+An assignment consists of a path, an optional local type assertion, `=`, and one
+value. The path identifies the containing table and the final key. Missing
+intermediate tables are created for dotted assignments and section paths. An
+assignment at an existing final key is a `duplicate-key` error, including when
+the source spelling of an equivalent quoted or bare key differs.
 
-Assignments retain their optional type assertion as declaration metadata. The assertion does not
-change the underlying value kind and does not declare a schema.
+Assignments retain their optional type assertion as declaration metadata. The
+assertion does not change the underlying value kind and does not declare a
+schema.
 
 ### Sections
 
-A section header consists of a path enclosed in brackets. It selects or creates an open table at
-that path. Reopening a section selects the same table and permits assignments not already present.
-Section paths are not assignments and do not create a value at a leaf beyond the table itself.
+A section header consists of a path enclosed in brackets. It selects or creates
+an open table at that path. Reopening a section selects the same table and
+permits assignments not already present. Section paths are not assignments and
+do not create a value at a leaf beyond the table itself.
 
-A table created by a section or dotted assignment may be extended. An inline-table value is a
-closed table value and cannot be reopened or extended by a later section or dotted assignment; such
-a declaration is `duplicate-or-conflicting-section`. A scalar or array at an intermediate path
+A table created by a section or dotted assignment may be extended. An
+inline-table value is a closed table value and cannot be reopened or extended by
+a later section or dotted assignment; such a declaration is
+`duplicate-or-conflicting-section`. A scalar or array at an intermediate path
 causes `scalar-table-conflict` when a child path or section requires a table.
 
-An array section header is a path enclosed in double brackets, `[[path]]`. It creates the array at
-the path when absent, appends one open table entry, and selects that entry. Repeating the same array
-section header appends another entry. A `---` line appends one more open table entry to the active
-array section and selects it. The separator is valid only while an array-section scope is active;
-otherwise it is an `unexpected-token` error.
+An array section header is a path enclosed in double brackets, `[[path]]`. It
+creates the array at the path when absent, appends one open table entry, and
+selects that entry. Repeating the same array section header appends another
+entry. A `---` line appends one more open table entry to the active array
+section and selects it. The separator is valid only while an array section is
+active; otherwise it is an `unexpected-token` error.
 
-While an array-section scope is active, assignments, comments, blank lines, and headers whose paths
-resolve through that array retain the scope. A header such as `[servers.tls]` after `[[servers]]`
-selects `tls` in the last `servers` entry. A header that moves to another table closes the scope.
-Path descent through an array-section array always selects its last entry. Arrays written as ordinary
-assignments, including inline arrays of tables, are opaque to path descent and cannot be extended by
-array-section headers.
+While an array section is active, assignments, comments, blank lines, and
+headers whose paths resolve through that array keep it active. A header such as
+`[servers.tls]` after `[[servers]]` selects `tls` in the last `servers` entry. A
+header that moves to another table ends that array section. A path that passes
+through an array created with `[[path]]` always uses the last entry. A path
+cannot pass through an array written in an assignment, even if it contains
+tables. An array-section header cannot add entries to such an array.
 
 ### Arrays
 
-Arrays are ordered and may contain any CFX value, including nested arrays and tables. Elements are
-separated by commas. A final comma before the closing bracket is optional. Whitespace and all
-comment forms are allowed between the opening delimiter, elements, commas, and closing delimiter.
-An omitted element, doubled comma, or missing closing delimiter is an `unexpected-token` error.
-An array created by `[[path]]` or `---` is still the ordinary `array` value kind. Its elements are
-open tables, and an indexed semantic path uses the spelling `path[0].member`. Inline arrays remain
-ordinary values and do not acquire open-entry path semantics.
+Arrays are ordered and may contain any CFX value, including nested arrays and
+tables. Elements are separated by commas. A final comma before the closing
+bracket is optional. Whitespace and all comment forms are allowed between the
+opening delimiter, elements, commas, and closing delimiter. An omitted element,
+doubled comma, or missing closing delimiter is an `unexpected-token` error. An
+array created by `[[path]]` or `---` is still the ordinary `array` value kind.
+Its elements are open tables. An indexed path such as `path[0].member`
+identifies a member of the first table.
 
 ### Inline tables
 
-Inline tables contain comma-separated key/value pairs enclosed in braces. Keys are single path
-components; dotted keys are not permitted inside an inline table. A final comma is optional.
-Keys are compared after decoding, and duplicates are `duplicate-key` errors. Whitespace and all
-comment forms are allowed at the full-trivia gaps between delimiters, pairs, values, and commas.
-The gap between an inline-table key and its `=` uses inline trivia, so only horizontal whitespace
-and block comments are allowed there. An inline table is a table value for type-assertion purposes
-but remains a closed table for section/path updates.
+Inline tables contain comma-separated key/value pairs enclosed in braces. Keys
+are single path components; dotted keys are not permitted inside an inline
+table. A final comma is optional. Keys are compared after decoding, and
+duplicates are `duplicate-key` errors. Spaces, tabs, line endings, and both
+kinds of comments are allowed between entries and around commas, inside the
+braces, and after `=` before a value. Between a key and its `=`, the grammar
+allows spaces, tabs, and block comments. An inline table is a table value for
+type-assertion purposes but remains a closed table for section/path updates.
 
 ## Type assertions
 
-An assertion follows a path, is separated by a colon, and is local to that assignment. Assertion
-names are ASCII and case-insensitive. The semantic result stores the lowercase name; source-preserving
-rendering retains the original spelling. The supported names and accepted kinds are:
+An assertion follows a path, is separated by a colon, and is local to that
+assignment. Assertion names are ASCII and case-insensitive. The parsed result
+stores the lowercase name; source-preserving rendering retains the original
+spelling. The supported names and accepted kinds are:
 
-| Assertion | Accepted value kinds |
-|---|---|
-| `string` | string |
-| `int` | integer |
-| `float` | float, or an integer exactly representable as binary64 |
-| `bool` | boolean |
-| `number` | integer or float |
-| `null` | null |
-| `array` | array |
-| `table` | table, including an inline table value |
+| Assertion | Accepted value kinds | |---|---| | `string` | string | | `int` |
+integer | | `float` | float, or an integer exactly representable as binary64 | |
+`bool` | boolean | | `number` | integer or float | | `null` | null | | `array` |
+array | | `table` | table, including an inline table value |
 
-Assertions validate without coercion. An integer accepted by `float` remains an integer. An
-integer is exactly representable as binary64 only when conversion to binary64 and conversion back
-to signed integer reproduce the original value. A known assertion applied to another kind is a
-`type-assertion-mismatch` positioned at the assertion name. An unknown assertion is an
-`unknown-type-assertion` positioned at its name. Value equality ignores assertions; semantic
-equivalence and canonical output include the normalized assertion.
+An assertion checks the type without converting the value. An integer accepted
+by `float` remains an integer. An integer is exactly representable as binary64
+only when conversion to binary64 and conversion back to signed integer reproduce
+the original value. A known assertion applied to another kind is a
+`type-assertion-mismatch` positioned at the assertion name. An unknown assertion
+is an `unknown-type-assertion` positioned at its name. Value equality ignores
+assertions; semantic equivalence and canonical output include the normalized
+assertion.
 
-Assertions attached to array-section entries use indexed paths such as `products[0].name`. The
-index is zero-based and identifies the corresponding table in the array. The same indexed spelling
-is used by semantic assertion metadata and canonical emission.
+Assertions attached to array-section entries use indexed paths such as
+`products[0].name`. The index is zero-based and identifies the corresponding
+table in the array. Use the same index when storing the assertion and writing
+canonical output.
 
 ## Duplicate and conflict rules
 
@@ -457,198 +462,215 @@ is used by semantic assertion metadata and canonical emission.
 - A section or dotted assignment that targets a closed inline table is
   `duplicate-or-conflicting-section`.
 - A scalar or array used as a table path component is `scalar-table-conflict`.
-- A `---` separator without an active array-section scope is `unexpected-token`.
-- An array-section header conflicting with a scalar, table, closed inline table, or opaque array
-  uses `scalar-table-conflict` or `duplicate-or-conflicting-section` according to the conflicting
-  declaration.
-- A table and a scalar cannot occupy the same semantic leaf.
+- A `---` separator without an active array section is `unexpected-token`.
+- An array-section header conflicting with a scalar, table, closed inline table,
+  or array written in an assignment uses `scalar-table-conflict` or
+  `duplicate-or-conflicting-section` according to the conflicting declaration.
+- A table and a scalar cannot occupy the same final key.
 - Duplicate keys inside an inline table are `duplicate-key`.
-- The source position of the first declaration is retained for duplicate and conflict diagnostics
-  when one exists.
+- The source position of the first declaration is retained for duplicate and
+  conflict diagnostics when one exists.
 
-## Stable diagnostics
+## Error codes and locations
 
-CFX implementations MUST expose a stable category, byte offset, line, and Unicode-scalar column
-for positioned parse failures. Diagnostic prose MAY differ. Category comparison MUST use the
-identifier, never diagnostic prose, localization, or host exception text. No numeric ordering of
-these categories is portable. The category names below are the exact CFX spellings.
+For a parse error with a location, implementations MUST report the error code,
+byte offset, line, and column. See
+[Encoding and source positions](#encoding-and-source-positions) for how to count
+each position. Implementations MAY phrase the accompanying error message
+differently. Compare errors by the code shown in the table, regardless of
+message text or any number an implementation assigns to the code.
 
-| Stable category | Use | Required source target or position |
-|---|---|---|
-| `invalid-utf8` | The first invalid UTF-8 byte. | The first invalid byte. |
-| `unexpected-token` | A token cannot begin the required production, including malformed compounds or comments. | The first token or scalar that makes the production impossible. |
-| `invalid-key` | A key component violates bare or quoted-key rules. | The first offending key byte/scalar or delimiter selected by this specification. |
-| `invalid-string` | A string is unterminated or contains a forbidden raw character. | The opening delimiter, offending scalar, or line ending selected by this specification. |
-| `invalid-escape` | A string escape or Unicode scalar escape is invalid. | The backslash introducing the escape. |
-| `invalid-number` | Numeric text violates the lexical grammar. | The first byte of the maximally scanned numeric candidate. |
-| `integer-overflow` | An integer is outside signed 64-bit range. | The first byte of the maximally scanned candidate. |
-| `float-underflow` | A nonzero finite float rounds to zero. | The first byte of the maximally scanned candidate. |
-| `non-finite-float` | A float conversion is non-finite or an explicit non-finite spelling is used. | The first byte of the maximally scanned candidate or spelling. |
-| `duplicate-key` | An assignment duplicates a key in its table. | The start of the second assignment path. The first declaration position is required in the diagnostic when it exists. |
-| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. | The start of the second section/path. The conflicting declaration position is required when it exists. |
-| `scalar-table-conflict` | A scalar or array conflicts with a required table path. | The start of the second assignment or section path. The first declaration position is required when it exists. |
-| `type-assertion-mismatch` | A known assertion does not accept the assigned value kind. | The assertion name. |
-| `unknown-type-assertion` | An assertion name is not supported. | The assertion name. |
-| `resource-limit` | An explicitly selected resource profile is exceeded. | The first byte, opening delimiter, declaration, token, or source range whose accounting would exceed the profile. |
-| `unsupported-representation` | A semantic value cannot be emitted without changing its CFX meaning. | No source position is required. |
+| Error code | When it occurs | Where to report it | |---|---|---| |
+`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
+`unexpected-token` | The input does not match the grammar at this point,
+including malformed compounds or comments. | The first token or character that
+violates the rule. | | `invalid-key` | A key component violates bare or
+quoted-key rules. | The first invalid byte or character, or the quote or bracket
+specified by the relevant rule. | | `invalid-string` | A string is unterminated
+or contains a forbidden raw character. | The opening delimiter, offending
+scalar, or line ending selected by this specification. | | `invalid-escape` | A
+string escape or Unicode scalar escape is invalid. | The backslash introducing
+the escape. | | `invalid-number` | Numeric text violates the lexical grammar. |
+The first byte of the full sequence of number characters. | | `integer-overflow`
+| An integer is outside signed 64-bit range. | The first byte of the full
+sequence of number characters. | | `float-underflow` | A nonzero finite float
+rounds to zero. | The first byte of the full sequence of number characters. | |
+`non-finite-float` | A float conversion is non-finite or an explicit non-finite
+spelling is used. | The first byte of the full sequence of number characters or
+spelling. | | `duplicate-key` | An assignment duplicates a key in its table. |
+The start of the second assignment path. The first declaration position is
+required in the diagnostic when it exists. | |
+`duplicate-or-conflicting-section` | A section/path targets a closed table or
+otherwise repeats a section declaration incompatibly. | The start of the second
+section/path. The conflicting declaration position is required when it exists. |
+| `scalar-table-conflict` | A scalar or array conflicts with a required table
+path. | The start of the second assignment or section path. The first
+declaration position is required when it exists. | | `type-assertion-mismatch` |
+A known assertion does not accept the assigned value kind. | The assertion name.
+| | `unknown-type-assertion` | An assertion name is not supported. | The
+assertion name. | | `resource-limit` | The input or output exceeds a configured
+limit. | The first byte, opening delimiter, declaration, token, or source range
+that would put the count over the limit. | | `unsupported-representation` |
+Writing a value would change its CFX meaning. | No source position is required.
+|
 
-A parser that reports a categorized parse error MUST use one of the category spellings listed above.
-The C library may instead return `CFX_STATUS_UNSUPPORTED_REPRESENTATION` for a float candidate that
-exceeds its conversion-buffer limit, before assigning a parse category.
+A parser that reports a categorized parse error MUST use one of the category
+spellings listed above. In the C implementation, float candidates of 256 bytes
+or more exceed the conversion buffer. The library returns
+`CFX_STATUS_UNSUPPORTED_REPRESENTATION` before numeric conversion or underflow
+classification.
 
-## Resource accounting
+## Resource limits
 
-Resource limits do not change CFX grammar or semantic values. An explicit specification profile MAY
-impose finite limits. This specification defines the logical accounting and failure positions used
-when such a profile is selected; profile defaults and configuration interfaces are not language
-rules.
+An implementation may enforce configured limits on input or output. These limits
+affect whether an operation succeeds. The grammar and the values it defines stay
+the same.
 
-### Accounting rules
+### What counts toward each limit
 
-The following counters are logical counters, not host allocation sizes:
+Use the counts below regardless of how much memory an implementation uses.
 
-- **Input bytes** count the complete original input, including an accepted BOM. A selected profile
-  rejects at the first input byte whose inclusion would exceed its limit. Input accounting is
-  independent of decoded string or key expansion.
-- **Nesting depth** applies to CFX container and path transitions below the root. The root has
-  depth zero; an array or table value at the first level has depth one. A path-created table and
-  each nested array or table transition count once.
-- **Total values** count each semantic value node once, before it is stored. The root is
-  structural and every scalar, array, inline table, and path-created/open table below it
-  contributes once. An array-section array and each appended open table entry contribute once.
-  CFX table members' values are counted recursively. Type assertions, comments,
-  whitespace, and source delimiters do not count.
-- **Table entries** count each key/value member inserted into any semantic table once, in one
-  global document counter. A path-created table member and each inline-table member count when
-  created. Reopening a section adds only new members. A duplicate does not create a successful
-  member. The root table itself is not an entry.
-- **Array elements** count each element of its containing CFX array. The count is per array, not a
-  replacement for any global value limit. Nested arrays each have their own element counter, and
-  an empty array has zero elements. Each `[[path]]` or `---` entry charges one element in its
-  containing array before the entry is appended.
-- **String bytes** count UTF-8 bytes in decoded semantic string values after quote and escape
-  processing. The count is global across the document; an empty string contributes zero. CFX
-  assertion names and other metadata are not string values.
-- **Key bytes** count UTF-8 bytes in decoded semantic key components. Bare keys, quoted key
-  components, section names, dotted path components, and inline-table keys are counted. The count
-  is global; structural path-separator dots, brackets, quotes, and escape source bytes are not
-  decoded key bytes, while a literal dot inside a quoted key component is a decoded key byte.
-- **Retained comment bytes** count source bytes of comments retained by a source-preserving
-  representation, including the marker, comment text, and its source line-ending bytes. A parse
-  that discards comments does not charge this counter.
-- **Output bytes** count bytes before appending them to the canonical or source-preserving result. If a
-  limit would be exceeded, the operation fails with no successful output. Output accounting is
-  based on emitted UTF-8/source bytes, not characters.
+- **Input bytes** count the complete original input, including an accepted BOM.
+  A parser with an input limit stops at the first input byte that would exceed
+  the limit. Count the original bytes before decoding strings or keys.
+- **Nesting depth** applies to CFX container and path transitions below the
+  root. The root has depth zero; an array or table value at the first level has
+  depth one. A path-created table and each nested array or table transition
+  count once.
+- **Total values** count each semantic value node once, before it is stored. The
+  root is structural and every scalar, array, inline table, and
+  path-created/open table below it contributes once. An array-section array and
+  each appended open table entry contribute once. CFX table members' values are
+  counted recursively. Type assertions, comments, whitespace, and source
+  delimiters do not count.
+- **Table entries** count each key/value member inserted into any semantic table
+  once, in one global document counter. A path-created table member and each
+  inline-table member count when created. Reopening a section adds only new
+  members. A duplicate does not create a successful member. The root table
+  itself is not an entry.
+- **Array elements** count each element of its containing CFX array. The count
+  is per array, not a replacement for any global value limit. Nested arrays each
+  have their own element counter, and an empty array has zero elements. Each
+  `[[path]]` or `---` entry charges one element in its containing array before
+  the entry is appended.
+- **String bytes** count UTF-8 bytes in decoded semantic string values after
+  quote and escape processing. The count is global across the document; an empty
+  string contributes zero. CFX assertion names and other metadata are not string
+  values.
+- **Key bytes** count UTF-8 bytes in decoded keys and key components. Bare keys,
+  quoted key components, section names, dotted path components, and inline-table
+  keys are counted. The count is global; structural path-separator dots,
+  brackets, quotes, and escape source bytes are not decoded key bytes, while a
+  literal dot inside a quoted key component is a decoded key byte.
+- **Retained comment bytes** count source bytes of comments retained by a
+  source-preserving representation, including the marker, comment text, and its
+  source line-ending bytes. A parse that discards comments does not charge this
+  counter.
+- **Output bytes** count bytes before appending them to the canonical or
+  source-preserving result. If a limit would be exceeded, the operation fails
+  with no successful output. Output accounting is based on emitted UTF-8/source
+  bytes, not characters.
 
-When a selected profile rejects input, the failure is positioned before the source range whose
-accounting would exceed the profile. For an input-byte limit, this is the first input byte whose
-inclusion would exceed the limit. For nesting depth, it is the opening delimiter or path-created
-table transition whose inclusion would exceed the limit.
+Report a limit error where the input first puts the count over the limit. For an
+input-byte limit, report the first byte that would exceed it. For nesting depth,
+it is the opening delimiter or path-created table transition whose inclusion
+would exceed the limit.
 
-The limit fixtures select dimensions explicitly: `input.limits` sets `input-bytes=64`,
-`too-large.limits` sets `input-bytes=1`, and `shallow-array.limits` and `deep-array.limits` set
-`nesting-depth=1`.
+## Canonical output
 
-## Canonical encoding
-
-Canonical encoding serializes the semantic result without comments or source trivia.
+Canonical output writes the parsed result in a standard form and omits comments.
 
 1. Output is valid UTF-8 with LF line endings.
-2. At every table level, direct assignments, including inline table and inline array values, are
-   emitted before section blocks.
-3. Direct assignment keys are sorted by decoded key components using lexicographic UTF-8 byte
+1. At every table level, direct assignments, including inline table and inline
+   array values, are emitted before section blocks.
+1. Direct assignment keys are sorted by decoded key components in UTF-8 byte
    order.
-4. After direct assignments, all section blocks opened from that table level are emitted in one
-   sequence sorted by decoded child path using the same byte order. Ordinary child tables and
-   array-section blocks participate in this one ordering sequence. Section paths compare
-   component by component.
-5. Every open child table, whether created by a section or by a dotted assignment, is emitted using
-   a canonical section header. Dotted assignments are therefore normalized into their path-created
-   table and leaf assignment representation. Structural parent tables introduced only to reach a
-   descendant are not emitted as empty sections; the descendant section header carries the full path.
-   A table-valued direct assignment is emitted as an inline table; closed inline tables are never
-   converted into sections. A nonempty array whose direct elements are all tables is emitted at a
-   table level that has not descended through an array entry as an array-section block: the first
-   entry uses `[[path]]`, later entries use `---`, and each entry's direct members precede its child
-   sections. Empty arrays, mixed arrays, and arrays nested inside another array remain inline. If
-   retaining an array-level assertion requires an inline assignment, that assignment remains inline
-   because the array-section header has no assertion position.
-6. Bare keys are used when representable; otherwise canonical basic quoted keys use minimal
-   escaping. Quoted and bare spellings of equal decoded keys therefore canonicalize identically.
-   Section headers contain no interior padding (`[path]`), and path dots have no surrounding padding.
-7. Assignments use exactly one ASCII space on each side of `=`. A type assertion, when present, is
-   adjacent to its path with `:` and is emitted using a lowercase assertion name.
-8. Booleans and null use lowercase spellings.
-9. Arrays use comma-space separators, no trailing comma, and no interior padding except where a
-   multiline value is required. Inline tables use `key = value` pairs, a single space after `{`
-   and before `}` when nonempty, comma-space separators, and no trailing comma.
-10. Basic strings are used when the semantic string contains no LF. A string containing LF uses the
-   canonical multiline form with LF body line endings and no indentation stripping. Basic-string
-   escapes are minimal. In multiline bodies, every `"` and `\\` is escaped, control characters use
-   the defined lowercase names, and Unicode escapes use uppercase hexadecimal digits. This rule is
-   deterministic even when quote characters occur adjacent to the closing delimiter.
-11. Finite floats use the shortest decimal representation that round-trips to the same binary64
-      under round-to-nearest, ties-to-even, subject first to the required notation selected below.
-      The notation rule takes precedence over total character length: fixed notation is used for
-      decimal exponents from -6 through 20 inclusive, and scientific notation is used otherwise.
-      Within the selected notation, ties choose the shortest representation and then the
-      lexicographically smallest normalized spelling. A normalized candidate has no leading zeros
-      in its significand, no trailing fractional zeros, a lowercase `e` when scientific notation is
-      used, no leading plus sign, and no leading zeros in its exponent. A scientific notation
-      spelling has one digit before the decimal point. Fixed notation places the decimal point
-      according to the selected decimal exponent and retains `.0` when its fractional part would
-      otherwise be empty. A float spelling always contains a decimal point or exponent. Negative
-      zero is emitted as `-0.0`.
-12. At each document level, direct-assignment output and section-block output are separated by
-     exactly one empty LF line. Consecutive section blocks are separated by exactly one empty LF line.
-     Array-section entries retain array order, have one empty LF line before each later `---`
-     separator, and use the same block spacing before and after the array-section block. No leading
-     or trailing empty line is emitted.
-13. An empty document encodes as zero bytes. A non-empty document ends with exactly one LF.
+1. After direct assignments, all section blocks opened from that table level are
+   emitted in one sequence sorted by decoded child path using the same byte
+   order. Ordinary child tables and array-section blocks participate in this one
+   ordering sequence. Section paths compare component by component.
+1. Every open child table, whether created by a section or by a dotted
+   assignment, is emitted using a canonical section header. Dotted assignments
+   are therefore normalized into their path-created table and leaf assignment
+   representation. Structural parent tables introduced only to reach a
+   descendant are not emitted as empty sections; the descendant section header
+   carries the full path. A table-valued direct assignment is emitted as an
+   inline table; closed inline tables are never converted into sections. A
+   nonempty array whose direct elements are all tables is emitted at a table
+   level that has not descended through an array entry as an array-section
+   block: the first entry uses `[[path]]`, later entries use `---`, and each
+   entry's direct members precede its child sections. Empty arrays, mixed
+   arrays, and arrays nested inside another array remain inline. If retaining an
+   array-level assertion requires an inline assignment, that assignment remains
+   inline because the array-section header has no assertion position.
+1. Emit bare keys wherever possible, except that `---` is always quoted. Use a
+   basic quoted key with minimal escaping for other keys that require quotes.
+   Section headers contain no interior padding (`[path]`), and path dots have no
+   surrounding padding.
+1. Assignments use exactly one ASCII space on each side of `=`. A type
+   assertion, when present, is adjacent to its path with `:` and is emitted
+   using a lowercase assertion name.
+1. Booleans and null use lowercase spellings.
+1. Arrays use comma-space separators, no trailing comma, and no interior padding
+   except where a multiline value is required. Inline tables use `key = value`
+   pairs, a single space after `{` and before `}` when nonempty, comma-space
+   separators, and no trailing comma.
+1. Basic strings are used when the semantic string contains no LF. A string
+   containing LF uses the canonical multiline form with LF body line endings and
+   no indentation stripping. Basic-string escapes are minimal. In multiline
+   bodies, every `"` and `\\` is escaped, control characters use the defined
+   lowercase names, and Unicode escapes use uppercase hexadecimal digits. This
+   rule is deterministic even when quote characters occur adjacent to the
+   closing delimiter.
+1. Finite floats use the shortest decimal representation that round-trips to the
+   same binary64 under round-to-nearest, ties-to-even, subject first to the
+   required notation selected below. The notation rule takes precedence over
+   total character length: fixed notation is used for decimal exponents from -6
+   through 20 inclusive, and scientific notation is used otherwise. Within the
+   selected notation, ties choose the shortest representation and then the
+   lexicographically smallest normalized spelling. A normalized candidate has no
+   leading zeros in its significand, no trailing fractional zeros, a lowercase
+   `e` when scientific notation is used, no leading plus sign, and no leading
+   zeros in its exponent. A scientific notation spelling has one digit before
+   the decimal point. Fixed notation places the decimal point according to the
+   selected decimal exponent and retains `.0` when its fractional part would
+   otherwise be empty. A float spelling always contains a decimal point or
+   exponent. Negative zero is emitted as `-0.0`.
+1. At each document level, direct-assignment output and section-block output are
+   separated by exactly one empty LF line. Consecutive section blocks are
+   separated by exactly one empty LF line. Array-section entries retain array
+   order, have one empty LF line before each later `---` separator, and use the
+   same block spacing before and after the array-section block. No leading or
+   trailing empty line is emitted.
+1. An empty root table encodes as zero bytes. Nonempty output ends with exactly
+   one LF.
 
-Canonical output MUST reparse to an equivalent semantic result. It MUST fail with
-`unsupported-representation` if a value cannot be encoded without changing its semantic kind or
-value.
+Canonical output MUST reparse to an equivalent parsed result. It MUST fail with
+`unsupported-representation` if a value cannot be encoded without changing its
+semantic kind or value.
 
-## Source-preserving rendering
+## Source-preserving output
 
-Source-preserving rendering is separate from the semantic result. If an implementation provides
-it, rendering an unmodified valid CFX source MUST preserve:
+Source-preserving rendering is separate from the parsed result. If an
+implementation provides it, rendering an unmodified valid CFX source MUST
+reproduce the input byte-for-byte, including
 
 - the BOM and exact line endings;
-- final-newline presence, whitespace, blank lines, and comments of all three forms;
-- source order, key spelling, quote style, escape spelling, and numeric lexemes;
+- final-newline presence, whitespace, blank lines, and comments of all three
+  forms;
+- source order, key spelling, quote style, escape spelling, and numeric
+  spellings;
 - section versus dotted-assignment representation;
 - array and inline-table layout, comments, and trailing commas;
-- array-section headers, entry separators, entry boundaries, and the exact source spelling of paths;
+- array-section headers, entry separators, entry boundaries, and the exact
+  source spelling of paths;
 - multiline-string delimiters, body bytes, and type-assertion spelling.
 
-The semantic result retains normalized assertion metadata but does not retain source trivia. This
-specification does not define source-preserving data structures or editing operations.
+The parsed result keeps lowercase assertion names. Source-preserving output
+keeps their original spelling. Host APIs and editing operations are outside this
+specification.
 
-## Executable examples and coverage
-
-The executable fixture corpus uses five flat category directories in
-[`tests/fixtures/spec/cfx/`](../tests/fixtures/spec/cfx/). A source file and its artifacts are
-sibling files with one stem. Valid cases use `<stem>.expected.values`, invalid cases use
-`<stem>.expected.error`, canonical cases use both expected values and `<stem>.expected.output`,
-ordinary lossless cases use expected output, and limits cases use `<stem>.limits` plus expected
-values or an expected error. An optional lossless modification case also carries
-`<stem>.changes` together with post-change `<stem>.expected.values` and
-`<stem>.expected.output`. The `.changes` file holds plain-text configuration-modification
-instructions for a host configuration-modification API; it is not CFX grammar. The specification
-tests scan these directories deterministically; there is no separate index or validator command.
-
-The specification corpus covers all scalar kinds, numeric boundaries, quoted Unicode keys, literal dots,
-dotted paths and sections, array sections and `---` scope transitions, indexed entry assertions,
-arrays, inline tables, trailing commas, all eight assertion names, positive and negative assertion
-cases, exact integer-to-float boundaries, assertion mismatches and unknown names, all comment forms,
-all defined escape families and Unicode scalar boundaries, multiline strings, duplicate and path
-conflicts, invalid strings, numbers, valid and invalid UTF-8, BOM handling, canonical ordering,
-source-preserving identity, optional configuration-modification cases under lossless, and per-case
-limit settings. Every source has its expected artifact beside it.
-
-## Explicit non-features
+## Features outside this format
 
 CFX does not define:
 
@@ -659,6 +681,4 @@ CFX does not define:
 - automatic string-to-number conversion;
 - non-finite numeric values;
 - implementation-specific custom tags;
-- incremental stream parsing without a separately approved stream contract.
-
-Last reviewed: 2026-09-22
+- an incremental stream parsing protocol.

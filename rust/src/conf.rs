@@ -1,16 +1,8 @@
-use crate::document::Document;
+use crate::config::Config;
 use crate::error::Result;
 
-pub(crate) fn parse(
-    source: &[u8],
-    options: &crate::limits::Options,
-    filename: Option<&str>,
-) -> Result<Document> {
-    crate::parser::parse_line(source, crate::Mode::ModeConf, options, filename)
-}
-
-pub fn parse_conf(source: &[u8]) -> Result<Document> {
-    crate::parser::parse(source, crate::Mode::ModeConf)
+pub fn parse_conf(source: &[u8]) -> Result<Config> {
+    crate::parser::parse_bytes(source, crate::Mode::ModeConf)
 }
 
 #[cfg(test)]
@@ -41,7 +33,7 @@ mod tests {
             parse_conf(b"z = last\na = first\n[b-section]\nx = two\n[a-section]\nx = one\n")
                 .unwrap();
         assert_eq!(
-            document.canonical().unwrap(),
+            document.encode().unwrap(),
             b"a = first\nz = last\n\n[a-section]\nx = one\n\n[b-section]\nx = two\n"
         );
     }

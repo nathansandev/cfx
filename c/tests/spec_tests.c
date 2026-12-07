@@ -161,7 +161,8 @@ static int apply_limits(cfx_parse_options_t *options, const char *path) {
     free(text); return 1;
 }
 
-static int check_expected_values(cfx_instance_t *instance, cfx_document_t *document,
+static int check_expected_values(cfx_instance_t *instance, cfx_config_t *config,
+                                 cfx_syntax_document_t *syntax,
                                  const char *path) {
     uint64_t size = 0; char *text = read_file(path, &size); if (!text) return 1;
     (void)size;
@@ -178,7 +179,8 @@ static int check_expected_values(cfx_instance_t *instance, cfx_document_t *docum
         if (!kind || !pointer) { free(text); return 0; }
         cfx_path_t *target = NULL; cfx_value_t *actual = NULL;
         if (!make_path(instance, pointer, &target) ||
-            cfx_document_lookup(document, target, &actual, NULL) != CFX_STATUS_OK) {
+            (syntax ? cfx_syntax_document_lookup(syntax, target, &actual, NULL)
+                    : cfx_config_lookup(config, target, &actual, NULL)) != CFX_STATUS_OK) {
             if (target) cfx_path_release(target); free(text); return 0;
         }
         cfx_value_kind_t actual_kind = 0;
@@ -215,7 +217,7 @@ static int check_expected_values(cfx_instance_t *instance, cfx_document_t *docum
         } else if (!strcmp(kind, "string")) {
             const uint64_t source_capacity = (uint64_t)strlen(literal ? literal : "") + 16;
             char *source = (char *)malloc((size_t)source_capacity);
-            cfx_document_t *expected_document = NULL;
+            cfx_config_t *expected_document = NULL;
             cfx_value_t *expected_value = NULL;
             cfx_path_t *expected_path = NULL;
             if (!source) okay = 0;
@@ -226,7 +228,7 @@ static int check_expected_values(cfx_instance_t *instance, cfx_document_t *docum
             }
             if (okay) {
                 okay = make_path(instance, "/item", &expected_path) &&
-                       cfx_document_lookup(expected_document, expected_path, &expected_value, NULL) == CFX_STATUS_OK;
+                       cfx_config_lookup(expected_document, expected_path, &expected_value, NULL) == CFX_STATUS_OK;
             }
             if (okay) {
                 const uint8_t *actual_data = NULL, *expected_data = NULL;
@@ -237,7 +239,7 @@ static int check_expected_values(cfx_instance_t *instance, cfx_document_t *docum
                        actual_size == expected_size && (!actual_size || !memcmp(actual_data, expected_data, (size_t)actual_size));
             }
             if (expected_path) cfx_path_release(expected_path);
-            if (expected_document) cfx_document_release(expected_document);
+            if (expected_document) cfx_config_release(expected_document);
             free(source);
         } else if (!strcmp(kind, "assertion")) {
             uint8_t present = 0; const uint8_t *name = NULL; uint64_t name_size = 0;
@@ -252,7 +254,7 @@ static int check_expected_values(cfx_instance_t *instance, cfx_document_t *docum
     free(text); return 1;
 }
 
-static int apply_changes(cfx_instance_t *instance, cfx_document_t *document, const char *path) {
+static int apply_changes(cfx_instance_t *instance, cfx_syntax_document_t *document, const char *path) {
     uint64_t size = 0; char *text = read_file(path, &size); if (!text) return 0;
     uint64_t revision = 0; char *line = text;
     while (line && *line) {
@@ -267,21 +269,21 @@ static int apply_changes(cfx_instance_t *instance, cfx_document_t *document, con
         if (!strcmp(op, "replace-scalar") || !strcmp(op, "insert-assignment") || !strcmp(op, "append-array") || !strcmp(op, "append-array-entry")) {
             if (!kind || !literal || !make_builder(instance, kind, literal, &builder)) { cfx_path_release(target); free(text); return 0; }
         }
-        if (!strcmp(op, "replace-scalar")) status = cfx_document_replace_scalar(document, target, builder, revision, &error);
-        else if (!strcmp(op, "insert-assignment")) status = cfx_document_insert_assignment(document, target, builder, revision, &error);
-        else if (!strcmp(op, "remove-assignment")) status = cfx_document_remove_assignment(document, target, revision, &error);
-        else if (!strcmp(op, "create-table")) status = cfx_document_create_table(document, target, revision, &error);
-        else if (!strcmp(op, "remove-table")) status = cfx_document_remove_table(document, target, revision, &error);
-        else if (!strcmp(op, "append-array")) status = cfx_document_append_array(document, target, builder, revision, &error);
-        else if (!strcmp(op, "remove-array-element")) status = cfx_document_remove_array_element(document, target, strtoull(kind, NULL, 10), revision, &error);
-        else if (!strcmp(op, "append-array-entry")) status = cfx_document_append_array_entry(document, target, builder, revision, &error);
-        else if (!strcmp(op, "remove-array-entry")) status = cfx_document_remove_array_entry(document, target, strtoull(kind, NULL, 10), revision, &error);
-        else if (!strcmp(op, "set-assertion")) status = cfx_document_set_assertion(document, target, (const uint8_t *)kind, (uint64_t)strlen(kind), revision, &error);
-        else if (!strcmp(op, "remove-assertion")) status = cfx_document_remove_assertion(document, target, revision, &error);
+        if (!strcmp(op, "replace-scalar")) status = cfx_syntax_document_replace_scalar(document, target, builder, revision, &error);
+        else if (!strcmp(op, "insert-assignment")) status = cfx_syntax_document_insert_assignment(document, target, builder, revision, &error);
+        else if (!strcmp(op, "remove-assignment")) status = cfx_syntax_document_remove_assignment(document, target, revision, &error);
+        else if (!strcmp(op, "create-table")) status = cfx_syntax_document_create_section(document, target, revision, &error);
+        else if (!strcmp(op, "remove-table")) status = cfx_syntax_document_remove_section(document, target, revision, &error);
+        else if (!strcmp(op, "append-array")) status = cfx_syntax_document_append_array_element(document, target, builder, revision, &error);
+        else if (!strcmp(op, "remove-array-element")) status = cfx_syntax_document_remove_array_element(document, target, strtoull(kind, NULL, 10), revision, &error);
+        else if (!strcmp(op, "append-array-entry")) status = cfx_syntax_document_append_array_table_entry(document, target, builder, revision, &error);
+        else if (!strcmp(op, "remove-array-entry")) status = cfx_syntax_document_remove_array_table_entry(document, target, strtoull(kind, NULL, 10), revision, &error);
+        else if (!strcmp(op, "set-assertion")) status = cfx_syntax_document_set_assertion(document, target, (const uint8_t *)kind, (uint64_t)strlen(kind), revision, &error);
+        else if (!strcmp(op, "remove-assertion")) status = cfx_syntax_document_remove_assertion(document, target, revision, &error);
         else { if (error) cfx_error_release(error); if (builder) cfx_value_builder_release(builder); cfx_path_release(target); free(text); return 0; }
         if (status != CFX_STATUS_OK) { if (error) cfx_error_release(error); if (builder) cfx_value_builder_release(builder); cfx_path_release(target); free(text); return 0; }
         if (error) cfx_error_release(error); if (builder) cfx_value_builder_release(builder); cfx_path_release(target);
-        if (cfx_document_revision(document, &revision) != CFX_STATUS_OK) { free(text); return 0; }
+        if (cfx_syntax_document_revision(document, &revision) != CFX_STATUS_OK) { free(text); return 0; }
         line = end ? end + 1 : NULL;
     }
     free(text); return 1;
@@ -298,29 +300,52 @@ static int run_fixture(cfx_instance_t *instance, const char *language, const cha
     (void)snprintf(limits_path, sizeof(limits_path), "%s.limits", base);
     (void)snprintf(changes, sizeof(changes), "%s.changes", base);
     uint64_t input_size = 0; char *input = read_file(source_path, &input_size); if (!input) return 0;
-    cfx_parse_options_t *options = NULL; cfx_document_t *document = NULL; cfx_error_t *error = NULL;
+    cfx_parse_options_t *options = NULL;
+    cfx_config_t *config = NULL;
+    cfx_syntax_document_t *syntax = NULL;
+    cfx_error_t *error = NULL;
     if (cfx_parse_options_create(instance, &options, NULL) != CFX_STATUS_OK ||
-        cfx_parse_options_set_layer(options, !strcmp(category, "lossless") ? CFX_DOCUMENT_LAYER_LOSSLESS : CFX_DOCUMENT_LAYER_SEMANTIC, NULL) != CFX_STATUS_OK ||
-        !apply_limits(options, limits_path)) { if (options) cfx_parse_options_release(options); free(input); return 0; }
-    cfx_status_t status = cfx_parse_bytes(instance, mode_for(language), (const uint8_t *)input, input_size, options, &document, &error);
-    cfx_parse_options_release(options); free(input);
+        !apply_limits(options, limits_path)) {
+        if (options) cfx_parse_options_release(options);
+        free(input);
+        return 0;
+    }
+    cfx_mode_t mode = mode_for(language);
+    cfx_status_t status = !strcmp(category, "lossless")
+        ? cfx_parse_syntax_bytes(instance, mode, (const uint8_t *)input, input_size,
+                                 options, &syntax, &error)
+        : cfx_parse_bytes(instance, mode, (const uint8_t *)input, input_size,
+                          options, &config, &error);
+    cfx_parse_options_release(options);
+    free(input);
+    int okay = status == CFX_STATUS_OK;
     if (exists(expected_error)) {
-        int okay = status == expected_status_for_error(expected_error) && error &&
-                   check_expected_error(expected_error, error);
-        if (error) cfx_error_release(error);
-        return okay;
+        okay = status == expected_status_for_error(expected_error) && error &&
+               check_expected_error(expected_error, error);
+    } else if (okay) {
+        if (exists(changes)) okay = syntax && apply_changes(instance, syntax, changes);
+        if (okay && exists(expected_values))
+            okay = check_expected_values(instance, config, syntax, expected_values);
+        if (okay && exists(expected_output)) {
+            uint64_t expected_size = 0;
+            char *expected = read_file(expected_output, &expected_size);
+            cfx_buffer_t *buffer = NULL;
+            status = syntax ? cfx_syntax_document_render_to_buffer(syntax, &buffer, NULL)
+                            : cfx_config_encode_to_buffer(config, &buffer, NULL);
+            const uint8_t *actual = NULL;
+            uint64_t actual_size = 0;
+            okay = expected && status == CFX_STATUS_OK &&
+                   cfx_buffer_data(buffer, &actual, &actual_size) == CFX_STATUS_OK &&
+                   actual_size == expected_size &&
+                   (!actual_size || !memcmp(actual, expected, (size_t)expected_size));
+            if (buffer) cfx_buffer_release(buffer);
+            free(expected);
+        }
     }
-    if (status != CFX_STATUS_OK || !document) { if (error) cfx_error_release(error); return 0; }
     if (error) cfx_error_release(error);
-    if (exists(changes) && !apply_changes(instance, document, changes)) { cfx_document_release(document); return 0; }
-    if (exists(expected_values) && !check_expected_values(instance, document, expected_values)) { cfx_document_release(document); return 0; }
-    if (exists(expected_output)) {
-        uint64_t expected_size = 0; char *expected = read_file(expected_output, &expected_size); cfx_buffer_t *buffer = NULL;
-        int okay = expected && cfx_document_to_buffer(document, (!strcmp(category, "lossless") || exists(changes)) ? CFX_OUTPUT_LOSSLESS : CFX_OUTPUT_CANONICAL, &buffer, NULL) == CFX_STATUS_OK;
-        const uint8_t *actual = NULL; uint64_t actual_size = 0; if (okay) okay = cfx_buffer_data(buffer, &actual, &actual_size) == CFX_STATUS_OK && actual_size == expected_size && (!actual_size || !memcmp(actual, expected, (size_t)expected_size));
-        if (buffer) cfx_buffer_release(buffer); free(expected); if (!okay) { cfx_document_release(document); return 0; }
-    }
-    cfx_document_release(document); return 1;
+    if (syntax) cfx_syntax_document_release(syntax);
+    if (config) cfx_config_release(config);
+    return okay;
 }
 
 static int compare_stems(const void *left, const void *right) {

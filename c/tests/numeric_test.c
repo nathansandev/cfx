@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
     const int exceptions = fetestexcept(FE_ALL_EXCEPT);
 
     cfx_instance_t *instance = NULL;
-    cfx_document_t *document = NULL;
+    cfx_config_t *document = NULL;
     assert(cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL) == CFX_STATUS_OK);
     assert(cfx_parse_bytes(instance, CFX_MODE_CFX, source, sizeof(source) - 1, NULL, &document, NULL) ==
            CFX_STATUS_OK);
@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     assert(strcmp(localeconv()->decimal_point, decimal_point) == 0);
 
     cfx_value_t *root = NULL;
-    assert(cfx_document_root(document, &root) == CFX_STATUS_OK);
+    assert(cfx_config_root(document, &root) == CFX_STATUS_OK);
     assert_float_bits(root, "fraction", UINT64_C(0x40091eb851eb851f));
     assert_float_bits(root, "tie", UINT64_C(0x3ff0000000000000));
     assert_float_bits(root, "zero", UINT64_C(0x8000000000000000));
@@ -62,14 +62,14 @@ int main(int argc, char **argv) {
     cfx_buffer_t *buffer = NULL;
     const uint8_t *data = NULL;
     uint64_t size = 0;
-    assert(cfx_document_to_buffer(document, CFX_OUTPUT_CANONICAL, &buffer, NULL) == CFX_STATUS_OK);
+    assert(cfx_config_encode_to_buffer(document, &buffer, NULL) == CFX_STATUS_OK);
     assert(fegetround() == FE_UPWARD && fetestexcept(FE_ALL_EXCEPT) == exceptions);
     assert(strcmp(localeconv()->decimal_point, decimal_point) == 0);
     assert(cfx_buffer_data(buffer, &data, &size) == CFX_STATUS_OK);
     assert(size == sizeof(expected) - 1 && memcmp(data, expected, sizeof(expected) - 1) == 0);
 
     assert(cfx_buffer_release(buffer) == CFX_STATUS_OK);
-    assert(cfx_document_release(document) == CFX_STATUS_OK);
+    assert(cfx_config_release(document) == CFX_STATUS_OK);
     assert(cfx_instance_release(instance) == CFX_STATUS_OK);
     assert(fesetenv(&original) == 0);
     return 0;

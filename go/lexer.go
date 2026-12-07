@@ -5,14 +5,14 @@ import (
 	"unicode/utf8"
 )
 
-func tokenAt(source []byte, kind CSTTokenKind, start, end int) CSTToken {
+func tokenAt(source []byte, kind SyntaxTokenKind, start, end int) SyntaxToken {
 	pos := makePosition(source, start)
-	return CSTToken{Kind: kind, Start: start, End: end, Line: pos.Line, Column: pos.Column,
+	return SyntaxToken{Kind: kind, Start: start, End: end, Line: pos.Line, Column: pos.Column,
 		Text: string(source[start:end])}
 }
 
-func tokenAtPosition(source []byte, kind CSTTokenKind, start, end, line, column int) CSTToken {
-	return CSTToken{Kind: kind, Start: start, End: end, Line: line, Column: column,
+func tokenAtPosition(source []byte, kind SyntaxTokenKind, start, end, line, column int) SyntaxToken {
+	return SyntaxToken{Kind: kind, Start: start, End: end, Line: line, Column: column,
 		Text: string(source[start:end])}
 }
 
@@ -43,64 +43,64 @@ func advancePosition(source []byte, line, column *int) {
 	}
 }
 
-func lexLineSyntax(source []byte, mode Mode, filename string) []CSTToken {
+func lexLineSyntax(source []byte, mode Mode, filename string) []SyntaxToken {
 	_ = filename
-	var tokens []CSTToken
+	var tokens []SyntaxToken
 	pos := 0
 	line, column := 1, 1
 	if hasBOM(source) {
-		tokens = append(tokens, tokenAtPosition(source, CSTTokenBOM, 0, 3, line, column))
+		tokens = append(tokens, tokenAtPosition(source, SyntaxTokenBOM, 0, 3, line, column))
 		pos = 3
 	}
 	for pos < len(source) {
 		start := pos
 		tokenLine, tokenColumn := line, column
 		b := source[pos]
-		kind := CSTTokenError
+		kind := SyntaxTokenError
 		switch {
 		case b == '\n':
 			pos++
-			kind = CSTTokenNewline
+			kind = SyntaxTokenNewline
 		case b == '\r' && pos+1 < len(source) && source[pos+1] == '\n':
 			pos += 2
-			kind = CSTTokenNewline
+			kind = SyntaxTokenNewline
 		case b == ' ' || b == '\t':
 			pos++
 			for pos < len(source) && (source[pos] == ' ' || source[pos] == '\t') {
 				pos++
 			}
-			kind = CSTTokenWhitespace
+			kind = SyntaxTokenWhitespace
 		case b == '#' || (mode == ModeIni && b == ';'):
 			pos++
 			for pos < len(source) && source[pos] != '\n' && source[pos] != '\r' {
 				pos++
 			}
-			kind = CSTTokenComment
+			kind = SyntaxTokenComment
 		case b == '"':
 			pos = scanLineString(source, pos)
-			kind = CSTTokenString
+			kind = SyntaxTokenString
 		case isLinePunctuation(b):
 			pos++
-			kind = CSTTokenPunctuation
+			kind = SyntaxTokenPunctuation
 		default:
-			// A line-oriented CST retains raw values.  The lexer still
-			// groups ordinary UTF-8 runs as bare-key-ish tokens for CST
+			// A line-oriented SyntaxDocument retains raw values.  The lexer still
+			// groups ordinary UTF-8 runs as bare-key-ish tokens for SyntaxDocument
 			// inspection; the language parser applies the stricter key and
 			// value rules in context.
 			for pos < len(source) && !isLineTokenBoundary(source, pos, mode) {
 				pos++
 			}
-			kind = CSTTokenBareKey
+			kind = SyntaxTokenBareKey
 			if start == pos {
 				pos++
-				kind = CSTTokenError
+				kind = SyntaxTokenError
 			}
 		}
 		tokens = append(tokens, tokenAtPosition(source, kind, start, pos, tokenLine, tokenColumn))
 		advancePosition(source[start:pos], &line, &column)
 	}
 	end := len(source)
-	tokens = append(tokens, tokenAtPosition(source, CSTTokenEOF, end, end, line, column))
+	tokens = append(tokens, tokenAtPosition(source, SyntaxTokenEOF, end, end, line, column))
 	return tokens
 }
 
@@ -141,50 +141,50 @@ func scanLineString(source []byte, start int) int {
 	return pos
 }
 
-func lexCFX(source []byte, filename string) []CSTToken {
+func lexCFX(source []byte, filename string) []SyntaxToken {
 	_ = filename
-	var tokens []CSTToken
+	var tokens []SyntaxToken
 	pos := 0
 	line, column := 1, 1
 	if hasBOM(source) {
-		tokens = append(tokens, tokenAtPosition(source, CSTTokenBOM, 0, 3, line, column))
+		tokens = append(tokens, tokenAtPosition(source, SyntaxTokenBOM, 0, 3, line, column))
 		pos = 3
 	}
 	for pos < len(source) {
 		start := pos
 		tokenLine, tokenColumn := line, column
 		b := source[pos]
-		kind := CSTTokenError
+		kind := SyntaxTokenError
 		switch {
 		case b == '\n':
 			pos++
-			kind = CSTTokenNewline
+			kind = SyntaxTokenNewline
 		case b == '\r' && pos+1 < len(source) && source[pos+1] == '\n':
 			pos += 2
-			kind = CSTTokenNewline
+			kind = SyntaxTokenNewline
 		case b == ' ' || b == '\t':
 			pos++
 			for pos < len(source) && (source[pos] == ' ' || source[pos] == '\t') {
 				pos++
 			}
-			kind = CSTTokenWhitespace
+			kind = SyntaxTokenWhitespace
 		case b == '#':
 			pos = scanLineComment(source, pos+1)
-			kind = CSTTokenComment
+			kind = SyntaxTokenComment
 		case b == '/' && pos+1 < len(source) && source[pos+1] == '/':
 			pos = scanLineComment(source, pos+2)
-			kind = CSTTokenComment
+			kind = SyntaxTokenComment
 		case b == '/' && pos+1 < len(source) && source[pos+1] == '*':
 			end, closed := scanBlockComment(source, pos+2)
 			pos = end
 			if !closed {
-				kind = CSTTokenError
+				kind = SyntaxTokenError
 			} else {
-				kind = CSTTokenComment
+				kind = SyntaxTokenComment
 			}
 		case b == '"':
 			pos, _ = scanCFXString(source, pos)
-			kind = CSTTokenString
+			kind = SyntaxTokenString
 		case b == '-' && pos+1 < len(source) &&
 			(source[pos+1] == '.' || source[pos+1] == '+' || isDigit(source[pos+1])):
 			pos = scanCFXNumericOrHyphenKey(source, pos)
@@ -198,27 +198,27 @@ func lexCFX(source []byte, filename string) []CSTToken {
 			// rejected by the value parser, but must not be split into a
 			// hyphen and a key prefix.
 			pos = scanCFXBareToken(source, pos)
-			kind = CSTTokenBareKey
+			kind = SyntaxTokenBareKey
 		case isBareStart(b):
 			pos = scanCFXBareToken(source, pos)
 			text := string(source[start:pos])
-			kind = CSTTokenBareKey
+			kind = SyntaxTokenBareKey
 			if text == "---" {
-				kind = CSTTokenPunctuation
+				kind = SyntaxTokenPunctuation
 			}
 			switch text {
 			case "true", "false":
-				if kind == CSTTokenBareKey {
-					kind = CSTTokenBoolean
+				if kind == SyntaxTokenBareKey {
+					kind = SyntaxTokenBoolean
 				}
 			case "null":
-				if kind == CSTTokenBareKey {
-					kind = CSTTokenNull
+				if kind == SyntaxTokenBareKey {
+					kind = SyntaxTokenNull
 				}
 			}
 		case isCFXPunctuation(b):
 			pos++
-			kind = CSTTokenPunctuation
+			kind = SyntaxTokenPunctuation
 		default:
 			// Catch stray closing block-comment delimiters and all bytes
 			// that cannot be a CFX token. UTF-8 validity was checked before
@@ -234,7 +234,7 @@ func lexCFX(source []byte, filename string) []CSTToken {
 		advancePosition(source[start:pos], &line, &column)
 	}
 	end := len(source)
-	tokens = append(tokens, tokenAtPosition(source, CSTTokenEOF, end, end, line, column))
+	tokens = append(tokens, tokenAtPosition(source, SyntaxTokenEOF, end, end, line, column))
 	return tokens
 }
 
@@ -324,25 +324,25 @@ func isNumericCandidateChar(b byte) bool {
 	}
 }
 
-func numericToken(source []byte, start, end int) CSTToken {
+func numericToken(source []byte, start, end int) SyntaxToken {
 	text := string(source[start:end])
 	return tokenAt(source, numericTokenKindText(text), start, end)
 }
 
-func numericTokenKind(source []byte, start, end int) CSTTokenKind {
+func numericTokenKind(source []byte, start, end int) SyntaxTokenKind {
 	return numericTokenKindText(string(source[start:end]))
 }
 
-func numericTokenKindText(text string) CSTTokenKind {
+func numericTokenKindText(text string) SyntaxTokenKind {
 	if strings.ContainsAny(text, ".eE") {
-		return CSTTokenFloat
+		return SyntaxTokenFloat
 	}
-	return CSTTokenInteger
+	return SyntaxTokenInteger
 }
 
-// scanCFXString returns the end of the longest string token and whether it is
-// multiline.  It intentionally leaves malformed escapes for the parser, which
-// can then report invalid-escape at the introducing backslash.
+// scanCFXString returns the end of the longest string token and whether it
+// uses triple quotes. The parser checks escapes and
+// reports an invalid escape at its opening backslash.
 func scanCFXString(source []byte, start int) (int, bool) {
 	multiline := start+3 <= len(source) && string(source[start:start+3]) == `"""`
 	pos := start

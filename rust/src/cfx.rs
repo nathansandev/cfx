@@ -1,6 +1,6 @@
-use crate::document::{
+use crate::config::{
     array_index_component, array_index_path_component, assertion_accepts, display_path,
-    known_assertion, Document, ParsedDocument, Statement, StatementKind,
+    known_assertion, Config, ParsedConfig, Statement, StatementKind,
 };
 use crate::error::{ErrorKind, Result};
 use crate::limits::{LimitDimension, MAX_SAFE_RECURSION_DEPTH};
@@ -12,12 +12,13 @@ pub(crate) fn parse(
     source: &[u8],
     options: &crate::limits::Options,
     filename: Option<&str>,
-) -> Result<Document> {
-    CfxParser::new(source, options, filename)?.parse()
+    retain_source: bool,
+) -> Result<Config> {
+    CfxParser::new(source, options, filename, retain_source)?.parse()
 }
 
-pub fn parse_cfx(source: &[u8]) -> Result<Document> {
-    crate::parser::parse(source, crate::Mode::ModeCfx)
+pub fn parse_cfx(source: &[u8]) -> Result<Config> {
+    crate::parser::parse_bytes(source, crate::Mode::ModeCfx)
 }
 
 struct CfxParser<'source> {
@@ -37,6 +38,7 @@ struct CfxParser<'source> {
     array_scope: Option<ArrayScope>,
     options: crate::limits::Options,
     filename: Option<String>,
+    retain_source: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -56,6 +58,7 @@ impl<'source> CfxParser<'source> {
         source: &'source [u8],
         options: &crate::limits::Options,
         filename: Option<&str>,
+        retain_source: bool,
     ) -> Result<Self> {
         Ok(Self {
             source,
@@ -64,7 +67,7 @@ impl<'source> CfxParser<'source> {
             } else {
                 0
             },
-            budget: ParseBudget::new(source, options, filename)?,
+            budget: ParseBudget::new(source, options, filename, retain_source)?,
             root: Table::new(),
             assertions: BTreeMap::new(),
             first_offsets: BTreeMap::new(),
@@ -78,10 +81,11 @@ impl<'source> CfxParser<'source> {
             array_scope: None,
             options: options.clone(),
             filename: filename.map(str::to_owned),
+            retain_source,
         })
     }
 
-    fn parse(mut self) -> Result<Document> {
+    fn parse(mut self) -> Result<Config> {
         while self.position < self.source.len() {
             self.skip_trivia()?;
             if self.position >= self.source.len() {
@@ -101,13 +105,15 @@ impl<'source> CfxParser<'source> {
             };
             let mut statement = statement;
             statement.full_end = self.finish_statement()?;
-            self.statements.push(statement);
+            if self.retain_source {
+                self.statements.push(statement);
+            }
         }
 
-        Ok(Document::from_parsed(ParsedDocument {
+        Ok(Config::from_parsed(ParsedConfig {
             mode: crate::Mode::ModeCfx,
             filename: self.filename,
-            source: self.source.to_vec(),
+            source: self.retain_source.then(|| self.source.to_vec()),
             root: self.root,
             assertions: self.assertions,
             statements: self.statements,
@@ -1439,7 +1445,7 @@ mod tests {
     fn canonical_encoding_normalizes_sections_and_floats() {
         let document = parse_cfx(b"z = 1e20\na.b = 2\n[a]\nx = 1.500\n").unwrap();
         assert_eq!(
-            document.canonical().unwrap(),
+            document.encode().unwrap(),
             b"z = 100000000000000000000.0\n\n[a]\nb = 2\nx = 1.5\n"
         );
     }

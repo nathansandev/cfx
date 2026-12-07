@@ -37,7 +37,7 @@ type fixtureCase struct {
 	limitsPath     string
 	changesPath    string
 	options        cfx.Options
-	expectedValues *cfx.Document
+	expectedValues *cfx.Config
 	expectedError  *expectedError
 }
 
@@ -332,7 +332,7 @@ func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureC
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, parseErr := cfx.ParseCST(source, tc.options)
+	doc, parseErr := cfx.ParseSyntaxBytes(source, tc.options)
 	if tc.category == "invalid" || (tc.category == "limits" && tc.expectedError != nil) {
 		assertExpectedError(t, parseErr, tc.expectedError, tc.id)
 		if doc != nil {
@@ -341,10 +341,10 @@ func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureC
 		return
 	}
 	if parseErr != nil {
-		t.Fatalf("ParseCST(%s): %v", tc.sourcePath, parseErr)
+		t.Fatalf("ParseSyntaxBytes(%s): %v", tc.sourcePath, parseErr)
 	}
-	if doc == nil || doc.Root() == nil || doc.Root().Kind != cfx.CSTNodeDocument {
-		t.Fatalf("ParseCST(%s) returned an invalid CST", tc.sourcePath)
+	if doc == nil || doc.Root() == nil || doc.Root().Kind != cfx.SyntaxNodeDocument {
+		t.Fatalf("ParseSyntaxBytes(%s) returned an invalid SyntaxDocument", tc.sourcePath)
 	}
 	if tc.expectedValues != nil && tc.changesPath == "" {
 		assertExpectedValues(t, doc.Values(), tc.expectedValues, tc.id)
@@ -352,7 +352,7 @@ func runSpecificationFixture(t *testing.T, language fixtureLanguage, tc fixtureC
 
 	switch tc.category {
 	case "canonical":
-		got, err := cfx.Marshal(doc.Values(), cfx.Options{Mode: language.mode})
+		got, err := cfx.Encode(doc.Values(), cfx.Options{Mode: language.mode})
 		if err != nil {
 			t.Fatalf("Marshal(%s): %v", tc.sourcePath, err)
 		}
@@ -389,9 +389,9 @@ func assertExpectedOutput(t *testing.T, outputPath string, actualOutput []byte, 
 	}
 }
 
-func assertExpectedValues(t *testing.T, actualValues, expectedValues *cfx.Document, id string) {
+func assertExpectedValues(t *testing.T, actualValues, expectedValues *cfx.Config, id string) {
 	t.Helper()
-	if !cfx.DocumentEqual(actualValues, expectedValues) {
+	if !cfx.ConfigEqual(actualValues, expectedValues) {
 		t.Fatalf("%s parsed values differ from expected values", id)
 	}
 }
@@ -440,11 +440,11 @@ func positionsEqual(a, b *cfx.Position) bool {
 	return *a == *b
 }
 
-func parseExpectedValues(data []byte) (*cfx.Document, error) {
+func parseExpectedValues(data []byte) (*cfx.Config, error) {
 	if !utf8.Valid(data) {
 		return nil, fmt.Errorf("expected values are not UTF-8")
 	}
-	document := &cfx.Document{Root: make(cfx.Table), Assertions: make(map[string]string)}
+	document := &cfx.Config{Root: make(cfx.Table), Assertions: make(map[string]string)}
 	declared := make(map[string]struct{})
 	var assertionPaths []struct {
 		parts []string
@@ -592,7 +592,7 @@ func parseExpectedLiteral(kind, literal string) (cfx.Value, error) {
 }
 
 // changeOperation is one parsed line of a lossless modification `.changes`
-// fixture file. It drives the configuration-modification API on a CST.
+// fixture file. It drives the configuration-modification API on a SyntaxDocument.
 type changeOperation struct {
 	op    string
 	parts []string
@@ -683,7 +683,7 @@ func parseChangeLine(lineNumber int, fields []string) (changeOperation, error) {
 	}
 }
 
-func applyChanges(doc *cfx.CST, ops []changeOperation) error {
+func applyChanges(doc *cfx.SyntaxDocument, ops []changeOperation) error {
 	for _, op := range ops {
 		var err error
 		switch op.op {
@@ -700,15 +700,15 @@ func applyChanges(doc *cfx.CST, ops []changeOperation) error {
 		case "append-array":
 			err = doc.AppendArrayElementPath(op.parts, op.value)
 		case "append-array-entry":
-			err = doc.AppendArrayEntryPath(op.parts, op.value)
+			err = doc.AppendArrayTableEntryPath(op.parts, op.value)
 		case "remove-array-element":
 			err = doc.RemoveArrayElementPath(op.parts, op.index)
 		case "remove-array-entry":
-			err = doc.RemoveArrayEntryPath(op.parts, op.index)
+			err = doc.RemoveArrayTableEntryPath(op.parts, op.index)
 		case "set-assertion":
-			err = doc.UpdateTypeAssertionPath(op.parts, op.name)
+			err = doc.SetAssertionPath(op.parts, op.name)
 		case "remove-assertion":
-			err = doc.RemoveTypeAssertionPath(op.parts)
+			err = doc.RemoveAssertionPath(op.parts)
 		default:
 			err = fmt.Errorf("unknown operation %q", op.op)
 		}
@@ -719,7 +719,7 @@ func applyChanges(doc *cfx.CST, ops []changeOperation) error {
 	return nil
 }
 
-func installExpectedValue(document *cfx.Document, parts []string, value cfx.Value, declared map[string]struct{}) error {
+func installExpectedValue(document *cfx.Config, parts []string, value cfx.Value, declared map[string]struct{}) error {
 	id := expectedPathID(parts)
 	if len(parts) == 0 {
 		if _, ok := value.(cfx.TableValue); !ok {

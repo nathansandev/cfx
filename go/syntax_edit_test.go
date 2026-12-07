@@ -7,7 +7,7 @@ import (
 )
 
 func TestReplaceInsertAndRemoveAssignment(t *testing.T) {
-	doc := mustParseCST(t, "# keep\na = 1 # inline\n\n[server]\n  host = \"old\"\n", ModeCfx)
+	doc := mustParseSyntax(t, "# keep\na = 1 # inline\n\n[server]\n  host = \"old\"\n", ModeCfx)
 	if err := doc.ReplaceScalar("server.host", String{S: "new"}); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestReplaceInsertAndRemoveAssignment(t *testing.T) {
 }
 
 func TestNoOpAndStableNodeIdentity(t *testing.T) {
-	doc := mustParseCST(t, "first = \"one\"\nsecond = \"two\"\n", ModeCfx)
+	doc := mustParseSyntax(t, "first = \"one\"\nsecond = \"two\"\n", ModeCfx)
 	first, err := doc.Lookup("first")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestNoOpAndStableNodeIdentity(t *testing.T) {
 }
 
 func TestArrayAndTypeAssertionEdits(t *testing.T) {
-	doc := mustParseCST(t, "value = [1, 2,]\n", ModeCfx)
+	doc := mustParseSyntax(t, "value = [1, 2,]\n", ModeCfx)
 	if err := doc.AppendArrayElement("value", Int{I: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -63,19 +63,19 @@ func TestArrayAndTypeAssertionEdits(t *testing.T) {
 	if got := doc.String(); got != "value = [1, 3,]\n" {
 		t.Fatalf("remove element output: %q", got)
 	}
-	if err := doc.UpdateTypeAssertion("value", "array"); err != nil {
+	if err := doc.SetAssertion("value", "array"); err != nil {
 		t.Fatal(err)
 	}
 	if got := doc.String(); got != "value: array = [1, 3,]\n" {
 		t.Fatalf("add assertion output: %q", got)
 	}
-	if err := doc.UpdateTypeAssertion("value", "ARRAY"); err != nil {
+	if err := doc.SetAssertion("value", "ARRAY"); err != nil {
 		t.Fatal(err)
 	}
 	if got := doc.String(); got != "value: ARRAY = [1, 3,]\n" {
 		t.Fatalf("update assertion output: %q", got)
 	}
-	if err := doc.RemoveTypeAssertion("value"); err != nil {
+	if err := doc.RemoveAssertion("value"); err != nil {
 		t.Fatal(err)
 	}
 	if got := doc.String(); got != "value = [1, 3,]\n" {
@@ -83,15 +83,48 @@ func TestArrayAndTypeAssertionEdits(t *testing.T) {
 	}
 }
 
+func TestAppendArrayElementUsesClosingLineLayout(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   string
+	}{
+		{"value = [\n  1, 2,]\n", "value = [\n  1, 2, 3,]\n"},
+		{"value = [\n  1, 2]\n", "value = [\n  1, 2, 3]\n"},
+		{"value = [1,\n  2\n]\n", "value = [1,\n  2,\n  3\n]\n"},
+	} {
+		doc := mustParseSyntax(t, tc.source, ModeCfx)
+		if err := doc.AppendArrayElement("value", 3); err != nil {
+			t.Fatalf("append to %q: %v", tc.source, err)
+		}
+		if got := doc.String(); got != tc.want {
+			t.Errorf("append to %q = %q, want %q", tc.source, got, tc.want)
+		}
+	}
+}
+
+func TestInvalidEditOmitsCandidateSource(t *testing.T) {
+	const source = "label = \"sample-setting\"\nvalue: int = 1\n"
+	doc := mustParseSyntax(t, source, ModeCfx)
+	err := doc.ReplaceScalar("value", "text")
+	structured := requireErrorCategory(t, err, ErrorCategoryInvalidEditOperation)
+	requireErrorCategory(t, structured.Unwrap(), ErrorCategoryTypeAssertionMismatch)
+	if strings.Contains(err.Error(), "sample-setting") || strings.Contains(structured.Message, "sample-setting") {
+		t.Fatal("edit diagnostic includes source from an unrelated assignment")
+	}
+	if doc.String() != source {
+		t.Fatal("failed edit changed the source")
+	}
+}
+
 func TestArrayOfTablesEntryEditsPreserveBoundaries(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
-	if err := doc.AppendArrayEntry("products", map[string]any{"name": "Nail"}); err != nil {
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+	if err := doc.AppendArrayTableEntry("products", map[string]any{"name": "Nail"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := doc.String(), "[[products]]\nname = \"Hammer\"\n---\nname = \"Nail\"\n"; got != want {
 		t.Fatalf("append array entry: got %q, want %q", got, want)
 	}
-	if err := doc.RemoveArrayEntry("products", 0); err != nil {
+	if err := doc.RemoveArrayTableEntry("products", 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := doc.String(), "[[products]]\nname = \"Nail\"\n"; got != want {
@@ -104,15 +137,15 @@ func TestArrayOfTablesEntryEditsPreserveBoundaries(t *testing.T) {
 
 func TestNestedArrayOfTablesEntryRemovalPreservesSiblingScopes(t *testing.T) {
 	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n---\nvalue = 2\n[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
-	doc := mustParseCST(t, source, ModeCfx)
-	if err := doc.RemoveArrayEntry("groups[0].items", 0); err != nil {
+	doc := mustParseSyntax(t, source, ModeCfx)
+	if err := doc.RemoveArrayTableEntry("groups[0].items", 0); err != nil {
 		t.Fatal(err)
 	}
 	firstRemaining := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 2\n[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
 	if got := doc.String(); got != firstRemaining {
 		t.Fatalf("nested entry removal: got %q, want %q", got, firstRemaining)
 	}
-	if err := doc.RemoveArrayEntry("groups", 0); err != nil {
+	if err := doc.RemoveArrayTableEntry("groups", 0); err != nil {
 		t.Fatal(err)
 	}
 	want := "[[groups]]\nname = \"Second\"\n[[groups.items]]\nvalue = 3\n"
@@ -122,14 +155,14 @@ func TestNestedArrayOfTablesEntryRemovalPreservesSiblingScopes(t *testing.T) {
 }
 
 func TestArrayOfTablesEntryPathsAndTrivia(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\r\nname = \"Hammer\"\r\n# keep between entries\r\n---\r\nname = \"Nail\"", ModeCfx)
+	doc := mustParseSyntax(t, "[[products]]\r\nname = \"Hammer\"\r\n# keep between entries\r\n---\r\nname = \"Nail\"", ModeCfx)
 	if err := doc.InsertAssignment("products[1].price", Int{I: 5}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := doc.String(), "[[products]]\r\nname = \"Hammer\"\r\n# keep between entries\r\n---\r\nname = \"Nail\"\r\nprice = 5\r\n"; got != want {
 		t.Fatalf("indexed entry insertion: got %q, want %q", got, want)
 	}
-	if err := doc.RemoveArrayEntry("products", 0); err != nil {
+	if err := doc.RemoveArrayTableEntry("products", 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := doc.String(), "[[products]]\r\n# keep between entries\r\nname = \"Nail\"\r\nprice = 5\r\n"; got != want {
@@ -137,10 +170,10 @@ func TestArrayOfTablesEntryPathsAndTrivia(t *testing.T) {
 	}
 }
 
-func TestAppendArrayEntryAfterNestedScope(t *testing.T) {
+func TestAppendArrayTableEntryAfterNestedScope(t *testing.T) {
 	source := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n[[groups]]\nname = \"Second\"\n"
-	doc := mustParseCST(t, source, ModeCfx)
-	if err := doc.AppendArrayEntry("groups", map[string]any{"name": "Third"}); err != nil {
+	doc := mustParseSyntax(t, source, ModeCfx)
+	if err := doc.AppendArrayTableEntry("groups", map[string]any{"name": "Third"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "[[groups]]\nname = \"First\"\n[[groups.items]]\nvalue = 1\n[[groups]]\nname = \"Second\"\n---\nname = \"Third\"\n"
@@ -150,8 +183,8 @@ func TestAppendArrayEntryAfterNestedScope(t *testing.T) {
 }
 
 func TestRemoveMiddleArrayEntryKeepsNeighbors(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"A\"\n---\nname = \"B\"\n---\nname = \"C\"\n", ModeCfx)
-	if err := doc.RemoveArrayEntry("products", 1); err != nil {
+	doc := mustParseSyntax(t, "[[products]]\nname = \"A\"\n---\nname = \"B\"\n---\nname = \"C\"\n", ModeCfx)
+	if err := doc.RemoveArrayTableEntry("products", 1); err != nil {
 		t.Fatal(err)
 	}
 	want := "[[products]]\nname = \"A\"\n---\nname = \"C\"\n"
@@ -164,17 +197,17 @@ func TestRemoveMiddleArrayEntryKeepsNeighbors(t *testing.T) {
 }
 
 func TestArrayEntryEditsRejectMalformedPaths(t *testing.T) {
-	doc := mustParseCST(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
-	if err := doc.AppendArrayEntry("products[]", map[string]any{"name": "Nail"}); err == nil {
-		t.Fatal("AppendArrayEntry accepted a malformed path")
+	doc := mustParseSyntax(t, "[[products]]\nname = \"Hammer\"\n", ModeCfx)
+	if err := doc.AppendArrayTableEntry("products[]", map[string]any{"name": "Nail"}); err == nil {
+		t.Fatal("AppendArrayTableEntry accepted a malformed path")
 	}
-	if err := doc.RemoveArrayEntry("products[-1]", 0); err == nil {
-		t.Fatal("RemoveArrayEntry accepted a malformed path")
+	if err := doc.RemoveArrayTableEntry("products[-1]", 0); err == nil {
+		t.Fatal("RemoveArrayTableEntry accepted a malformed path")
 	}
 }
 
 func TestSectionEditsPreserveStandaloneTrivia(t *testing.T) {
-	doc := mustParseCST(t, "root = value\n\n# keep this comment\n", ModeConf)
+	doc := mustParseSyntax(t, "root = value\n\n# keep this comment\n", ModeConf)
 	if err := doc.CreateSection("server"); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +226,7 @@ func TestSectionEditsPreserveStandaloneTrivia(t *testing.T) {
 }
 
 func TestConfMarkerEditsRemainRawValues(t *testing.T) {
-	doc := mustParseCST(t, "value = old # keep\nempty = # old comment\n", ModeConf)
+	doc := mustParseSyntax(t, "value = old # keep\nempty = # old comment\n", ModeConf)
 	if err := doc.ReplaceScalar("value", String{S: "#new"}); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +248,7 @@ func TestConfMarkerEditsRemainRawValues(t *testing.T) {
 }
 
 func TestNestedSectionInsertionPoint(t *testing.T) {
-	doc := mustParseCST(t, "[server]\nhost = \"localhost\"\n[server.tls]\ncert = \"cert\"\n[other]\nvalue = 1\n", ModeCfx)
+	doc := mustParseSyntax(t, "[server]\nhost = \"localhost\"\n[server.tls]\ncert = \"cert\"\n[other]\nvalue = 1\n", ModeCfx)
 	if err := doc.InsertAssignment("server.port", Int{I: 443}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +259,7 @@ func TestNestedSectionInsertionPoint(t *testing.T) {
 }
 
 func TestEditRejectsDuplicateAndUnrepresentableOperations(t *testing.T) {
-	doc := mustParseCST(t, "value = 1\n", ModeCfx)
+	doc := mustParseSyntax(t, "value = 1\n", ModeCfx)
 	if err := doc.InsertAssignment("value", Int{I: 2}); err == nil {
 		t.Fatal("expected duplicate assignment error")
 	}
@@ -240,7 +273,7 @@ func TestEditRejectsDuplicateAndUnrepresentableOperations(t *testing.T) {
 
 func TestEditFormattingHonorsConfiguredLimits(t *testing.T) {
 	const original = "a = 1\n"
-	doc, err := ParseCST([]byte(original), Options{
+	doc, err := ParseSyntaxBytes([]byte(original), Options{
 		Mode:             ModeCfx,
 		MaxNestingDepth:  1,
 		MaxArrayElements: 2,
@@ -301,7 +334,7 @@ func TestEditFormattingHonorsConfiguredLimits(t *testing.T) {
 
 func TestEditOutputLimitFailsAtomically(t *testing.T) {
 	const original = "a = 1\n"
-	doc, err := ParseCST([]byte(original), Options{
+	doc, err := ParseSyntaxBytes([]byte(original), Options{
 		Mode:           ModeCfx,
 		MaxOutputBytes: int64(len(original)),
 	})
@@ -329,10 +362,10 @@ func TestEditOutputLimitFailsAtomically(t *testing.T) {
 	}
 }
 
-func TestRemoveTypeAssertionKeepsInterstitialComments(t *testing.T) {
+func TestRemoveAssertionKeepsInterstitialComments(t *testing.T) {
 	const original = "value /* before */ : /* mid */ string /* after */ = \"x\"\n"
-	doc := mustParseCST(t, original, ModeCfx)
-	if err := doc.RemoveTypeAssertion("value"); err != nil {
+	doc := mustParseSyntax(t, original, ModeCfx)
+	if err := doc.RemoveAssertion("value"); err != nil {
 		t.Fatal(err)
 	}
 	got := doc.String()
@@ -352,8 +385,8 @@ func TestRemoveTypeAssertionKeepsInterstitialComments(t *testing.T) {
 		t.Fatalf("value after assertion removal: %#v (ok=%v)", got, ok)
 	}
 	// No-comment form still collapses cleanly to a single separator space.
-	plain := mustParseCST(t, "port: INT = 8080\n", ModeCfx)
-	if err := plain.RemoveTypeAssertion("port"); err != nil {
+	plain := mustParseSyntax(t, "port: INT = 8080\n", ModeCfx)
+	if err := plain.RemoveAssertion("port"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := plain.String(), "port = 8080\n"; got != want {
@@ -362,7 +395,7 @@ func TestRemoveTypeAssertionKeepsInterstitialComments(t *testing.T) {
 }
 
 func TestEditResourceLimitErrorIsStructured(t *testing.T) {
-	doc, err := ParseCST([]byte("a = 1\n"), Options{Mode: ModeCfx, MaxStringBytes: 1})
+	doc, err := ParseSyntaxBytes([]byte("a = 1\n"), Options{Mode: ModeCfx, MaxStringBytes: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

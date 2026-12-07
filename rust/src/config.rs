@@ -25,10 +25,10 @@ pub(crate) struct Statement {
     pub assertion_insert: usize,
 }
 
-pub(crate) struct ParsedDocument {
+pub(crate) struct ParsedConfig {
     pub(crate) mode: Mode,
     pub(crate) filename: Option<String>,
-    pub(crate) source: Vec<u8>,
+    pub(crate) source: Option<Vec<u8>>,
     pub(crate) root: Table,
     pub(crate) assertions: BTreeMap<String, String>,
     pub(crate) statements: Vec<Statement>,
@@ -37,8 +37,15 @@ pub(crate) struct ParsedDocument {
     pub(crate) options: Options,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SourceEdit {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) replacement_len: usize,
+}
+
 #[derive(Clone, Debug)]
-pub struct Document {
+pub struct Config {
     root: OwnedValue,
     mode: Mode,
     filename: Option<String>,
@@ -49,15 +56,16 @@ pub struct Document {
     explicit_tables: BTreeSet<Vec<String>>,
     options: Options,
     revision: u64,
+    edits: Vec<SourceEdit>,
 }
 
-impl Default for Document {
+impl Default for Config {
     fn default() -> Self {
         Self::empty()
     }
 }
 
-impl Document {
+impl Config {
     pub fn new(root: Table) -> Self {
         Self::with_mode(Mode::ModeAuto, root)
     }
@@ -81,6 +89,7 @@ impl Document {
                 ..Options::default()
             },
             revision: 0,
+            edits: Vec::new(),
         }
     }
 
@@ -104,11 +113,12 @@ impl Document {
                 ..Options::default()
             },
             revision: 0,
+            edits: Vec::new(),
         }
     }
 
-    pub(crate) fn from_parsed(parsed: ParsedDocument) -> Self {
-        let ParsedDocument {
+    pub(crate) fn from_parsed(parsed: ParsedConfig) -> Self {
+        let ParsedConfig {
             mode,
             filename,
             source,
@@ -124,12 +134,13 @@ impl Document {
             mode,
             filename,
             assertions,
-            source: Some(source),
+            source,
             statements,
             open_tables,
             explicit_tables,
             options,
             revision: 0,
+            edits: Vec::new(),
         }
     }
 
@@ -260,7 +271,7 @@ impl Document {
     pub fn render(&self) -> crate::error::Result<Vec<u8>> {
         let output = match &self.source {
             Some(source) => source.clone(),
-            None => crate::encode::encode_document(self)?,
+            None => crate::encode::encode(self)?,
         };
         let limits = self.options.normalize_limits()?;
         if output.len() as u64 > limits.output_bytes {
@@ -272,8 +283,8 @@ impl Document {
         Ok(output)
     }
 
-    pub fn canonical(&self) -> crate::error::Result<Vec<u8>> {
-        crate::encode::encode_document(self)
+    pub fn encode(&self) -> crate::error::Result<Vec<u8>> {
+        crate::encode::encode(self)
     }
 
     pub(crate) fn root_owned(&self) -> &OwnedValue {
@@ -292,6 +303,10 @@ impl Document {
         &self.options
     }
 
+    pub(crate) fn take_edits(&mut self) -> Vec<SourceEdit> {
+        std::mem::take(&mut self.edits)
+    }
+
     pub(crate) fn statements(&self) -> &[Statement] {
         &self.statements
     }
@@ -307,8 +322,14 @@ impl Document {
                 "replace scalar requires a non-empty scalar path and value",
             ));
         }
-        let statement = self.assignment_statement(&path)?.clone();
-        let (start, end) = statement_value_span(&statement)?;
+        let statement = self.assignment_statement(&path)?;
+        let current = lookup_owned(&self.root, &path)
+            .filter(|current| is_scalar(current))
+            .ok_or_else(|| invalid_edit("replace scalar requires an existing scalar value"))?;
+        if owned_value_equal(current, &value) {
+            return Ok(());
+        }
+        let (start, end) = statement_value_span(statement)?;
         let source = self
             .source
             .as_deref()
@@ -355,9 +376,6 @@ impl Document {
                 .rev()
                 .find_map(|length| {
                     let candidate = path[..length].to_vec();
-                    self.open_tables.contains(&candidate).then_some(candidate)
-                })
-                .and_then(|candidate| {
                     self.statements
                         .iter()
                         .rfind(|statement| {
@@ -455,7 +473,7 @@ impl Document {
         self.remove_statement(&statement)
     }
 
-    pub fn create_table_path(&mut self, path: &[String]) -> crate::error::Result<()> {
+    pub fn create_section_path(&mut self, path: &[String]) -> crate::error::Result<()> {
         let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() {
             return Err(invalid_edit("table path must not be empty"));
@@ -506,7 +524,7 @@ impl Document {
         self.apply_source_replacement(end, end, insertion)
     }
 
-    pub fn remove_table_path(&mut self, path: &[String]) -> crate::error::Result<()> {
+    pub fn remove_section_path(&mut self, path: &[String]) -> crate::error::Result<()> {
         let path = normalize_path_for_edit(&self.root, path);
         if path.is_empty() {
             return Err(invalid_edit("table path must not be empty"));
@@ -526,14 +544,11 @@ impl Document {
         if statements.is_empty() {
             return Err(invalid_edit("table path was not found"));
         }
-        let mut source = self
-            .source
-            .clone()
-            .ok_or_else(|| invalid_edit("document has no source"))?;
-        for statement in statements.into_iter().rev() {
-            source.drain(statement.source_start..statement.full_end);
-        }
-        self.replace_source(source)
+        let ranges = statements
+            .into_iter()
+            .map(|statement| (statement.source_start, statement.full_end))
+            .collect();
+        self.remove_ranges(ranges)
     }
 
     pub fn append_array_element_path(
@@ -645,7 +660,7 @@ impl Document {
         self.apply_source_replacement(remove_start, remove_end, Vec::new())
     }
 
-    pub fn append_array_entry_path(
+    pub fn append_array_table_entry_path(
         &mut self,
         path: &[String],
         value: OwnedValue,
@@ -713,7 +728,7 @@ impl Document {
         self.apply_source_replacement(insertion_at, insertion_at, text.into_bytes())
     }
 
-    pub fn remove_array_entry_path(
+    pub fn remove_array_table_entry_path(
         &mut self,
         path: &[String],
         index: usize,
@@ -763,15 +778,7 @@ impl Document {
                 ranges.push((separator.source_start, separator.full_end));
             }
         }
-        ranges.sort_by(|left, right| left.0.cmp(&right.0));
-        let mut source = self
-            .source
-            .clone()
-            .ok_or_else(|| invalid_edit("document has no source"))?;
-        for (start, end) in ranges.into_iter().rev() {
-            source.drain(start..end);
-        }
-        self.replace_source(source)
+        self.remove_ranges(ranges)
     }
 
     pub fn set_assertion_path(
@@ -885,12 +892,27 @@ impl Document {
     }
 
     fn remove_statement(&mut self, statement: &Statement) -> crate::error::Result<()> {
+        self.apply_source_replacement(statement.source_start, statement.full_end, Vec::new())
+    }
+
+    fn remove_ranges(&mut self, mut ranges: Vec<(usize, usize)>) -> crate::error::Result<()> {
+        ranges.sort_unstable();
         let mut source = self
             .source
             .clone()
             .ok_or_else(|| invalid_edit("document has no source"))?;
-        source.drain(statement.source_start..statement.full_end);
-        self.replace_source(source)
+        for &(start, end) in ranges.iter().rev() {
+            source.drain(start..end);
+        }
+        let edits = ranges
+            .into_iter()
+            .map(|(start, end)| SourceEdit {
+                start,
+                end,
+                replacement_len: 0,
+            })
+            .collect();
+        self.replace_source(source, edits)
     }
 
     fn apply_source_replacement(
@@ -906,23 +928,37 @@ impl Document {
         if start > end || end > source.len() {
             return Err(invalid_edit("source edit range is invalid"));
         }
+        let replacement_len = replacement.len();
         source.splice(start..end, replacement);
-        self.replace_source(source)
+        self.replace_source(
+            source,
+            vec![SourceEdit {
+                start,
+                end,
+                replacement_len,
+            }],
+        )
     }
 
-    fn replace_source(&mut self, source: Vec<u8>) -> crate::error::Result<()> {
+    fn replace_source(
+        &mut self,
+        source: Vec<u8>,
+        edits: Vec<SourceEdit>,
+    ) -> crate::error::Result<()> {
         if self.source.as_deref() == Some(source.as_slice()) {
             return Ok(());
         }
-        let mut parsed = crate::parser::parse_with_filename(
+        let mut parsed = crate::parser::parse_with_retention(
             &source,
             self.mode,
             self.filename.as_deref(),
             &self.options,
+            true,
         )
         .map_err(edit_parse_error)?;
         parsed.render().map_err(edit_parse_error)?;
         parsed.revision = self.revision.saturating_add(1);
+        parsed.edits = edits;
         *self = parsed;
         Ok(())
     }
@@ -1408,24 +1444,24 @@ fn validate_line_edit_key(key: &str) -> crate::error::Result<&str> {
     Ok(key)
 }
 
-impl PartialEq for Document {
+impl PartialEq for Config {
     fn eq(&self, other: &Self) -> bool {
         self.semantic_equal(other)
     }
 }
 
-impl Eq for Document {}
+impl Eq for Config {}
 
 #[cfg(test)]
 mod tests {
-    use super::Document;
+    use super::Config;
     use crate::value::{OwnedValue, Table};
 
     #[test]
     fn document_owns_values_and_returns_lifetime_bound_views() {
         let mut root = Table::new();
         root.insert("name".to_owned(), OwnedValue::string("before"));
-        let document = Document::new(root);
+        let document = Config::new(root);
         let name = document.lookup("name").unwrap();
         assert_eq!(name.as_str(), Some("before"));
         assert_eq!(document.root_table().len(), 1);
@@ -1435,8 +1471,8 @@ mod tests {
     fn document_equality_ignores_mode_and_filename_but_keeps_assertions() {
         let mut root = Table::new();
         root.insert("answer".to_owned(), OwnedValue::integer(42));
-        let mut left = Document::with_mode(crate::Mode::ModeConf, root.clone());
-        let right = Document::with_metadata(
+        let mut left = Config::with_mode(crate::Mode::ModeConf, root.clone());
+        let right = Config::with_metadata(
             crate::Mode::ModeCfx,
             Some("other.cfx".to_owned()),
             root,

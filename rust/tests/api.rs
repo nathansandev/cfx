@@ -1,11 +1,11 @@
 use cfx::{parse_cfx, ConversionErrorKind, OwnedValue, TableView, Value, ValueKind};
 use std::collections::BTreeMap;
 
-fn borrowed_name(document: &cfx::Document) -> &str {
+fn borrowed_name(document: &cfx::Config) -> &str {
     document.lookup_typed("name").unwrap()
 }
 
-fn borrowed_views<'doc>(document: &'doc cfx::Document) -> (Value<'doc>, TableView<'doc>) {
+fn borrowed_views<'doc>(document: &'doc cfx::Config) -> (Value<'doc>, TableView<'doc>) {
     let root = document.root();
     (root, root.try_as_table().unwrap())
 }
@@ -113,7 +113,7 @@ fn cfx_array_sections_use_indexed_lookup_and_canonical_blocks() {
         Some("Nail")
     );
     assert_eq!(
-        document.canonical().unwrap(),
+        document.encode().unwrap(),
         b"[[products]]\nname = \"Hammer\"\n\n---\nname = \"Nail\"\n"
     );
 }

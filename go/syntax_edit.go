@@ -19,7 +19,7 @@ type sourceReplacement struct {
 // ReplaceScalar replaces only the value source range of an assignment.  Its
 // surrounding indentation, separator whitespace, comments, and line ending
 // are retained.
-func (d *CST) ReplaceScalar(path string, value any) error {
+func (d *SyntaxDocument) ReplaceScalar(path string, value any) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -28,7 +28,7 @@ func (d *CST) ReplaceScalar(path string, value any) error {
 }
 
 // ReplaceScalarPath is the decoded-component form of ReplaceScalar.
-func (d *CST) ReplaceScalarPath(parts []string, value any) error {
+func (d *SyntaxDocument) ReplaceScalarPath(parts []string, value any) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("scalar path must not be empty")
 	}
@@ -81,7 +81,7 @@ func (d *CST) ReplaceScalarPath(parts []string, value any) error {
 // The path is decoded dotted syntax: in CFX a missing parent is represented
 // by a dotted assignment; in CONF and INI a one-level section must already
 // exist when the path has a parent.
-func (d *CST) InsertAssignment(path string, value any) error {
+func (d *SyntaxDocument) InsertAssignment(path string, value any) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -90,7 +90,7 @@ func (d *CST) InsertAssignment(path string, value any) error {
 }
 
 // InsertAssignmentPath is the decoded-component form of InsertAssignment.
-func (d *CST) InsertAssignmentPath(parts []string, value any) error {
+func (d *SyntaxDocument) InsertAssignmentPath(parts []string, value any) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("assignment path must not be empty")
 	}
@@ -166,7 +166,7 @@ func (d *CST) InsertAssignmentPath(parts []string, value any) error {
 // RemoveAssignment removes the physical declaration line.  An inline comment
 // on that line is removed with its assignment; independent comment lines and
 // neighboring trivia remain untouched.
-func (d *CST) RemoveAssignment(path string) error {
+func (d *SyntaxDocument) RemoveAssignment(path string) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -175,7 +175,7 @@ func (d *CST) RemoveAssignment(path string) error {
 }
 
 // RemoveAssignmentPath is the decoded-component form of RemoveAssignment.
-func (d *CST) RemoveAssignmentPath(parts []string) error {
+func (d *SyntaxDocument) RemoveAssignmentPath(parts []string) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("assignment path must not be empty")
 	}
@@ -192,10 +192,10 @@ func (d *CST) RemoveAssignmentPath(parts []string) error {
 	return d.applyEditAt(revision, sourceReplacement{start: start, end: end})
 }
 
-// CreateSection appends a section declaration using the CST's existing
+// CreateSection appends a section declaration using the SyntaxDocument's existing
 // line-ending style.  It is valid to reopen an open CFX table; closed inline
 // tables are rejected.
-func (d *CST) CreateSection(path string) error {
+func (d *SyntaxDocument) CreateSection(path string) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -204,7 +204,7 @@ func (d *CST) CreateSection(path string) error {
 }
 
 // CreateSectionPath is the decoded-component form of CreateSection.
-func (d *CST) CreateSectionPath(parts []string) error {
+func (d *SyntaxDocument) CreateSectionPath(parts []string) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("section path must not be empty")
 	}
@@ -243,7 +243,7 @@ func (d *CST) CreateSectionPath(parts []string) error {
 // RemoveSection removes all declarations belonging to a section path and its
 // descendants.  Standalone comment and blank lines are not attached to the
 // removed declarations and therefore remain in the source.
-func (d *CST) RemoveSection(path string) error {
+func (d *SyntaxDocument) RemoveSection(path string) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -252,7 +252,7 @@ func (d *CST) RemoveSection(path string) error {
 }
 
 // RemoveSectionPath is the decoded-component form of RemoveSection.
-func (d *CST) RemoveSectionPath(parts []string) error {
+func (d *SyntaxDocument) RemoveSectionPath(parts []string) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("section path must not be empty")
 	}
@@ -292,7 +292,7 @@ func (d *CST) RemoveSectionPath(parts []string) error {
 
 // AppendArrayElement appends an element to a CFX array while retaining its
 // existing one-line/multiline layout, comments, and trailing-comma choice.
-func (d *CST) AppendArrayElement(path string, value any) error {
+func (d *SyntaxDocument) AppendArrayElement(path string, value any) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -301,7 +301,7 @@ func (d *CST) AppendArrayElement(path string, value any) error {
 }
 
 // AppendArrayElementPath is the decoded-component form of AppendArrayElement.
-func (d *CST) AppendArrayElementPath(parts []string, value any) error {
+func (d *SyntaxDocument) AppendArrayElementPath(parts []string, value any) error {
 	if len(parts) == 0 {
 		return d.invalidEdit("array path must not be empty")
 	}
@@ -336,40 +336,29 @@ func (d *CST) AppendArrayElementPath(parts []string, value any) error {
 		d.mu.RUnlock()
 		return d.invalidEdit("array node has no closing delimiter")
 	}
-	multiline := strings.ContainsRune(string(d.source[arrayNode.start:arrayNode.end]), '\n')
-	indent := d.arrayIndentLocked(arrayNode)
+	closeLineStart := lineStartAt(d.source, closeStart)
+	closeOnOwnLine := allHSpace(d.source[closeLineStart:closeStart])
 	trailing := d.arrayHasTrailingCommaLocked(arrayNode)
-	newline := d.newlineLocked()
-	elements := arrayElements(arrayNode)
 	var replacements []sourceReplacement
-	if len(array.V) == 0 {
-		if multiline {
-			at := lineStartAt(d.source, closeStart)
-			replacements = append(replacements, sourceReplacement{start: at, end: at, text: indent + text + newline})
-		} else {
-			replacements = append(replacements, sourceReplacement{start: closeStart, end: closeStart, text: text})
+	if closeOnOwnLine {
+		if len(array.V) > 0 && !trailing {
+			// Keep any comment between the last element and the close.
+			elements := arrayElements(arrayNode)
+			last := elements[len(elements)-1]
+			replacements = append(replacements, sourceReplacement{start: last.end, end: last.end, text: ","})
 		}
-	} else if !multiline {
 		if trailing {
-			replacements = append(replacements, sourceReplacement{start: closeStart, end: closeStart, text: " " + text + ","})
-		} else {
-			replacements = append(replacements, sourceReplacement{start: closeStart, end: closeStart, text: ", " + text})
+			text += ","
 		}
+		text = d.arrayIndentLocked(arrayNode) + text + d.newlineLocked()
+		replacements = append(replacements, sourceReplacement{start: closeLineStart, end: closeLineStart, text: text})
 	} else {
-		last := elements[len(elements)-1]
-		if last.kind == CSTNodeArrayElement {
-			if trailing {
-				at := lineStartAt(d.source, closeStart)
-				replacements = append(replacements, sourceReplacement{start: at, end: at, text: indent + text + "," + newline})
-			} else {
-				// Add the separator immediately after the old value and put
-				// the new value on its own line.  Comments between the old
-				// value and closing bracket remain in place.
-				replacements = append(replacements,
-					sourceReplacement{start: last.end, end: last.end, text: ","},
-					sourceReplacement{start: lineStartAt(d.source, closeStart), end: lineStartAt(d.source, closeStart), text: indent + text + newline})
-			}
+		if trailing {
+			text = " " + text + ","
+		} else if len(array.V) > 0 {
+			text = ", " + text
 		}
+		replacements = append(replacements, sourceReplacement{start: closeStart, end: closeStart, text: text})
 	}
 	d.mu.RUnlock()
 	return d.applyEditAt(revision, replacements...)
@@ -378,7 +367,7 @@ func (d *CST) AppendArrayElementPath(parts []string, value any) error {
 // RemoveArrayElement removes element index and its adjacent separator.  A
 // comment in the removed element's separator gap is considered attached to
 // that element and is removed with it; comments elsewhere remain.
-func (d *CST) RemoveArrayElement(path string, index int) error {
+func (d *SyntaxDocument) RemoveArrayElement(path string, index int) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
@@ -388,7 +377,7 @@ func (d *CST) RemoveArrayElement(path string, index int) error {
 
 // RemoveArrayElementPath is the decoded-component form of
 // RemoveArrayElement.
-func (d *CST) RemoveArrayElementPath(parts []string, index int) error {
+func (d *SyntaxDocument) RemoveArrayElementPath(parts []string, index int) error {
 	if len(parts) == 0 || index < 0 {
 		return d.invalidEdit("array path and non-negative index are required")
 	}
@@ -411,7 +400,7 @@ func (d *CST) RemoveArrayElementPath(parts []string, index int) error {
 		return d.invalidEdit("array element index is out of range")
 	}
 	element := elements[index]
-	if element.kind != CSTNodeArrayElement {
+	if element.kind != SyntaxNodeArrayElement {
 		d.mu.RUnlock()
 		return d.invalidEdit("array element node is unavailable")
 	}
@@ -466,18 +455,18 @@ func (d *CST) RemoveArrayElementPath(parts []string, index int) error {
 	return d.applyEditAt(revision, replacement)
 }
 
-// AppendArrayEntry appends a table entry to an anonymous CFX array-of-tables
+// AppendArrayTableEntry appends a table entry to an anonymous CFX array-of-tables
 // while retaining the existing source outside the new entry.
-func (d *CST) AppendArrayEntry(path string, value any) error {
+func (d *SyntaxDocument) AppendArrayTableEntry(path string, value any) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
 	}
-	return d.AppendArrayEntryPath(parts, value)
+	return d.AppendArrayTableEntryPath(parts, value)
 }
 
-// AppendArrayEntryPath is the decoded-component form of AppendArrayEntry.
-func (d *CST) AppendArrayEntryPath(parts []string, value any) error {
+// AppendArrayTableEntryPath is the decoded-component form of AppendArrayTableEntry.
+func (d *SyntaxDocument) AppendArrayTableEntryPath(parts []string, value any) error {
 	if len(parts) == 0 || d == nil || d.Mode() != ModeCfx {
 		return d.invalidEdit("array entries are available only for CFX")
 	}
@@ -524,29 +513,18 @@ func (d *CST) AppendArrayEntryPath(parts []string, value any) error {
 	return d.applyEditAt(revision, sourceReplacement{start: position, end: position, text: line})
 }
 
-// AppendArrayTableEntry is an explicit alias for AppendArrayEntry.
-func (d *CST) AppendArrayTableEntry(path string, value any) error {
-	return d.AppendArrayEntry(path, value)
-}
-
-// AppendArrayTableEntryPath is the decoded-component form of
-// AppendArrayTableEntry.
-func (d *CST) AppendArrayTableEntryPath(parts []string, value any) error {
-	return d.AppendArrayEntryPath(parts, value)
-}
-
-// RemoveArrayEntry removes one anonymous CFX array-of-tables entry and its
+// RemoveArrayTableEntry removes one anonymous CFX array-of-tables entry and its
 // declaration lines. The next entry remains source-valid when it exists.
-func (d *CST) RemoveArrayEntry(path string, index int) error {
+func (d *SyntaxDocument) RemoveArrayTableEntry(path string, index int) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
 	}
-	return d.RemoveArrayEntryPath(parts, index)
+	return d.RemoveArrayTableEntryPath(parts, index)
 }
 
-// RemoveArrayEntryPath is the decoded-component form of RemoveArrayEntry.
-func (d *CST) RemoveArrayEntryPath(parts []string, index int) error {
+// RemoveArrayTableEntryPath is the decoded-component form of RemoveArrayTableEntry.
+func (d *SyntaxDocument) RemoveArrayTableEntryPath(parts []string, index int) error {
 	if len(parts) == 0 || index < 0 || d == nil || d.Mode() != ModeCfx {
 		return d.invalidEdit("array path, non-negative index, and CFX mode are required")
 	}
@@ -588,18 +566,7 @@ func (d *CST) RemoveArrayEntryPath(parts []string, index int) error {
 	return d.applyEditAt(revision, replacements...)
 }
 
-// RemoveArrayTableEntry is an explicit alias for RemoveArrayEntry.
-func (d *CST) RemoveArrayTableEntry(path string, index int) error {
-	return d.RemoveArrayEntry(path, index)
-}
-
-// RemoveArrayTableEntryPath is the decoded-component form of
-// RemoveArrayTableEntry.
-func (d *CST) RemoveArrayTableEntryPath(parts []string, index int) error {
-	return d.RemoveArrayEntryPath(parts, index)
-}
-
-func (d *CST) formatArrayEntryEditLocked(entry TableValue) (string, error) {
+func (d *SyntaxDocument) formatArrayEntryEditLocked(entry TableValue) (string, error) {
 	keys := sortedMarshalKeys(entry.T)
 	if len(keys) == 0 {
 		return "", nil
@@ -623,7 +590,7 @@ func (d *CST) formatArrayEntryEditLocked(entry TableValue) (string, error) {
 	return b.String(), nil
 }
 
-func (d *CST) resolveArrayPathLocked(parts []string) []string {
+func (d *SyntaxDocument) resolveArrayPathLocked(parts []string) []string {
 	if len(parts) == 0 || d.semantic == nil {
 		return nil
 	}
@@ -673,7 +640,7 @@ func (d *CST) resolveArrayPathLocked(parts []string) []string {
 	return resolved
 }
 
-func (d *CST) arrayEntryStatementsLocked(base []string, index int) []*statement {
+func (d *SyntaxDocument) arrayEntryStatementsLocked(base []string, index int) []*statement {
 	var result []*statement
 	for _, st := range d.state.statements {
 		if !arrayEntryStatementMatches(st, base, index) {
@@ -708,9 +675,8 @@ func isArrayIndexPart(part string) bool {
 	return isInternalIndexPart(part)
 }
 
-// requirePublicPath parses a dotted/indexed public path for string-form edit
-// APIs. Empty paths are allowed and returned as a nil slice so callers can
-// apply their own emptiness checks.
+// requirePublicPath splits a dotted or indexed path into components.
+// It returns a nil slice for an empty path.
 func requirePublicPath(path string) ([]string, error) {
 	parts, ok := parsePublicPath(path)
 	if !ok {
@@ -719,20 +685,20 @@ func requirePublicPath(path string) ([]string, error) {
 	return parts, nil
 }
 
-// UpdateTypeAssertion updates or adds a CFX assertion.  Existing whitespace
+// SetAssertion updates or adds a CFX assertion.  Existing whitespace
 // around the assertion name is retained; adding one uses the local `: name`
 // spelling without touching the value or comments.
-func (d *CST) UpdateTypeAssertion(path, assertion string) error {
+func (d *SyntaxDocument) SetAssertion(path, assertion string) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
 	}
-	return d.UpdateTypeAssertionPath(parts, assertion)
+	return d.SetAssertionPath(parts, assertion)
 }
 
-// UpdateTypeAssertionPath is the decoded-component form of
-// UpdateTypeAssertion.
-func (d *CST) UpdateTypeAssertionPath(parts []string, assertion string) error {
+// SetAssertionPath is the decoded-component form of
+// SetAssertion.
+func (d *SyntaxDocument) SetAssertionPath(parts []string, assertion string) error {
 	if len(parts) == 0 || d == nil || d.Mode() != ModeCfx {
 		return d.invalidEdit("type assertions are available only for CFX assignments")
 	}
@@ -779,18 +745,18 @@ func (d *CST) UpdateTypeAssertionPath(parts []string, assertion string) error {
 	return d.applyEditAt(revision, replacement)
 }
 
-// RemoveTypeAssertion removes only the assertion portion of an assignment.
-func (d *CST) RemoveTypeAssertion(path string) error {
+// RemoveAssertion removes only the assertion portion of an assignment.
+func (d *SyntaxDocument) RemoveAssertion(path string) error {
 	parts, err := requirePublicPath(path)
 	if err != nil {
 		return d.invalidEdit(err.Error())
 	}
-	return d.RemoveTypeAssertionPath(parts)
+	return d.RemoveAssertionPath(parts)
 }
 
-// RemoveTypeAssertionPath is the decoded-component form of
-// RemoveTypeAssertion.
-func (d *CST) RemoveTypeAssertionPath(parts []string) error {
+// RemoveAssertionPath is the decoded-component form of
+// RemoveAssertion.
+func (d *SyntaxDocument) RemoveAssertionPath(parts []string) error {
 	if len(parts) == 0 || d == nil || d.Mode() != ModeCfx {
 		return d.invalidEdit("type assertions are available only for CFX assignments")
 	}
@@ -820,7 +786,7 @@ func (d *CST) RemoveTypeAssertionPath(parts []string) error {
 // assertionRemovalKeepText returns the slice of [start,end) with assertion
 // syntax removed. Block comments inside the span are retained; the colon and
 // assertion name are not.
-func assertionRemovalKeepText(source []byte, tokens []CSTToken, start, end, nameStart, nameEnd int) string {
+func assertionRemovalKeepText(source []byte, tokens []SyntaxToken, start, end, nameStart, nameEnd int) string {
 	if start < 0 {
 		start = 0
 	}
@@ -844,7 +810,7 @@ func assertionRemovalKeepText(source []byte, tokens []CSTToken, start, end, name
 			continue
 		}
 		switch {
-		case tok.Kind == CSTTokenComment:
+		case tok.Kind == SyntaxTokenComment:
 			if cursor < tok.End {
 				b.Write(source[cursor:tok.End])
 			}
@@ -852,7 +818,7 @@ func assertionRemovalKeepText(source []byte, tokens []CSTToken, start, end, name
 		case isAssertionSyntaxToken(tok, nameStart, nameEnd):
 			// Omit the token and any deferred whitespace before it.
 			cursor = tok.End
-		case tok.Kind == CSTTokenWhitespace:
+		case tok.Kind == SyntaxTokenWhitespace:
 			// Whitespace is kept only when a later retained comment writes
 			// through it from cursor.
 		default:
@@ -865,28 +831,27 @@ func assertionRemovalKeepText(source []byte, tokens []CSTToken, start, end, name
 	return b.String()
 }
 
-func isAssertionSyntaxToken(tok *CSTToken, nameStart, nameEnd int) bool {
+func isAssertionSyntaxToken(tok *SyntaxToken, nameStart, nameEnd int) bool {
 	if tok == nil {
 		return false
 	}
-	if tok.Kind == CSTTokenPunctuation && tok.Text == ":" {
+	if tok.Kind == SyntaxTokenPunctuation && tok.Text == ":" {
 		return true
 	}
 	return nameStart >= 0 && tok.Start == nameStart && tok.End == nameEnd
 }
 
-func (d *CST) invalidEdit(message string) error {
+func (d *SyntaxDocument) invalidEdit(message string) error {
 	return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.Filename(), Message: message}
 }
 
-func (d *CST) invalidEditCause(message string, cause error) error {
+func (d *SyntaxDocument) invalidEditCause(message string, cause error) error {
 	return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.Filename(), Message: message, Cause: cause}
 }
 
-// formatEditError maps formatter failures. Resource-limit errors stay in the
-// resource-limit category so callers can distinguish them from representability
-// problems; other failures remain invalid-edit-operation.
-func (d *CST) formatEditError(message string, cause error) error {
+// formatEditError preserves the resource-limit category and maps other
+// formatting errors to invalid edit operations.
+func (d *SyntaxDocument) formatEditError(message string, cause error) error {
 	var structured *Error
 	if errors.As(cause, &structured) && structured.Category == ErrorCategoryResourceLimit {
 		out := *structured
@@ -902,7 +867,7 @@ func resourceLimitError(message string) error {
 	return &Error{Category: ErrorCategoryResourceLimit, Message: message}
 }
 
-func declarationRemovalEnd(d *CST, st *statement) int {
+func declarationRemovalEnd(d *SyntaxDocument, st *statement) int {
 	if st == nil {
 		return 0
 	}
@@ -922,29 +887,29 @@ func declarationRemovalEnd(d *CST, st *statement) int {
 	return end
 }
 
-func (d *CST) applyEdit(replacements ...sourceReplacement) error {
+func (d *SyntaxDocument) applyEdit(replacements ...sourceReplacement) error {
 	if d == nil {
-		return &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil CST"}
+		return &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil SyntaxDocument"}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.applyEditLocked(replacements...)
 }
 
-func (d *CST) applyEditAt(revision uint64, replacements ...sourceReplacement) error {
+func (d *SyntaxDocument) applyEditAt(revision uint64, replacements ...sourceReplacement) error {
 	if d == nil {
-		return &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil CST"}
+		return &Error{Category: ErrorCategoryInvalidEditOperation, Message: "nil SyntaxDocument"}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.revision != revision {
 		return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.filename,
-			Message: "CST changed while the edit was being prepared"}
+			Message: "SyntaxDocument changed while the edit was being prepared"}
 	}
 	return d.applyEditLocked(replacements...)
 }
 
-func (d *CST) applyEditLocked(replacements ...sourceReplacement) error {
+func (d *SyntaxDocument) applyEditLocked(replacements ...sourceReplacement) error {
 	if len(replacements) == 0 {
 		return nil
 	}
@@ -978,7 +943,7 @@ func (d *CST) applyEditLocked(replacements ...sourceReplacement) error {
 		return &Error{Category: ErrorCategoryResourceLimit, Filename: d.filename,
 			Message: fmt.Sprintf("edited output exceeds limit of %d bytes", d.limits.outputBytes)}
 	}
-	candidate, err := parseCST(result, d.filename, d.opts)
+	candidate, err := parseSyntax(result, d.filename, d.opts)
 	if err != nil {
 		var structured *Error
 		if errors.As(err, &structured) && structured.Category == ErrorCategoryResourceLimit {
@@ -991,7 +956,7 @@ func (d *CST) applyEditLocked(replacements ...sourceReplacement) error {
 		// A deliberate operation has its own stable category.  Retain the
 		// parser failure as Cause so callers can inspect its exact position.
 		return &Error{Category: ErrorCategoryInvalidEditOperation, Filename: d.filename,
-			Message: fmt.Sprintf("edit would produce an invalid CST (candidate %q)", result), Cause: err}
+			Message: "edit would produce an invalid SyntaxDocument", Cause: err}
 	}
 	if int64(len(candidate.source)) > d.limits.outputBytes {
 		return &Error{Category: ErrorCategoryResourceLimit, Filename: d.filename,
@@ -1010,7 +975,7 @@ func (d *CST) applyEditLocked(replacements ...sourceReplacement) error {
 	return nil
 }
 
-func adoptIDs(old, next *CST, replacements []sourceReplacement) {
+func adoptIDs(old, next *SyntaxDocument, replacements []sourceReplacement) {
 	ordered := append([]sourceReplacement(nil), replacements...)
 	sort.Slice(ordered, func(i, j int) bool {
 		if ordered[i].start == ordered[j].start {
@@ -1021,7 +986,7 @@ func adoptIDs(old, next *CST, replacements []sourceReplacement) {
 	oldByKey := make(map[string][]*nodeData)
 	oldByShape := make(map[string][]*nodeData)
 	for _, node := range old.state.nodes {
-		if node.kind == CSTNodeDocument {
+		if node.kind == SyntaxNodeDocument {
 			continue
 		}
 		start, end, ok := mapNodeRange(node.start, node.end, ordered)
@@ -1039,11 +1004,11 @@ func adoptIDs(old, next *CST, replacements []sourceReplacement) {
 	for _, nodes := range oldByShape {
 		sort.Slice(nodes, func(i, j int) bool { return nodeOrderLess(nodes[i], nodes[j]) })
 	}
-	used := make(map[CSTNodeID]bool)
+	used := make(map[SyntaxNodeID]bool)
 	matched := make(map[*nodeData]bool)
 	var candidates []*nodeData
 	for _, node := range next.state.nodes {
-		if node.kind != CSTNodeDocument {
+		if node.kind != SyntaxNodeDocument {
 			candidates = append(candidates, node)
 		}
 	}
@@ -1106,8 +1071,8 @@ func adoptIDs(old, next *CST, replacements []sourceReplacement) {
 		used[newID] = true
 		newID++
 	}
-	next.state.nodes = make(map[CSTNodeID]*nodeData, len(next.state.nodes))
-	var maxID CSTNodeID = rootID
+	next.state.nodes = make(map[SyntaxNodeID]*nodeData, len(next.state.nodes))
+	var maxID SyntaxNodeID = rootID
 	for _, node := range append([]*nodeData{next.state.rootNode}, candidates...) {
 		if node.id > maxID {
 			maxID = node.id
@@ -1132,10 +1097,10 @@ func nodeShape(node *nodeData) string {
 	// and path nodes retain their decoded path so a context change does not
 	// masquerade as an unchanged declaration.
 	switch node.kind {
-	case CSTNodeBOM, CSTNodeTrivia, CSTNodeBlankLine, CSTNodeComment, CSTNodeKey,
-		CSTNodeAssertion, CSTNodeValue, CSTNodeString, CSTNodeInteger, CSTNodeFloat,
-		CSTNodeBoolean, CSTNodeNull, CSTNodeArray, CSTNodeArrayElement, CSTNodeInlineTable,
-		CSTNodeTableEntry, CSTNodeArraySeparator:
+	case SyntaxNodeBOM, SyntaxNodeTrivia, SyntaxNodeBlankLine, SyntaxNodeComment, SyntaxNodeKey,
+		SyntaxNodeAssertion, SyntaxNodeValue, SyntaxNodeString, SyntaxNodeInteger, SyntaxNodeFloat,
+		SyntaxNodeBoolean, SyntaxNodeNull, SyntaxNodeArray, SyntaxNodeArrayElement, SyntaxNodeInlineTable,
+		SyntaxNodeTableEntry, SyntaxNodeArraySeparator:
 		path = ""
 	}
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%s", node.kind, path, node.key, node.assertion)
@@ -1655,7 +1620,7 @@ func pathPrefix(prefix, path []string) bool {
 	return true
 }
 
-func (d *CST) longestOpenSectionPrefix(path []string) []string {
+func (d *SyntaxDocument) longestOpenSectionPrefix(path []string) []string {
 	for length := len(path) - 1; length > 0; length-- {
 		prefix := path[:length]
 		if len(d.state.sections[pathKey(prefix)]) > 0 {
@@ -1665,7 +1630,7 @@ func (d *CST) longestOpenSectionPrefix(path []string) []string {
 	return nil
 }
 
-func (d *CST) insertionPoint(sectionPath []string) int {
+func (d *SyntaxDocument) insertionPoint(sectionPath []string) int {
 	if len(sectionPath) == 0 {
 		for _, st := range d.state.statements {
 			if st != nil && st.section {
@@ -1696,7 +1661,7 @@ func (d *CST) insertionPoint(sectionPath []string) int {
 	return position
 }
 
-func (d *CST) insertionIndent(sectionPath []string) string {
+func (d *SyntaxDocument) insertionIndent(sectionPath []string) string {
 	for _, st := range d.state.statements {
 		if st == nil || st.section || len(st.sectionPath) != len(sectionPath) || !pathPrefix(sectionPath, st.sectionPath) {
 			continue
@@ -1708,9 +1673,9 @@ func (d *CST) insertionIndent(sectionPath []string) string {
 	return ""
 }
 
-func (d *CST) newlineLocked() string {
+func (d *SyntaxDocument) newlineLocked() string {
 	for _, tok := range d.tokens {
-		if tok.Kind == CSTTokenNewline {
+		if tok.Kind == SyntaxTokenNewline {
 			return tok.Text
 		}
 	}
@@ -1730,16 +1695,19 @@ func addLineBoundary(source []byte, position int, line, newline string) (string,
 	return line, position
 }
 
-func (d *CST) arrayIndentLocked(array *nodeData) string {
+func (d *SyntaxDocument) arrayIndentLocked(array *nodeData) string {
 	if array == nil {
 		return "  "
 	}
 	for _, child := range array.children {
-		if child.kind != CSTNodeArrayElement {
+		if child.kind != SyntaxNodeArrayElement {
 			continue
 		}
 		start := lineStartAt(d.source, child.start)
-		return string(d.source[start:child.start])
+		prefix := d.source[start:child.start]
+		if allHSpace(prefix) {
+			return string(prefix)
+		}
 	}
 	return "  "
 }
@@ -1750,14 +1718,14 @@ func arrayElements(array *nodeData) []*nodeData {
 	}
 	result := make([]*nodeData, 0)
 	for _, child := range array.children {
-		if child.kind == CSTNodeArrayElement {
+		if child.kind == SyntaxNodeArrayElement {
 			result = append(result, child)
 		}
 	}
 	return result
 }
 
-func arrayCommaInGap(tokens []CSTToken, start, end int) *CSTToken {
+func arrayCommaInGap(tokens []SyntaxToken, start, end int) *SyntaxToken {
 	if start < 0 || end < start {
 		return nil
 	}
@@ -1766,7 +1734,7 @@ func arrayCommaInGap(tokens []CSTToken, start, end int) *CSTToken {
 	// punctuation token belonging to a nested value.
 	for i := range tokens {
 		tok := &tokens[i]
-		if tok.Kind == CSTTokenPunctuation && tok.Text == "," && tok.Start >= start && tok.End <= end {
+		if tok.Kind == SyntaxTokenPunctuation && tok.Text == "," && tok.Start >= start && tok.End <= end {
 			return tok
 		}
 	}
@@ -1791,13 +1759,13 @@ func allHSpace(source []byte) bool {
 	return true
 }
 
-func (d *CST) arrayHasTrailingCommaLocked(array *nodeData) bool {
+func (d *SyntaxDocument) arrayHasTrailingCommaLocked(array *nodeData) bool {
 	if array == nil {
 		return false
 	}
 	last := -1
 	for i := range array.children {
-		if array.children[i].kind == CSTNodeArrayElement {
+		if array.children[i].kind == SyntaxNodeArrayElement {
 			last = array.children[i].end
 		}
 	}
@@ -1808,22 +1776,22 @@ func (d *CST) arrayHasTrailingCommaLocked(array *nodeData) bool {
 		if tok.Start < last || tok.End >= array.end {
 			continue
 		}
-		if tok.Kind == CSTTokenPunctuation && tok.Text == "," {
+		if tok.Kind == SyntaxTokenPunctuation && tok.Text == "," {
 			return true
 		}
-		if tok.Kind != CSTTokenWhitespace && tok.Kind != CSTTokenNewline && tok.Kind != CSTTokenComment {
+		if tok.Kind != SyntaxTokenWhitespace && tok.Kind != SyntaxTokenNewline && tok.Kind != SyntaxTokenComment {
 			return false
 		}
 	}
 	return false
 }
 
-func findAssignmentEqual(tokens []CSTToken, start, end int) int {
+func findAssignmentEqual(tokens []SyntaxToken, start, end int) int {
 	for _, tok := range tokens {
 		if tok.Start < start || tok.Start >= end {
 			continue
 		}
-		if tok.Kind == CSTTokenPunctuation && tok.Text == "=" {
+		if tok.Kind == SyntaxTokenPunctuation && tok.Text == "=" {
 			return tok.Start
 		}
 	}

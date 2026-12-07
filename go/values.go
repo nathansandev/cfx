@@ -5,49 +5,49 @@ import (
 	"math"
 )
 
-// Type represents the kind of a Value.
-type Type int
+// ValueKind represents the kind of a Value.
+type ValueKind int
 
 const (
-	// StringType represents a quoted string value.
-	StringType Type = iota
+	// KindString represents a quoted string value.
+	KindString ValueKind = iota
 
-	// IntType represents a base-10 integer value.
-	IntType
+	// KindInt represents a base-10 integer value.
+	KindInt
 
-	// FloatType represents a base-10 floating-point value.
-	FloatType
+	// KindFloat represents a base-10 floating-point value.
+	KindFloat
 
-	// BoolType represents a boolean value (true or false).
-	BoolType
+	// KindBool represents a boolean value (true or false).
+	KindBool
 
-	// NullType represents the null value.
-	NullType
+	// KindNull represents the null value.
+	KindNull
 
-	// ArrayType represents an ordered collection of values.
-	ArrayType
+	// KindArray represents an ordered collection of values.
+	KindArray
 
-	// TableType represents a key-value mapping (section or inline table).
-	TableType
+	// KindTable represents a key-value mapping (section or inline table).
+	KindTable
 )
 
 // String returns the stable lowercase value-kind identifier. The textual names,
 // rather than the historical integer ordinals, are the portable form.
-func (t Type) String() string {
+func (t ValueKind) String() string {
 	switch t {
-	case StringType:
+	case KindString:
 		return "string"
-	case IntType:
+	case KindInt:
 		return "integer"
-	case FloatType:
+	case KindFloat:
 		return "float"
-	case BoolType:
+	case KindBool:
 		return "boolean"
-	case NullType:
+	case KindNull:
 		return "null"
-	case ArrayType:
+	case KindArray:
 		return "array"
-	case TableType:
+	case KindTable:
 		return "table"
 	default:
 		return "unknown"
@@ -56,50 +56,50 @@ func (t Type) String() string {
 
 // Value is the interface implemented by all concrete value types.
 type Value interface {
-	Type() Type
+	Kind() ValueKind
 }
 
 // String represents a string value.
 type String struct{ S string }
 
-// Type returns StringType.
-func (String) Type() Type { return StringType }
+// Kind returns KindString.
+func (String) Kind() ValueKind { return KindString }
 
 // Int represents an integer value.
 type Int struct{ I int64 }
 
-// Type returns IntType.
-func (Int) Type() Type { return IntType }
+// Kind returns KindInt.
+func (Int) Kind() ValueKind { return KindInt }
 
 // Float represents a floating-point value.
 type Float struct{ F float64 }
 
-// Type returns FloatType.
-func (Float) Type() Type { return FloatType }
+// Kind returns KindFloat.
+func (Float) Kind() ValueKind { return KindFloat }
 
 // Bool represents a boolean value.
 type Bool struct{ B bool }
 
-// Type returns BoolType.
-func (Bool) Type() Type { return BoolType }
+// Kind returns KindBool.
+func (Bool) Kind() ValueKind { return KindBool }
 
 // Null represents a null value.
 type Null struct{}
 
-// Type returns NullType.
-func (Null) Type() Type { return NullType }
+// Kind returns KindNull.
+func (Null) Kind() ValueKind { return KindNull }
 
 // Array represents an ordered collection of values.
 type Array struct{ V []Value }
 
-// Type returns ArrayType.
-func (Array) Type() Type { return ArrayType }
+// Kind returns KindArray.
+func (Array) Kind() ValueKind { return KindArray }
 
 // TableValue wraps a Table so it can be stored as a Value.
 type TableValue struct{ T Table }
 
-// Type returns TableType.
-func (TableValue) Type() Type { return TableType }
+// Kind returns KindTable.
+func (TableValue) Kind() ValueKind { return KindTable }
 
 // Table is a map of string keys to values.
 type Table map[string]Value
@@ -192,10 +192,11 @@ func SplitPath(path string) []string {
 	return splitPublicPath(path)
 }
 
-// Document is the top-level semantic result of parsing a CFX file.
+// Config holds the values parsed from CONF, INI, or CFX input.
 // Assertions contains normalized CFX assertion names keyed by dotted and
-// indexed semantic paths.
-type Document struct {
+// indexed semantic paths. Quote a component containing a dot or an opening
+// bracket as a CFX basic string to distinguish it from path syntax.
+type Config struct {
 	Root       Table
 	Assertions map[string]string
 
@@ -205,26 +206,26 @@ type Document struct {
 }
 
 // Assertion returns the normalized assertion attached to path.
-func (d *Document) Assertion(path string) (string, bool) {
+func (d *Config) Assertion(path string) (string, bool) {
 	if d == nil {
 		return "", false
 	}
-	parts, ok := parsePublicPath(path)
+	parts, ok := parseAssertionPath(path)
 	if !ok || len(parts) == 0 {
 		return "", false
 	}
 	if value, ok := d.Assertions[path]; ok {
 		return value, true
 	}
-	value, ok := d.Assertions[displayPath(parts)]
+	value, ok := d.Assertions[assertionPath(parts)]
 	return value, ok
 }
 
-func cloneSemantic(src *Document) *Document {
+func cloneConfig(src *Config) *Config {
 	if src == nil {
 		return nil
 	}
-	dst := &Document{
+	dst := &Config{
 		Root:         cloneTable(src.Root),
 		Assertions:   make(map[string]string, len(src.Assertions)),
 		closedTables: maps.Clone(src.closedTables),
@@ -322,9 +323,9 @@ func ValueEqual(a, b Value) bool {
 	}
 }
 
-// DocumentEqual compares semantic projections, including normalized CFX
+// ConfigEqual compares semantic projections, including normalized CFX
 // assertion metadata, while ignoring source trivia and representation.
-func DocumentEqual(a, b *Document) bool {
+func ConfigEqual(a, b *Config) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
@@ -343,6 +344,6 @@ func DocumentEqual(a, b *Document) bool {
 }
 
 // Equal reports semantic equality of two snapshots.
-func (d *Document) Equal(other *Document) bool {
-	return DocumentEqual(d, other)
+func (d *Config) Equal(other *Config) bool {
+	return ConfigEqual(d, other)
 }
