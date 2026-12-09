@@ -29,28 +29,26 @@ without these words still apply.
 
 ### Glossary
 
-| Term | Meaning | |---|---| | Source | The original text of the document. | |
-EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
-Parser | Software that checks the source and reads its structure and values. | |
-Assignment | A statement that sets a key to a value, such as `name = Ada`. | |
-Root table | The top-level collection of keys and values. | | UTF-8 byte order |
-Compare the bytes from left to right. At the first difference, the smaller byte
-sorts first. If one sequence is a prefix of the other, the shorter one sorts
-first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
-ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
-return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
-three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
-| | Unicode scalar value | A Unicode code point outside the surrogate range
-U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
-| The number of bytes from the start of the file to a position. The first byte
-is at offset 0. | | Error code | The fixed name for a type of error, such as
-`duplicate-key`. | | Parsed result | The tables and values read from the
-document. | | Canonical output | Text written in a standard form, with
-prescribed ordering and formatting. | | Source-preserving output | A copy of the
-original text, including its formatting and comments. | | Resource limits |
-Configured maximums for quantities such as input bytes or table entries. | | Raw
-value | Value text read without quote or escape processing. Spaces and tabs at
-the edges are removed. |
+| Term | Meaning |
+| --- | --- |
+| Source | The original text of the document. |
+| EBNF | Extended Backus–Naur Form, the notation used to write the grammar. |
+| Parser | Software that checks the source and reads its structure and values. |
+| Assignment | A statement that sets a key to a value, such as `name = Ada`. |
+| Root table | The top-level collection of keys and values. |
+| UTF-8 byte order | Compare the bytes from left to right. At the first difference, the smaller byte sorts first. If one sequence is a prefix of the other, the shorter one sorts first. |
+| Bare key | A key written without quotes. |
+| Horizontal whitespace | ASCII space or tab. |
+| LF, CR, and CRLF | LF is a line feed, CR is a carriage return, and CRLF is the two in sequence, CR first. |
+| UTF-8 BOM | An optional three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark. |
+| Unicode scalar value | A Unicode code point outside the surrogate range U+D800 through U+DFFF. A column counts one position per scalar. |
+| Byte offset | The number of bytes from the start of the file to a position. The first byte is at offset 0. |
+| Error code | The fixed name for a type of error, such as `duplicate-key`. |
+| Parsed result | The tables and values read from the document. |
+| Canonical output | Text written in a standard form, with prescribed ordering and formatting. |
+| Source-preserving output | A copy of the original text, including its formatting and comments. |
+| Resource limits | Configured maximums for quantities such as input bytes or table entries. |
+| Raw value | Value text read without quote or escape processing. Spaces and tabs at the edges are removed. |
 
 ## Values and tables
 
@@ -60,9 +58,10 @@ Implementations MUST use the identifiers below when naming value types in
 portable APIs, error reports, test fixtures, or saved forms of the parsed
 result.
 
-| Stable identifier | Meaning | Produced by CONF | |---|---|---| | `string` | A
-valid UTF-8 sequence representing Unicode scalars. | yes | | `table` | A
-string-keyed collection of values. | structural |
+| Stable identifier | Meaning | Produced by CONF |
+| --- | --- | --- |
+| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
+| `table` | A string-keyed collection of values. | structural |
 
 CONF assignments produce `string` values only. The root and each named section
 are tables.
@@ -264,21 +263,15 @@ each position. Implementations MAY phrase the accompanying error message
 differently. Compare errors by the code shown in the table, regardless of
 message text or any number an implementation assigns to the code.
 
-| Error code | When it occurs | Where to report it | |---|---|---| |
-`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
-`unexpected-token` | The input does not match the grammar at this point. | The
-first token or character that violates the rule. | | `invalid-key` | A key or
-section name violates the key rules. | The first invalid byte or character, or
-the quote or bracket specified by the relevant rule. | | `duplicate-key` | An
-assignment duplicates a key in its table. | The second declaration's key. The
-first declaration position is required in the diagnostic when it exists. | |
-`scalar-table-conflict` | A name in the root table is used for both a value and
-a section. | The second conflicting key or section name. The first declaration
-position is required when it exists. | | `resource-limit` | The input or output
-exceeds a configured limit. | The first byte, declaration, token, or source
-range that would put the count over the limit. | | `unsupported-representation`
-| Writing a value would change its CONF string value. | No source position is
-required. |
+| Error code | When it occurs | Where to report it |
+| --- | --- | --- |
+| `invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. |
+| `unexpected-token` | The input does not match the grammar at this point. | The first token or character that violates the rule. |
+| `invalid-key` | A key or section name violates the key rules. | The first invalid byte or character, or the quote or bracket specified by the relevant rule. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
+| `scalar-table-conflict` | A name in the root table is used for both a value and a section. | The second conflicting key or section name. The first declaration position is required when it exists. |
+| `resource-limit` | The input or output exceeds a configured limit. | The first byte, declaration, token, or source range that would put the count over the limit. |
+| `unsupported-representation` | Writing a value would change its CONF string value. | No source position is required. |
 
 A CONF parser MUST use the category spellings above.
 
@@ -376,11 +369,7 @@ CONF does not define:
 CONF is independent of CFX and application-specific `.conf` formats such as
 Apache and NGINX configuration.
 
-| Source | Owner | Scope and relevant behavior | Review date | |---|---|---|---|
-|
-[Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html)
-| Apache Software Foundation | Apache server directives, line continuation,
-quoting, includes, and expansion. | 2026-08-29 | |
-[NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX
-/ F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts,
-and hash comments. | 2026-08-29 |
+| Source | Owner | Scope and relevant behavior | Review date |
+| --- | --- | --- | --- |
+| [Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html) | Apache Software Foundation | Apache server directives, line continuation, quoting, includes, and expansion. | 2026-08-29 |
+| [NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX / F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts, and hash comments. | 2026-08-29 |

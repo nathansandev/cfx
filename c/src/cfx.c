@@ -249,7 +249,10 @@ static int set_node_string(cfx_instance_t *instance, cfx_node *node, const uint8
 static int key_equal(const cfx_entry *entry, const uint8_t *key, uint64_t size) { return entry->key_size == size && (size == 0 || memcmp(entry->key, key, (size_t)size) == 0); }
 static cfx_node *table_lookup_node(cfx_node *table, const uint8_t *key, uint64_t size) {
     if (!table || table->kind != CFX_VALUE_KIND_TABLE) return NULL;
-    for (uint64_t i = 0; i < table->entry_count; i++) if (key_equal(&table->entries[i], key, size)) return table->entries[i].value; return NULL;
+    for (uint64_t i = 0; i < table->entry_count; i++) {
+        if (key_equal(&table->entries[i], key, size)) return table->entries[i].value;
+    }
+    return NULL;
 }
 static cfx_entry *table_find_entry(cfx_node *table, const uint8_t *key, uint64_t size) {
     if (!table || table->kind != CFX_VALUE_KIND_TABLE) return NULL;
@@ -263,7 +266,12 @@ static int table_set_node(cfx_instance_t *instance, cfx_node *table, const uint8
         uint64_t cap = table->entry_capacity ? table->entry_capacity * 2 : 8; if (cap < table->entry_count + 1) cap = table->entry_count + 1;
         uint64_t bytes; if (!mul_u64(cap, sizeof(cfx_entry), &bytes)) return 0;
         cfx_entry *entries = (cfx_entry *)mem_alloc(instance, bytes); if (!entries) return 0;
-        if (table->entries) memcpy(entries, table->entries, (size_t)(table->entry_count * sizeof(cfx_entry))); mem_free(instance, table->entries); table->entries = entries; table->entry_capacity = cap;
+        if (table->entries) {
+            memcpy(entries, table->entries, (size_t)(table->entry_count * sizeof(cfx_entry)));
+        }
+        mem_free(instance, table->entries);
+        table->entries = entries;
+        table->entry_capacity = cap;
     }
     uint8_t *copy = NULL; if (!copy_bytes(instance, key, size, &copy)) return 0;
     table->entries[table->entry_count++] = (cfx_entry){copy, size, value, offset}; return 1;
@@ -274,7 +282,8 @@ static int array_append(cfx_instance_t *instance, cfx_node *array, cfx_node *val
 }
 
 static int utf8_decode(const uint8_t *s, uint64_t n, uint64_t *used, uint32_t *r) {
-    if (!n) return 0; uint8_t b = s[0]; uint32_t value; uint64_t need;
+    if (!n) return 0;
+    uint8_t b = s[0]; uint32_t value; uint64_t need;
     if (b < 0x80) { *used = 1; *r = b; return 1; }
     if (b >= 0xc2 && b <= 0xdf) { value = b & 0x1f; need = 2; }
     else if (b >= 0xe0 && b <= 0xef) { value = b & 0x0f; need = 3; }
@@ -337,7 +346,10 @@ static cfx_status_t parse_cfx_key(parser *p, uint8_t **out, uint64_t *size) {
             if (p->p - start == 3 && !memcmp(p->s + start, "---", 3))
                 return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNEXPECTED_TOKEN,
                                   "array entry separator is not a key", start);
-            if (!copy_bytes(p->instance, p->s + start, p->p - start, out)) return CFX_STATUS_OUT_OF_MEMORY; *size = p->p - start;
+            if (!copy_bytes(p->instance, p->s + start, p->p - start, out)) {
+                return CFX_STATUS_OUT_OF_MEMORY;
+            }
+            *size = p->p - start;
         }
     } else return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_KEY, "invalid key", p->p);
     cfx_status_t st = CFX_STATUS_OK; if (!limit_add(p, &p->keys, *size, p->limits.key_bytes, start, &st)) { mem_free(p->instance, *out); *out = NULL; return st; } return CFX_STATUS_OK;
@@ -682,7 +694,6 @@ oom:
 }
 static int path_has_array_scope(uint8_t **path,uint64_t *path_sizes,uint64_t path_count,uint8_t **base,uint64_t *base_sizes,uint64_t base_count){if(!base||path_count<base_count+1)return 0;for(uint64_t i=0;i<base_count;i++)if(path_sizes[i]!=base_sizes[i]||memcmp(path[i],base[i],(size_t)path_sizes[i]))return 0;uint64_t index=0;return internal_index_value(path[base_count],path_sizes[base_count],&index);}
 static cfx_status_t append_open_array_entry(parser *p,uint8_t **base,uint64_t *base_sizes,uint64_t base_count,uint64_t offset,uint64_t *index_out){cfx_node *array=lookup_parts_node(p->document->root,base,base_sizes,base_count);if(!array||array->kind!=CFX_VALUE_KIND_ARRAY||!array->open_array)return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_SCALAR_TABLE_CONFLICT,"array section path is not open",offset);if(base_count==UINT64_MAX||base_count+1>p->limits.nesting_depth)return parse_fail(p,CFX_STATUS_RESOURCE_LIMIT,CFX_ERROR_RESOURCE_LIMIT,"nesting depth exceeded",offset);uint64_t index=array->array.count;cfx_status_t st=CFX_STATUS_OK;if(!limit_add(p,&p->total,1,p->limits.total_values,offset,&st))return st;if((st=account_array_element(p,array,offset))!=CFX_STATUS_OK)return st;cfx_node *entry=new_node(p->instance,CFX_VALUE_KIND_TABLE);if(!entry)return CFX_STATUS_OUT_OF_MEMORY;entry->source_offset=offset;if(!array_append(p->instance,array,entry)){destroy_node(p->instance,entry);return CFX_STATUS_OUT_OF_MEMORY;}*index_out=index;return CFX_STATUS_OK;}
-static int path_equal_part(const cfx_entry *entry,uint8_t *part,uint64_t size){return key_equal(entry,part,size);}
 static cfx_status_t append_assertion(parser *p,cfx_node *node,uint8_t *name,uint64_t size,uint64_t offset) {
     for(uint64_t i=0;i<size;i++)if(name[i]>='A'&&name[i]<='Z')name[i]=(uint8_t)(name[i]-'A'+'a');
     const char *known[] = {"string","int","float","bool","number","null","array","table"}; int ok=0;for(size_t i=0;i<sizeof(known)/sizeof(known[0]);i++)if(strlen(known[i])==size&&!memcmp(known[i],name,(size_t)size))ok=1;if(!ok){mem_free(p->instance,name);return parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_UNKNOWN_ASSERTION,"unknown assertion",offset);}
@@ -690,267 +701,6 @@ static cfx_status_t append_assertion(parser *p,cfx_node *node,uint8_t *name,uint
      node->assertion=name;node->assertion_size=size;node->has_assertion=1;return CFX_STATUS_OK;
  }
 static int exact_array_separator(const parser *p){return p->p+3<=p->n&&!memcmp(p->s+p->p,"---",3)&&(p->p+3==p->n||!is_bare_char(p->s[p->p+3]));}
-static cfx_status_t parse_cfx_document_legacy(parser *p) {
-    uint8_t **section = NULL;
-    uint64_t *section_sizes = NULL;
-    uint64_t section_count = 0;
-
-    if (p->n >= 3 && p->s[0] == 0xef && p->s[1] == 0xbb && p->s[2] == 0xbf) p->p = 3;
-    while (p->p < p->n) {
-        cfx_status_t st = skip_full(p);
-        if (st != CFX_STATUS_OK) {
-            free_path_parts(p->instance, section, section_sizes, section_count);
-            return st;
-        }
-        if (p->p >= p->n) break;
-        uint64_t start = p->p;
-
-        if (p->s[p->p] == '[') {
-            p->p++;
-            uint64_t section_key_offset = p->p;
-            uint8_t **parts = NULL;
-            uint64_t *sizes = NULL;
-            uint64_t count = 0;
-            st = parse_path(p, &parts, &sizes, &count);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            if (!count) {
-                free_path_parts(p->instance, parts, sizes, count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_KEY,
-                                  "empty section", start);
-            }
-            st = skip_inline(p);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, parts, sizes, count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            if (p->p >= p->n || p->s[p->p++] != ']') {
-                free_path_parts(p->instance, parts, sizes, count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNEXPECTED_TOKEN,
-                                  "expected section close", p->p);
-            }
-            cfx_node *table = ensure_open_table(p, p->document->root, parts, sizes, count,
-                                                section_key_offset, &st);
-            if (!table) {
-                free_path_parts(p->instance, parts, sizes, count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            free_path_parts(p->instance, section, section_sizes, section_count);
-            section = parts;
-            section_sizes = sizes;
-            section_count = count;
-            st = skip_inline(p);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-        } else {
-            uint8_t **parts = NULL;
-            uint64_t *sizes = NULL;
-            uint64_t count = 0;
-            st = parse_path(p, &parts, &sizes, &count);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            if (!count) {
-                free_path_parts(p->instance, parts, sizes, count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_INVALID_KEY,
-                                  "empty assignment", start);
-            }
-
-            uint8_t **full = NULL;
-            uint64_t *full_sizes = NULL;
-            uint64_t full_count = 0;
-            for (uint64_t i = 0; i < section_count; i++) {
-                uint8_t *copy = NULL;
-                if (!copy_bytes(p->instance, section[i], section_sizes[i], &copy)) {
-                    free_path_parts(p->instance, parts, sizes, count);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return CFX_STATUS_OUT_OF_MEMORY;
-                }
-                if (path_add(p->instance, &full, &full_sizes, &full_count, copy,
-                             section_sizes[i]) != CFX_STATUS_OK) {
-                    mem_free(p->instance, copy);
-                    free_path_parts(p->instance, parts, sizes, count);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return CFX_STATUS_OUT_OF_MEMORY;
-                }
-            }
-            for (uint64_t i = 0; i < count; i++) {
-                uint8_t *copy = NULL;
-                if (!copy_bytes(p->instance, parts[i], sizes[i], &copy)) {
-                    free_path_parts(p->instance, parts, sizes, count);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return CFX_STATUS_OUT_OF_MEMORY;
-                }
-                if (path_add(p->instance, &full, &full_sizes, &full_count, copy,
-                             sizes[i]) != CFX_STATUS_OK) {
-                    mem_free(p->instance, copy);
-                    free_path_parts(p->instance, parts, sizes, count);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return CFX_STATUS_OUT_OF_MEMORY;
-                }
-            }
-            free_path_parts(p->instance, parts, sizes, count);
-            st = skip_inline(p);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-
-            uint8_t *assertion = NULL;
-            uint64_t assertion_size = 0;
-            uint64_t assertion_offset = start;
-            if (p->p < p->n && p->s[p->p] == ':') {
-                p->p++;
-                st = skip_inline(p);
-                if (st != CFX_STATUS_OK) {
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return st;
-                }
-                uint64_t assertion_start = p->p;
-                assertion_offset = assertion_start;
-                while (p->p < p->n && ((p->s[p->p] >= 'a' && p->s[p->p] <= 'z') ||
-                                       (p->s[p->p] >= 'A' && p->s[p->p] <= 'Z'))) p->p++;
-                if (p->p == assertion_start ||
-                    !copy_bytes(p->instance, p->s + assertion_start,
-                                p->p - assertion_start, &assertion)) {
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return p->p == assertion_start
-                        ? parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNKNOWN_ASSERTION,
-                                     "missing assertion", assertion_start)
-                        : CFX_STATUS_OUT_OF_MEMORY;
-                }
-                assertion_size = p->p - assertion_start;
-                st = skip_inline(p);
-                if (st != CFX_STATUS_OK) {
-                    mem_free(p->instance, assertion);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return st;
-                }
-            }
-            if (p->p >= p->n || p->s[p->p++] != '=') {
-                mem_free(p->instance, assertion);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNEXPECTED_TOKEN,
-                                  "expected '='", p->p);
-            }
-            st = skip_inline(p);
-            if (st != CFX_STATUS_OK) {
-                mem_free(p->instance, assertion);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            cfx_node *value = NULL;
-            uint64_t parent_count = full_count - 1;
-            st = parse_value(p, &value, parent_count);
-            if (st != CFX_STATUS_OK) {
-                mem_free(p->instance, assertion);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            if (assertion) {
-                st = append_assertion(p, value, assertion, assertion_size, assertion_offset);
-                if (st != CFX_STATUS_OK) {
-                    destroy_node(p->instance, value);
-                    free_path_parts(p->instance, full, full_sizes, full_count);
-                    free_path_parts(p->instance, section, section_sizes, section_count);
-                    return st;
-                }
-            }
-            cfx_node *parent = ensure_open_table(p, p->document->root, full, full_sizes,
-                                                 parent_count, start, &st);
-            if (!parent) {
-                destroy_node(p->instance, value);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            cfx_entry *prior = table_find_entry(parent, full[full_count - 1],
-                                                full_sizes[full_count - 1]);
-            if (prior) {
-                uint64_t first = prior->source_offset;
-                destroy_node(p->instance, value);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail_first(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_DUPLICATE_KEY,
-                                        "duplicate key", start, first);
-            }
-            if (!table_set_node(p->instance, parent, full[full_count - 1],
-                                full_sizes[full_count - 1], value, start)) {
-                destroy_node(p->instance, value);
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return CFX_STATUS_OUT_OF_MEMORY;
-            }
-            if (!limit_add(p, &p->entries, 1, p->limits.table_entries, start, &st)) {
-                free_path_parts(p->instance, full, full_sizes, full_count);
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-            free_path_parts(p->instance, full, full_sizes, full_count);
-            st = skip_inline(p);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-        }
-
-        if (p->p < p->n && p->s[p->p] == '#') {
-            uint64_t comment_start = p->p;
-            while (p->p < p->n && p->s[p->p] != '\n' && p->s[p->p] != '\r') p->p++;
-            st = account_line_comment(p, comment_start);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-        } else if (p->p + 1 < p->n && p->s[p->p] == '/' && p->s[p->p + 1] == '/') {
-            uint64_t comment_start = p->p;
-            p->p += 2;
-            while (p->p < p->n && p->s[p->p] != '\n' && p->s[p->p] != '\r') p->p++;
-            st = account_line_comment(p, comment_start);
-            if (st != CFX_STATUS_OK) {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return st;
-            }
-        }
-        if (p->p < p->n && p->s[p->p] == '\r') {
-            if (p->p + 1 >= p->n || p->s[p->p + 1] != '\n') {
-                free_path_parts(p->instance, section, section_sizes, section_count);
-                return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNEXPECTED_TOKEN,
-                                  "bare carriage return", p->p);
-            }
-            p->p += 2;
-        } else if (p->p < p->n && p->s[p->p] == '\n') {
-            p->p++;
-        } else if (p->p < p->n) {
-            free_path_parts(p->instance, section, section_sizes, section_count);
-            return parse_fail(p, CFX_STATUS_PARSE_ERROR, CFX_ERROR_UNEXPECTED_TOKEN,
-                              "statement must end at line boundary", p->p);
-        }
-    }
-    free_path_parts(p->instance, section, section_sizes, section_count);
-    return CFX_STATUS_OK;
-}
 
 static uint64_t statement_indent_start(const parser *p, uint64_t start) {
     uint64_t indent = start;
@@ -1396,7 +1146,14 @@ static cfx_status_t line_value(parser *base, uint64_t eq, uint64_t end, int ini,
            if(p->s[first]=='['){uint64_t q=first+1;while(q<end&&(p->s[q]==' '||p->s[q]=='\t'))q++;uint64_t ks=q;if(q>=end||!is_bare_start(p->s[q])){status=parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INVALID_KEY,"invalid section key",q);goto done;}while(q<end&&is_bare_char(p->s[q]))q++;uint64_t ke=q;while(q<end&&(p->s[q]==' '||p->s[q]=='\t'))q++;if(q<end&&p->s[q]=='.'){status=parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_INVALID_KEY,"dotted section is invalid",q);goto done;}if(q>=end||p->s[q]!=']'){status=parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_UNEXPECTED_TOKEN,"expected section close",q);goto done;}q++;while(q<end&&(p->s[q]==' '||p->s[q]=='\t'))q++;if(q<end&&!((p->s[q]=='#'||(ini&&p->s[q]==';'))&&q>0&&(p->s[q-1]==' '||p->s[q-1]=='\t'))){status=parse_fail(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_UNEXPECTED_TOKEN,"unexpected section content",q);goto done;}
                if(q<end){status=account_retained_comment(p,q,line_end);if(status!=CFX_STATUS_OK)goto done;}
                if(lossless&&!section)p->document->root->insert_offset=line_start;
-               if(section)mem_free(p->instance,section);section=NULL;if(!copy_bytes(p->instance,p->s+ks,ke-ks,&section)){status=CFX_STATUS_OUT_OF_MEMORY;goto done;}section_size=ke-ks;cfx_status_t st=CFX_STATUS_OK;if(!limit_add(p,&p->keys,section_size,p->limits.key_bytes,ks,&st)){status=st;goto done;}cfx_node *sec=table_lookup_node(p->document->root,section,section_size);if(sec&&sec->kind!=CFX_VALUE_KIND_TABLE){cfx_entry *prior=table_find_entry(p->document->root,section,section_size);status=parse_fail_first(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_SCALAR_TABLE_CONFLICT,"section conflicts with scalar",ks,prior?prior->source_offset:ks);goto done;}if(!sec){sec=new_node(p->instance,CFX_VALUE_KIND_TABLE);if(!sec){status=CFX_STATUS_OUT_OF_MEMORY;goto done;}if(!table_set_node(p->instance,p->document->root,section,section_size,sec,ks)){destroy_node(p->instance,sec);status=CFX_STATUS_OUT_OF_MEMORY;goto done;}if(!limit_add(p,&p->entries,1,p->limits.table_entries,ks,&st)){status=st;goto done;}}
+               if (section) {
+                   mem_free(p->instance, section);
+               }
+               section = NULL;
+               if (!copy_bytes(p->instance, p->s + ks, ke - ks, &section)) {
+                   status = CFX_STATUS_OUT_OF_MEMORY;
+                   goto done;
+               }section_size=ke-ks;cfx_status_t st=CFX_STATUS_OK;if(!limit_add(p,&p->keys,section_size,p->limits.key_bytes,ks,&st)){status=st;goto done;}cfx_node *sec=table_lookup_node(p->document->root,section,section_size);if(sec&&sec->kind!=CFX_VALUE_KIND_TABLE){cfx_entry *prior=table_find_entry(p->document->root,section,section_size);status=parse_fail_first(p,CFX_STATUS_PARSE_ERROR,CFX_ERROR_SCALAR_TABLE_CONFLICT,"section conflicts with scalar",ks,prior?prior->source_offset:ks);goto done;}if(!sec){sec=new_node(p->instance,CFX_VALUE_KIND_TABLE);if(!sec){status=CFX_STATUS_OUT_OF_MEMORY;goto done;}if(!table_set_node(p->instance,p->document->root,section,section_size,sec,ks)){destroy_node(p->instance,sec);status=CFX_STATUS_OUT_OF_MEMORY;goto done;}if(!limit_add(p,&p->entries,1,p->limits.table_entries,ks,&st)){status=st;goto done;}}
                if(lossless)record_scope_insertion(sec,line_end,first,first);
                continue;
            }
@@ -1412,11 +1169,90 @@ static cfx_status_t line_value(parser *base, uint64_t eq, uint64_t end, int ini,
      mem_free(p->instance,section);return status;
  }
 
- static cfx_node *clone_node(cfx_instance_t *instance,const cfx_node *src) {
-     if(!src)return NULL;cfx_node *dst=new_node(instance,src->kind);if(!dst)return NULL;dst->integer=src->integer;dst->float_bits=src->float_bits;dst->boolean=src->boolean;dst->closed=src->closed;dst->open_array=src->open_array;dst->source_offset=src->source_offset;dst->has_assertion=src->has_assertion;if(src->string_size&&!copy_bytes(instance,src->string,src->string_size,&dst->string)){destroy_node(instance,dst);return NULL;}dst->string_size=src->string_size;if(src->assertion_size&&!copy_bytes(instance,src->assertion,src->assertion_size,&dst->assertion)){destroy_node(instance,dst);return NULL;}dst->assertion_size=src->assertion_size;for(uint64_t i=0;i<src->array.count;i++){cfx_node *child=clone_node(instance,src->array.items[i]);if(!child||!array_append(instance,dst,child)){destroy_node(instance,child);destroy_node(instance,dst);return NULL;}}for(uint64_t i=0;i<src->entry_count;i++){cfx_node *child=clone_node(instance,src->entries[i].value);if(!child||!table_set_node(instance,dst,src->entries[i].key,src->entries[i].key_size,child,src->entries[i].source_offset)){destroy_node(instance,child);destroy_node(instance,dst);return NULL;}}return dst;
+static cfx_node *clone_node(cfx_instance_t *instance, const cfx_node *src) {
+    if (!src) return NULL;
+
+    cfx_node *dst = new_node(instance, src->kind);
+    if (!dst) return NULL;
+    dst->integer = src->integer;
+    dst->float_bits = src->float_bits;
+    dst->boolean = src->boolean;
+    dst->closed = src->closed;
+    dst->open_array = src->open_array;
+    dst->source_offset = src->source_offset;
+    dst->has_assertion = src->has_assertion;
+
+    if (src->string_size &&
+        !copy_bytes(instance, src->string, src->string_size, &dst->string)) {
+        destroy_node(instance, dst);
+        return NULL;
+    }
+    dst->string_size = src->string_size;
+    if (src->assertion_size &&
+        !copy_bytes(instance, src->assertion, src->assertion_size, &dst->assertion)) {
+        destroy_node(instance, dst);
+        return NULL;
+    }
+    dst->assertion_size = src->assertion_size;
+
+    for (uint64_t i = 0; i < src->array.count; i++) {
+        cfx_node *child = clone_node(instance, src->array.items[i]);
+        if (!child || !array_append(instance, dst, child)) {
+            destroy_node(instance, child);
+            destroy_node(instance, dst);
+            return NULL;
+        }
+    }
+    for (uint64_t i = 0; i < src->entry_count; i++) {
+        cfx_node *child = clone_node(instance, src->entries[i].value);
+        if (!child || !table_set_node(instance, dst, src->entries[i].key,
+                                      src->entries[i].key_size, child,
+                                      src->entries[i].source_offset)) {
+            destroy_node(instance, child);
+            destroy_node(instance, dst);
+            return NULL;
+        }
+    }
+    return dst;
 }
-static cfx_value_t *value_for_node(cfx_document_t *doc,cfx_node *node) {
-    if(!doc||!node)return NULL;for(uint64_t i=0;i<doc->value_count;i++)if(doc->values[i]&&doc->values[i]->node==node&&doc->values[i]->object.live)return doc->values[i];cfx_value_t *value=(cfx_value_t *)mem_alloc(doc->object.instance,sizeof(*value));if(!value)return NULL;memset(value,0,sizeof(*value));register_object(doc->object.instance,&value->object,OBJ_VALUE);value->document=doc;value->node=node;value->generation=doc->generation;if(doc->value_count==doc->value_capacity){uint64_t cap=doc->value_capacity?doc->value_capacity*2:32,bytes;if(!mul_u64(cap,sizeof(cfx_value_t *),&bytes)){unregister_object(&value->object);return NULL;}cfx_value_t **nv=(cfx_value_t **)mem_alloc(doc->object.instance,bytes);if(!nv){unregister_object(&value->object);return NULL;}if(doc->values)memcpy(nv,doc->values,(size_t)(doc->value_count*sizeof(cfx_value_t *)));mem_free(doc->object.instance,doc->values);doc->values=nv;doc->value_capacity=cap;}doc->values[doc->value_count++]=value;return value;
+static cfx_value_t *value_for_node(cfx_document_t *doc, cfx_node *node) {
+    if (!doc || !node) return NULL;
+    for (uint64_t i = 0; i < doc->value_count; i++) {
+        if (doc->values[i] && doc->values[i]->node == node &&
+            doc->values[i]->object.live) {
+            return doc->values[i];
+        }
+    }
+
+    cfx_value_t *value = (cfx_value_t *)mem_alloc(doc->object.instance, sizeof(*value));
+    if (!value) return NULL;
+    memset(value, 0, sizeof(*value));
+    register_object(doc->object.instance, &value->object, OBJ_VALUE);
+    value->document = doc;
+    value->node = node;
+    value->generation = doc->generation;
+
+    if (doc->value_count == doc->value_capacity) {
+        uint64_t capacity = doc->value_capacity ? doc->value_capacity * 2 : 32;
+        uint64_t bytes;
+        if (!mul_u64(capacity, sizeof(cfx_value_t *), &bytes)) {
+            unregister_object(&value->object);
+            return NULL;
+        }
+        cfx_value_t **values = (cfx_value_t **)mem_alloc(doc->object.instance, bytes);
+        if (!values) {
+            unregister_object(&value->object);
+            return NULL;
+        }
+        if (doc->values) {
+            memcpy(values, doc->values, (size_t)(doc->value_count * sizeof(cfx_value_t *)));
+        }
+        mem_free(doc->object.instance, doc->values);
+        doc->values = values;
+        doc->value_capacity = capacity;
+    }
+    doc->values[doc->value_count++] = value;
+    return value;
 }
 static cfx_status_t check_value(const cfx_value_t *value,cfx_node **node) {if(!object_valid(value?&value->object:NULL,OBJ_VALUE)||!value->document||!value->document->object.live||value->generation!=value->document->generation)return CFX_STATUS_ABI_MISUSE;*node=value->node;return *node?CFX_STATUS_OK:CFX_STATUS_ABI_MISUSE;}
 static cfx_status_t check_doc(const cfx_document_t *doc) {return object_valid(doc?&doc->object:NULL,OBJ_DOCUMENT)?CFX_STATUS_OK:CFX_STATUS_ABI_MISUSE;}
@@ -1428,9 +1264,64 @@ static cfx_status_t require_same(cfx_instance_t *i,const cfx_object *o){return o
 
 uint32_t cfx_abi_version(void) { return CFX_ABI_VERSION; }
 
-cfx_status_t cfx_instance_create(uint32_t requested_version,cfx_allocate_fn allocate,cfx_deallocate_fn deallocate,void *user,cfx_instance_t **out,cfx_error_t **out_error) {
-    if(out_error)*out_error=NULL;if(!out)return CFX_STATUS_INVALID_ARGUMENT;*out=NULL;if((allocate&&!deallocate)||(!allocate&&deallocate))return CFX_STATUS_INVALID_ARGUMENT;if(requested_version!=CFX_ABI_VERSION){if(out_error){cfx_error_t *e=(cfx_error_t *)(allocate?allocate(user,sizeof(cfx_error_t)):malloc(sizeof(cfx_error_t)));if(e){memset(e,0,sizeof(*e));e->object.magic=CFX_MAGIC;e->object.live=1;e->object.kind=OBJ_ERROR;e->object.instance=NULL;e->orphan_allocate=allocate;e->orphan_deallocate=deallocate;e->orphan_user_data=user;e->code=CFX_ERROR_UNSUPPORTED_VERSION;const char *m="unsupported ABI version";e->message_size=strlen(m);e->message=(uint8_t *)(allocate?allocate(user,e->message_size+1):malloc(e->message_size+1));if(e->message){memcpy(e->message,m,(size_t)e->message_size);e->message[e->message_size]=0;*out_error=e;}else if(deallocate)deallocate(user,e);else free(e);}}return CFX_STATUS_UNSUPPORTED_ABI_VERSION;}
-    cfx_instance_t *instance=(cfx_instance_t *)((allocate)?allocate(user,sizeof(*instance)):malloc(sizeof(*instance)));if(!instance)return CFX_STATUS_OUT_OF_MEMORY;memset(instance,0,sizeof(*instance));instance->object.magic=CFX_MAGIC;instance->object.live=1;instance->object.kind=0;instance->object.instance=instance;instance->allocate=allocate;instance->deallocate=deallocate;instance->allocator_user_data=user;*out=instance;return CFX_STATUS_OK;
+cfx_status_t cfx_instance_create(uint32_t requested_version, cfx_allocate_fn allocate,
+                                 cfx_deallocate_fn deallocate, void *user,
+                                 cfx_instance_t **out, cfx_error_t **out_error) {
+    if (out_error) *out_error = NULL;
+    if (!out) return CFX_STATUS_INVALID_ARGUMENT;
+    *out = NULL;
+    if ((allocate && !deallocate) || (!allocate && deallocate)) {
+        return CFX_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (requested_version != CFX_ABI_VERSION) {
+        if (out_error) {
+            cfx_error_t *error = (cfx_error_t *)(allocate
+                ? allocate(user, sizeof(cfx_error_t))
+                : malloc(sizeof(cfx_error_t)));
+            if (error) {
+                memset(error, 0, sizeof(*error));
+                error->object.magic = CFX_MAGIC;
+                error->object.live = 1;
+                error->object.kind = OBJ_ERROR;
+                error->object.instance = NULL;
+                error->orphan_allocate = allocate;
+                error->orphan_deallocate = deallocate;
+                error->orphan_user_data = user;
+                error->code = CFX_ERROR_UNSUPPORTED_VERSION;
+                const char *message = "unsupported ABI version";
+                error->message_size = strlen(message);
+                error->message = (uint8_t *)(allocate
+                    ? allocate(user, error->message_size + 1)
+                    : malloc(error->message_size + 1));
+                if (error->message) {
+                    memcpy(error->message, message, (size_t)error->message_size);
+                    error->message[error->message_size] = 0;
+                    *out_error = error;
+                } else if (deallocate) {
+                    deallocate(user, error);
+                } else {
+                    free(error);
+                }
+            }
+        }
+        return CFX_STATUS_UNSUPPORTED_ABI_VERSION;
+    }
+
+    cfx_instance_t *instance = (cfx_instance_t *)(allocate
+        ? allocate(user, sizeof(*instance))
+        : malloc(sizeof(*instance)));
+    if (!instance) return CFX_STATUS_OUT_OF_MEMORY;
+    memset(instance, 0, sizeof(*instance));
+    instance->object.magic = CFX_MAGIC;
+    instance->object.live = 1;
+    instance->object.kind = 0;
+    instance->object.instance = instance;
+    instance->allocate = allocate;
+    instance->deallocate = deallocate;
+    instance->allocator_user_data = user;
+    *out = instance;
+    return CFX_STATUS_OK;
 }
 cfx_status_t cfx_instance_release(cfx_instance_t *instance){if(!instance||instance->object.magic!=CFX_MAGIC||!instance->object.live)return CFX_STATUS_ABI_MISUSE;if(instance->children)return CFX_STATUS_ABI_MISUSE;instance->object.live=0;cfx_object *o=instance->objects;while(o){cfx_object *next=o->next;if(o->kind==OBJ_ERROR){cfx_error_t *e=(cfx_error_t *)o;mem_free(instance,e->message);mem_free(instance,e);}else if(o->kind==OBJ_OPTIONS){mem_free(instance,o);}else if(o->kind==OBJ_DOCUMENT){mem_free(instance,o);}else if(o->kind==OBJ_PATH){cfx_path_t *p=(cfx_path_t *)o;for(uint64_t i=0;i<p->count;i++)mem_free(instance,p->parts[i].data);mem_free(instance,p->parts);mem_free(instance,p);}else if(o->kind==OBJ_BUILDER){cfx_value_builder_t *b=(cfx_value_builder_t *)o;destroy_node(instance,b->node);mem_free(instance,b);}else if(o->kind==OBJ_BUFFER){cfx_buffer_t *b=(cfx_buffer_t *)o;mem_free(instance,b->data);mem_free(instance,b);}else if(o->kind==OBJ_ITERATOR){mem_free(instance,o);}else if(o->kind==OBJ_VALUE){mem_free(instance,o);}o=next;}cfx_allocate_fn a=instance->allocate;cfx_deallocate_fn d=instance->deallocate;void *u=instance->allocator_user_data;if(d)d(u,instance);else if(!a)free(instance);return CFX_STATUS_OK;}
 
@@ -1438,11 +1329,82 @@ cfx_status_t cfx_parse_options_create(cfx_instance_t *instance,cfx_parse_options
 cfx_status_t cfx_parse_options_set_limit(cfx_parse_options_t *o,cfx_limit_dimension_t dim,uint64_t value,cfx_error_t **err){if(err)*err=NULL;if(!object_valid(o?&o->object:NULL,OBJ_OPTIONS))return CFX_STATUS_ABI_MISUSE;uint64_t *slot=NULL;switch(dim){case CFX_LIMIT_INPUT_BYTES:slot=&o->limits.input_bytes;break;case CFX_LIMIT_NESTING_DEPTH:slot=&o->limits.nesting_depth;break;case CFX_LIMIT_TOTAL_VALUES:slot=&o->limits.total_values;break;case CFX_LIMIT_TABLE_ENTRIES:slot=&o->limits.table_entries;break;case CFX_LIMIT_ARRAY_ELEMENTS:slot=&o->limits.array_elements;break;case CFX_LIMIT_STRING_BYTES:slot=&o->limits.string_bytes;break;case CFX_LIMIT_KEY_BYTES:slot=&o->limits.key_bytes;break;case CFX_LIMIT_RETAINED_COMMENT_BYTES:slot=&o->limits.retained_comment_bytes;break;case CFX_LIMIT_OUTPUT_BYTES:slot=&o->limits.output_bytes;break;default:return fail(o->object.instance,CFX_STATUS_INVALID_ARGUMENT,"invalid limit dimension",0,1,1,err);}*slot=value;return CFX_STATUS_OK;}
 cfx_status_t cfx_parse_options_release(cfx_parse_options_t *o){if(!object_valid(o?&o->object:NULL,OBJ_OPTIONS))return CFX_STATUS_ABI_MISUSE;unregister_object(&o->object);return CFX_STATUS_OK;}
 
-static cfx_status_t parse_bytes_impl(cfx_instance_t *instance,cfx_mode_t mode,const uint8_t *data,uint64_t size,const cfx_parse_options_t *options,cfx_document_t **out,cfx_error_t **err,cfx_document_layer_t layer){
-    if(err)*err=NULL;if(!out)return CFX_STATUS_INVALID_ARGUMENT;*out=NULL;if(!instance||!instance->object.live)return CFX_STATUS_ABI_MISUSE;if(!view_ok(data,size))return fail(instance,CFX_STATUS_INVALID_ARGUMENT,"null input with nonzero size",0,1,1,err);if(mode!=CFX_MODE_CONF&&mode!=CFX_MODE_INI&&mode!=CFX_MODE_CFX)return fail(instance,CFX_STATUS_INVALID_MODE,"invalid mode",0,1,1,err);if(options&&(require_same(instance,&options->object)!=CFX_STATUS_OK||options->object.kind!=OBJ_OPTIONS))return fail(instance,CFX_STATUS_ABI_MISUSE,"options belong to another instance",0,1,1,err);
-    cfx_limits limits=options?options->limits:default_limits;if(size>limits.input_bytes){uint64_t line,col;position(data,size,limits.input_bytes,&line,&col);cfx_status_t made=make_error(instance,CFX_ERROR_RESOURCE_LIMIT,"input exceeds limit",limits.input_bytes,line,col,NULL,err);return made==CFX_STATUS_OUT_OF_MEMORY?made:CFX_STATUS_RESOURCE_LIMIT;}uint64_t bad=0;if(!validate_utf8(data,size,&bad)){uint64_t line,col;position(data,size,bad,&line,&col);if(err)make_error(instance,CFX_ERROR_INVALID_UTF8,"invalid UTF-8",bad,line,col,NULL,err);return CFX_STATUS_PARSE_ERROR;}
-    cfx_document_t *doc=(cfx_document_t *)mem_alloc(instance,sizeof(*doc));if(!doc)return CFX_STATUS_OUT_OF_MEMORY;memset(doc,0,sizeof(*doc));register_object(instance,&doc->object,OBJ_DOCUMENT);doc->mode=mode;doc->layer=layer;doc->limits=limits;doc->revision=CFX_REVISION_INITIAL;doc->generation=1;doc->root=new_node(instance,CFX_VALUE_KIND_TABLE);if(!doc->root){unregister_object(&doc->object);return CFX_STATUS_OUT_OF_MEMORY;}if(doc->layer==CFX_DOCUMENT_LAYER_LOSSLESS&&size){if(!copy_bytes(instance,data,size,&doc->source)){destroy_node(instance,doc->root);unregister_object(&doc->object);return CFX_STATUS_OUT_OF_MEMORY;}doc->source_size=size;}
-    parser p={instance,doc,data,size,0,limits,0,0,0,0,0,err};cfx_status_t st=mode==CFX_MODE_CFX?parse_cfx_document(&p):parse_line_document(&p,mode==CFX_MODE_INI);if(st!=CFX_STATUS_OK){destroy_node(instance,doc->root);mem_free(instance,doc->source);doc->root=NULL;unregister_object(&doc->object);return st;}*out=doc;return CFX_STATUS_OK;
+static cfx_status_t parse_bytes_impl(cfx_instance_t *instance, cfx_mode_t mode,
+                                     const uint8_t *data, uint64_t size,
+                                     const cfx_parse_options_t *options,
+                                     cfx_document_t **out, cfx_error_t **err,
+                                     cfx_document_layer_t layer) {
+    if (err) *err = NULL;
+    if (!out) return CFX_STATUS_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!instance || !instance->object.live) return CFX_STATUS_ABI_MISUSE;
+    if (!view_ok(data, size)) {
+        return fail(instance, CFX_STATUS_INVALID_ARGUMENT,
+                    "null input with nonzero size", 0, 1, 1, err);
+    }
+    if (mode != CFX_MODE_CONF && mode != CFX_MODE_INI && mode != CFX_MODE_CFX) {
+        return fail(instance, CFX_STATUS_INVALID_MODE, "invalid mode", 0, 1, 1, err);
+    }
+    if (options && (require_same(instance, &options->object) != CFX_STATUS_OK ||
+                    options->object.kind != OBJ_OPTIONS)) {
+        return fail(instance, CFX_STATUS_ABI_MISUSE,
+                    "options belong to another instance", 0, 1, 1, err);
+    }
+
+    cfx_limits limits = options ? options->limits : default_limits;
+    if (size > limits.input_bytes) {
+        uint64_t line, column;
+        position(data, size, limits.input_bytes, &line, &column);
+        cfx_status_t made = make_error(instance, CFX_ERROR_RESOURCE_LIMIT,
+                                       "input exceeds limit", limits.input_bytes,
+                                       line, column, NULL, err);
+        return made == CFX_STATUS_OUT_OF_MEMORY ? made : CFX_STATUS_RESOURCE_LIMIT;
+    }
+    uint64_t bad = 0;
+    if (!validate_utf8(data, size, &bad)) {
+        uint64_t line, column;
+        position(data, size, bad, &line, &column);
+        if (err) make_error(instance, CFX_ERROR_INVALID_UTF8, "invalid UTF-8",
+                            bad, line, column, NULL, err);
+        return CFX_STATUS_PARSE_ERROR;
+    }
+
+    cfx_document_t *doc = (cfx_document_t *)mem_alloc(instance, sizeof(*doc));
+    if (!doc) return CFX_STATUS_OUT_OF_MEMORY;
+    memset(doc, 0, sizeof(*doc));
+    register_object(instance, &doc->object, OBJ_DOCUMENT);
+    doc->mode = mode;
+    doc->layer = layer;
+    doc->limits = limits;
+    doc->revision = CFX_REVISION_INITIAL;
+    doc->generation = 1;
+    doc->root = new_node(instance, CFX_VALUE_KIND_TABLE);
+    if (!doc->root) {
+        unregister_object(&doc->object);
+        return CFX_STATUS_OUT_OF_MEMORY;
+    }
+    if (doc->layer == CFX_DOCUMENT_LAYER_LOSSLESS && size) {
+        if (!copy_bytes(instance, data, size, &doc->source)) {
+            destroy_node(instance, doc->root);
+            unregister_object(&doc->object);
+            return CFX_STATUS_OUT_OF_MEMORY;
+        }
+        doc->source_size = size;
+    }
+
+    parser p = {instance, doc, data, size, 0, limits, 0, 0, 0, 0, 0, err};
+    cfx_status_t status = mode == CFX_MODE_CFX
+        ? parse_cfx_document(&p)
+        : parse_line_document(&p, mode == CFX_MODE_INI);
+    if (status != CFX_STATUS_OK) {
+        destroy_node(instance, doc->root);
+        mem_free(instance, doc->source);
+        doc->root = NULL;
+        unregister_object(&doc->object);
+        return status;
+    }
+    *out = doc;
+    return CFX_STATUS_OK;
 }
 static cfx_mode_t file_mode(const char *filename) {
     const char *extension = strrchr(filename, '.');
@@ -1788,8 +1750,6 @@ static int out_float(outbuf *o, uint64_t bits) {
 }
   static int node_to_text(outbuf*o,const cfx_node*n,cfx_mode_t mode,uint64_t depth){if(depth>o->limit)return 0;char num[128];switch(n->kind){case CFX_VALUE_KIND_STRING:if(n->string_size==0&&(mode==CFX_MODE_INI||mode==CFX_MODE_CONF))return 1;if(mode==CFX_MODE_INI&&ini_raw(n->string,n->string_size))return out_append(o,n->string,n->string_size);if(mode==CFX_MODE_CONF&&conf_raw(n->string,n->string_size))return out_append(o,n->string,n->string_size);return mode==CFX_MODE_INI?out_quoted(o,n->string,n->string_size,1,0):mode==CFX_MODE_CFX?out_quoted(o,n->string,n->string_size,0,n->string_size&&memchr(n->string,'\n',(size_t)n->string_size)!=NULL):0;case CFX_VALUE_KIND_INTEGER:snprintf(num,sizeof(num),"%" PRId64,n->integer);return out_str(o,num);case CFX_VALUE_KIND_FLOAT:return out_float(o,n->float_bits);case CFX_VALUE_KIND_BOOLEAN:return out_str(o,n->boolean?"true":"false");case CFX_VALUE_KIND_NULL:return out_str(o,"null");case CFX_VALUE_KIND_ARRAY:if(!out_ch(o,'['))return 0;for(uint64_t i=0;i<n->array.count;i++){if(i&&!out_str(o,", "))return 0;if(!node_to_text(o,n->array.items[i],mode,depth+1))return 0;}return out_ch(o,']');case CFX_VALUE_KIND_TABLE:{if(!out_ch(o,'{'))return 0;cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(n,&a,&count))return 0;if(count&&!out_ch(o,' ')){mem_free(o->instance,a);return 0;}for(uint64_t i=0;i<count;i++){if(i&&!out_str(o,", ")){mem_free(o->instance,a);return 0;}if(mode==CFX_MODE_CFX){if(cfx_bare_key(a[i]->key,a[i]->key_size)){if(!out_append(o,a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}}else if(!out_quoted(o,a[i]->key,a[i]->key_size,0,0)){mem_free(o->instance,a);return 0;}}else if(!out_append(o,a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}if(!out_str(o," = ")||!node_to_text(o,a[i]->value,mode,depth+1)){mem_free(o->instance,a);return 0;}}mem_free(o->instance,a);return count?out_str(o," }"):out_ch(o,'}');}default:return 0;}}
  static int canonical_line(outbuf*o,const cfx_node*root,cfx_mode_t mode){cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(root,&a,&count))return 0;int wrote=0;for(uint64_t i=0;i<count;i++)if(a[i]->value->kind!=CFX_VALUE_KIND_TABLE){if(wrote&&!out_ch(o,'\n')){mem_free(o->instance,a);return 0;}if(!bare_key(a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}const char*sep=(a[i]->value->kind==CFX_VALUE_KIND_STRING&&a[i]->value->string_size==0)?" =":" = ";if(!out_append(o,a[i]->key,a[i]->key_size)||!out_str(o,sep)||!node_to_text(o,a[i]->value,mode,0)){mem_free(o->instance,a);return 0;}wrote=1;}for(uint64_t i=0;i<count;i++)if(a[i]->value->kind==CFX_VALUE_KIND_TABLE){cfx_node*t=a[i]->value;if(t->closed)continue;if(wrote&&!out_str(o,"\n\n")){mem_free(o->instance,a);return 0;}if(!bare_key(a[i]->key,a[i]->key_size)){mem_free(o->instance,a);return 0;}if(!out_ch(o,'[')||!out_append(o,a[i]->key,a[i]->key_size)||!out_str(o,"]")){mem_free(o->instance,a);return 0;}cfx_entry**b=NULL;uint64_t bc=0;if(!sorted_entries(t,&b,&bc)){mem_free(o->instance,a);return 0;}for(uint64_t j=0;j<bc;j++){if(!out_ch(o,'\n')||!bare_key(b[j]->key,b[j]->key_size)){mem_free(o->instance,b);mem_free(o->instance,a);return 0;}const char*s=(b[j]->value->kind==CFX_VALUE_KIND_STRING&&b[j]->value->string_size==0)?" =":" = ";if(!out_append(o,b[j]->key,b[j]->key_size)||!out_str(o,s)||!node_to_text(o,b[j]->value,mode,0)){mem_free(o->instance,b);mem_free(o->instance,a);return 0;}}mem_free(o->instance,b);wrote=1;}mem_free(o->instance,a);return wrote?out_ch(o,'\n'):1;}
-  static int canonical_cfx_table_legacy(outbuf*o,const cfx_node*root,uint8_t **path,uint64_t *sizes,uint64_t depth){cfx_entry**a=NULL;uint64_t count=0;if(!sorted_entries(root,&a,&count))return 0;int wrote=0;for(uint64_t i=0;i<count;i++)if(a[i]->value->kind!=CFX_VALUE_KIND_TABLE||a[i]->value->closed){if(depth&&wrote==0){if(!out_ch(o,'['))goto bad;for(uint64_t k=0;k<depth;k++){if(k&&!out_ch(o,'.'))goto bad;if(bare_key(path[k],sizes[k])){if(!out_append(o,path[k],sizes[k]))goto bad;}else if(!out_quoted(o,path[k],sizes[k],0,0))goto bad;}if(!out_ch(o,']'))goto bad;}if(wrote||depth){if(!out_ch(o,'\n'))goto bad;}if(!bare_key(a[i]->key,a[i]->key_size)){if(!out_quoted(o,a[i]->key,a[i]->key_size,0,0))goto bad;}else if(!out_append(o,a[i]->key,a[i]->key_size))goto bad;if(a[i]->value->has_assertion){if(!out_ch(o,':')||!out_append(o,a[i]->value->assertion,a[i]->value->assertion_size))goto bad;}if(!out_str(o," = ")||!node_to_text(o,a[i]->value,CFX_MODE_CFX,depth))goto bad;wrote=1;}
-      for(uint64_t i=0;i<count;i++)if(a[i]->value->kind==CFX_VALUE_KIND_TABLE&&!a[i]->value->closed){uint64_t path_count=depth+1,path_bytes,path_size;if(!mul_u64(path_count,sizeof(uint8_t*),&path_bytes)||!mul_u64(path_count,sizeof(uint64_t),&path_size))goto bad;uint8_t**np=(uint8_t**)mem_alloc(o->instance,path_bytes);uint64_t*ns=(uint64_t*)mem_alloc(o->instance,path_size);if(!np||!ns){mem_free(o->instance,np);mem_free(o->instance,ns);goto bad;}for(uint64_t k=0;k<depth;k++){np[k]=path[k];ns[k]=sizes[k];}np[depth]=a[i]->key;ns[depth]=a[i]->key_size;if(wrote&&!out_str(o,"\n\n")){mem_free(o->instance,np);mem_free(o->instance,ns);goto bad;}if(!canonical_cfx_table_legacy(o,a[i]->value,np,ns,depth+1)){mem_free(o->instance,np);mem_free(o->instance,ns);goto bad;}mem_free(o->instance,np);mem_free(o->instance,ns);wrote=1;}mem_free(o->instance,a);return wrote?1:1;bad:mem_free(o->instance,a);return 0;}
   static int cfx_bare_key(const uint8_t*s,uint64_t n){return bare_key(s,n)&&!(n==3&&!memcmp(s,"---",3));}
   static int canonical_internal_index(const uint8_t*s,uint64_t n){uint64_t index=0;return n>1&&s[0]==0&&path_index_value(s,n,&index);}
   static int canonical_path_has_index(uint8_t**path,uint64_t*sizes,uint64_t depth){for(uint64_t i=0;i<depth;i++)if(canonical_internal_index(path[i],sizes[i]))return 1;return 0;}
@@ -1962,17 +1922,8 @@ cfx_status_t cfx_error_first_declaration_position(const cfx_error_t*e,uint8_t*pr
 
 typedef struct {uint64_t start,end,value_start,value_end,key_end,equals,assertion_start,assertion_end;int found;} line_match;
 static int path_matches(const cfx_path_t*p,uint8_t**parts,uint64_t*sizes,uint64_t count){if(!p||p->count!=count)return 0;for(uint64_t i=0;i<count;i++)if(p->parts[i].size!=sizes[i]||memcmp(p->parts[i].data,parts[i],(size_t)sizes[i]))return 0;return 1;}
-static uint64_t edit_value_end(const cfx_document_t*d,uint64_t start,uint64_t end){int quoted=0,escaped=0;for(uint64_t z=start;z<end;z++){uint8_t c=d->source[z];if(quoted){if(escaped)escaped=0;else if(c=='\\')escaped=1;else if(c=='"')quoted=0;continue;}if(c=='"'){quoted=1;continue;}if(z>start&&(d->source[z-1]==' '||d->source[z-1]=='\t')){if(c=='#'||(c=='/'&&z+1<end&&(d->source[z+1]=='/'||d->source[z+1]=='*')))return z;}}return end;}
 static int simple_path_bytes(cfx_instance_t*i,const uint8_t*s,uint64_t n,uint8_t***parts,uint64_t**sizes,uint64_t*count){*parts=NULL;*sizes=NULL;*count=0;uint64_t begin=0;for(uint64_t j=0;j<=n;j++)if(j==n||s[j]=='.'){if(j==begin)return 0;uint8_t*part=NULL;if(!copy_bytes(i,s+begin,j-begin,&part))return 0;if(path_add(i,parts,sizes,count,part,j-begin)!=CFX_STATUS_OK){mem_free(i,part);return 0;}begin=j+1;}return 1;}
- static line_match find_assignment(const cfx_document_t*d,const cfx_path_t*path){line_match m={0};uint8_t**section=NULL;uint64_t*ss=NULL,sc=0;uint64_t line=0;while(line<d->source_size){uint64_t ls=line,le=line;while(le<d->source_size&&d->source[le]!='\n'&&d->source[le]!='\r')le++;uint64_t nx=le;if(nx<d->source_size){if(d->source[nx]=='\r'&&nx+1<d->source_size&&d->source[nx+1]=='\n')nx+=2;else nx++;}uint64_t p=ls;while(p<le&&(d->source[p]==' '||d->source[p]=='\t'))p++;if(p<le&&d->source[p]=='['){uint64_t q=p+1;while(q<le&&d->source[q]!=']')q++;if(q<le){free_path_parts(d->object.instance,section,ss,sc);simple_path_bytes(d->object.instance,d->source+p+1,q-p-1,&section,&ss,&sc);}}else if(p<le){uint64_t q=p;while(q<le&&d->source[q]!='='&&d->source[q]!=':'&&d->source[q]!=' '&&d->source[q]!='\t')q++;if(q>p){uint8_t**kp=NULL;uint64_t*ks=NULL,kc=0;
-             uint8_t*key=NULL;if(copy_bytes(d->object.instance,d->source+p,q-p,&key)){if(simple_path_bytes(d->object.instance,d->source+p,q-p,&kp,&ks,&kc)){uint64_t total=kc+sc;uint8_t**fp=NULL;uint64_t*fs=NULL,fc=0;for(uint64_t k=0;k<sc;k++){uint8_t*c=NULL;copy_bytes(d->object.instance,section[k],ss[k],&c);path_add(d->object.instance,&fp,&fs,&fc,c,ss[k]);}for(uint64_t k=0;k<kc;k++){uint8_t*c=NULL;copy_bytes(d->object.instance,kp[k],ks[k],&c);path_add(d->object.instance,&fp,&fs,&fc,c,ks[k]);}(void)total;if(path_matches(path,fp,fs,fc)){m.found=1;m.start=ls;m.end=nx;uint64_t eq=q;while(eq<le&&d->source[eq]!='=')eq++;if(eq<le){m.value_start=eq+1;while(m.value_start<le&&(d->source[m.value_start]==' '||d->source[m.value_start]=='\t'))m.value_start++;m.value_end=edit_value_end(d,m.value_start,le);while(m.value_end>m.value_start&&(d->source[m.value_end-1]==' '||d->source[m.value_end-1]=='\t'))m.value_end--;free_path_parts(d->object.instance,fp,fs,fc);free_path_parts(d->object.instance,kp,ks,kc);mem_free(d->object.instance,key);return m;}}free_path_parts(d->object.instance,fp,fs,fc);free_path_parts(d->object.instance,kp,ks,kc);}mem_free(d->object.instance,key);}}
-        }line=nx;}
-    free_path_parts(d->object.instance,section,ss,sc);return m;}
   static int edit_component(cfx_instance_t*i,const uint8_t*s,uint64_t n,uint8_t***parts,uint64_t**sizes,uint64_t*count,uint64_t*consumed){*parts=NULL;*sizes=NULL;*count=0;uint64_t p=0;for(;;){while(p<n&&(s[p]==' '||s[p]=='\t'))p++;uint64_t start=p;uint8_t*part=NULL;uint64_t size=0;if(p<n&&s[p]=='"'){p++;start=p;uint8_t*buf=NULL;uint64_t len=0,cap=0;while(p<n&&s[p]!='"'){if(s[p]=='\\'&&p+1<n){uint8_t e=s[++p];uint32_t r=0;if(e=='"'||e=='\\')r=e;else if(e=='b')r='\b';else if(e=='f')r='\f';else if(e=='n')r='\n';else if(e=='r')r='\r';else if(e=='t')r='\t';else if(e=='u'||e=='U'){uint64_t digits=e=='u'?4:8;if(p+digits>=n){mem_free(i,buf);return 0;}for(uint64_t j=1;j<=digits;j++){int h=hexval(s[p+j]);if(h<0){mem_free(i,buf);return 0;}r=(r<<4)|(uint32_t)h;}p+=digits;if(r>0x10ffff||(r>=0xd800&&r<=0xdfff)){mem_free(i,buf);return 0;}}else{mem_free(i,buf);return 0;}if(!append_utf8(i,&buf,&len,&cap,r)){mem_free(i,buf);return 0;}p++;continue;}uint64_t used;uint32_t r;if(!utf8_decode(s+p,n-p,&used,&r)){mem_free(i,buf);return 0;}if(!append_utf8(i,&buf,&len,&cap,r)){mem_free(i,buf);return 0;}p+=used;}if(p>=n){mem_free(i,buf);return 0;}p++;part=buf;size=len;}else{if(p>=n||!is_bare_start(s[p]))return 0;p++;while(p<n&&is_bare_char(s[p]))p++;size=p-start;if(!copy_bytes(i,s+start,size,&part))return 0;}if(path_add(i,parts,sizes,count,part,size)!=CFX_STATUS_OK){mem_free(i,part);free_path_parts(i,*parts,*sizes,*count);return 0;}while(p<n&&(s[p]==' '||s[p]=='\t'))p++;if(p<n&&s[p]=='.'){p++;continue;}*consumed=p;return 1;}}
-  static line_match find_assignment_precise_legacy(const cfx_document_t*d,const cfx_path_t*path){line_match m={0};uint8_t**section=NULL,**ss_dummy=NULL;uint64_t*section_sizes=NULL,section_count=0;uint64_t line=0;while(line<d->source_size){uint64_t ls=line,le=line;while(le<d->source_size&&d->source[le]!='\n'&&d->source[le]!='\r')le++;uint64_t nx=le;if(nx<d->source_size){if(d->source[nx]=='\r'&&nx+1<d->source_size&&d->source[nx+1]=='\n')nx+=2;else nx++;}uint64_t p=ls;while(p<le&&(d->source[p]==' '||d->source[p]=='\t'))p++;if(p<le&&d->source[p]=='['){uint64_t close=le;while(close>p&&d->source[close-1]!=']')close--;if(close>p){free_path_parts(d->object.instance,section,section_sizes,section_count);section=NULL;section_sizes=NULL;section_count=0;uint64_t consumed=0;if(!edit_component(d->object.instance,d->source+p+1,close-p-2,&section,&section_sizes,&section_count,&consumed))section_count=0;}}
-        else if(p<le){uint8_t**key_parts=NULL,**key_dummy=NULL;uint64_t*key_sizes=NULL,key_count=0,consumed=0;if(edit_component(d->object.instance,d->source+p,le-p,&key_parts,&key_sizes,&key_count,&consumed)){uint64_t eq=p+consumed;while(eq<le&&(d->source[eq]==' '||d->source[eq]=='\t'))eq++;if(eq<le&&d->source[eq]==':'){while(eq<le&&d->source[eq]!='=')eq++;}if(eq<le&&d->source[eq]=='='){uint8_t**full=NULL,**full_dummy=NULL;uint64_t*fs=NULL,fc=0;for(uint64_t k=0;k<section_count;k++){uint8_t*c=NULL;copy_bytes(d->object.instance,section[k],section_sizes[k],&c);path_add(d->object.instance,&full,&fs,&fc,c,section_sizes[k]);}for(uint64_t k=0;k<key_count;k++){uint8_t*c=NULL;copy_bytes(d->object.instance,key_parts[k],key_sizes[k],&c);path_add(d->object.instance,&full,&fs,&fc,c,key_sizes[k]);}if(path_matches(path,full,fs,fc)){uint64_t key_end=p+consumed;while(key_end>p&&(d->source[key_end-1]==' '||d->source[key_end-1]=='\t'))key_end--;uint64_t assertion_start=key_end,assertion_end=key_end;uint64_t scan=p;int quoted=0;while(scan<eq){if(d->source[scan]=='"'&& (scan==p||d->source[scan-1]!='\\'))quoted=!quoted;if(!quoted&&d->source[scan]==':'){assertion_start=scan;assertion_end=scan+1;while(assertion_end<eq&&(d->source[assertion_end]==' '||d->source[assertion_end]=='\t'))assertion_end++;while(assertion_end<eq&&is_bare_char(d->source[assertion_end]))assertion_end++;break;}scan++;}m.found=1;m.start=ls;m.end=nx;m.equals=eq;m.key_end=key_end;m.assertion_start=assertion_start;m.assertion_end=assertion_end;m.value_start=eq+1;while(m.value_start<le&&(d->source[m.value_start]==' '||d->source[m.value_start]=='\t'))m.value_start++;m.value_end=le;while(m.value_end>m.value_start&&(d->source[m.value_end-1]==' '||d->source[m.value_end-1]=='\t'))m.value_end--;for(uint64_t z=m.value_start;z<le;z++){if((d->source[z]=='#'||d->source[z]=='/')&&z>m.value_start&&(d->source[z-1]==' '||d->source[z-1]=='\t')){m.value_end=z;while(m.value_end>m.value_start&&(d->source[m.value_end-1]==' '||d->source[m.value_end-1]=='\t'))m.value_end--;break;}}free_path_parts(d->object.instance,full,fs,fc);free_path_parts(d->object.instance,key_parts,key_sizes,key_count);free_path_parts(d->object.instance,section,section_sizes,section_count);return m;}free_path_parts(d->object.instance,full,fs,fc);(void)full_dummy;}free_path_parts(d->object.instance,key_parts,key_sizes,key_count);(void)key_dummy;}}
-        line=nx;}
-    free_path_parts(d->object.instance,section,section_sizes,section_count);(void)ss_dummy;return m;}
   static cfx_entry *entry_for_public_path(cfx_document_t*d,const cfx_path_t*p){if(!d||!p||!p->count)return NULL;cfx_node*current=d->root;for(uint64_t i=0;i+1<p->count;i++){if(!current)return NULL;if(current->kind==CFX_VALUE_KIND_TABLE)current=table_lookup_node(current,p->parts[i].data,p->parts[i].size);else if(current->kind==CFX_VALUE_KIND_ARRAY){uint64_t index=0;if(!parse_array_index(p->parts[i].data,p->parts[i].size,&index)||index>=current->array.count)return NULL;current=current->array.items[index];}else return NULL;}return current&&current->kind==CFX_VALUE_KIND_TABLE?table_find_entry(current,p->parts[p->count-1].data,p->parts[p->count-1].size):NULL;}
   static uint64_t source_line_start(const cfx_document_t*d,uint64_t offset){if(offset>d->source_size)offset=d->source_size;while(offset>0&&d->source[offset-1]!='\n'&&d->source[offset-1]!='\r')offset--;return offset;}
   static uint64_t source_line_end(const cfx_document_t*d,uint64_t offset){uint64_t end=offset;while(end<d->source_size&&d->source[end]!='\n'&&d->source[end]!='\r')end++;if(end<d->source_size){if(d->source[end]=='\r'&&end+1<d->source_size&&d->source[end+1]=='\n')end+=2;else end++;}return end;}
@@ -2057,7 +2008,6 @@ static int builder_text(cfx_instance_t*i,const cfx_node*n,cfx_mode_t mode,uint8_
 static cfx_node* lookup_path_from_handle(cfx_document_t*d,const cfx_path_t*p){return lookup_path_node(d->root,p);}
  static cfx_status_t edit_replace_range(cfx_document_t*d,line_match m,const uint8_t*rep,uint64_t rn,cfx_error_t**err){uint8_t*source=NULL;uint64_t size;if(!make_replacement(d->object.instance,d->source,d->source_size,m.value_start,m.value_end,rep,rn,&source,&size))return CFX_STATUS_OUT_OF_MEMORY;return commit_source(d,source,size,err);}
  static int cfx_array_end(const uint8_t*s,uint64_t n,uint64_t start,uint64_t*end){if(start>=n||s[start]!='[')return 0;uint64_t depth=0;int quoted=0,escaped=0;for(uint64_t i=start;i<n;i++){uint8_t c=s[i];if(quoted){if(escaped)escaped=0;else if(c=='\\')escaped=1;else if(c=='"')quoted=0;continue;}if(c=='"'){quoted=1;continue;}if(c=='/'&&i+1<n&&(s[i+1]=='/'||s[i+1]=='*'))return 0;if(c=='['||c=='{')depth++;else if(c==']'){if(depth==1){*end=i;return 1;}if(!depth)return 0;depth--;}else if(c=='}'){if(!depth)return 0;depth--;} }return 0;}
- static int cfx_array_element(const uint8_t*s,uint64_t start,uint64_t end,uint64_t index,uint64_t*a,uint64_t*b){uint64_t begin=start+1,current=0,depth=0;int quoted=0,escaped=0;for(uint64_t i=start+1;i<=end;i++){uint8_t c=i<end?s[i]:']';if(quoted){if(escaped)escaped=0;else if(c=='\\')escaped=1;else if(c=='"')quoted=0;continue;}if(c=='"'){quoted=1;continue;}if(c=='['||c=='{')depth++;else if((c==']'||c=='}')&&depth)depth--;if((c==','||c==']')&&!depth){uint64_t x=begin,y=i;while(x<y&&(s[x]==' '||s[x]=='\t'||s[x]=='\n'||s[x]=='\r'))x++;while(y>x&&(s[y-1]==' '||s[y-1]=='\t'||s[y-1]=='\n'||s[y-1]=='\r'))y--;if(x<y){if(current==index){*a=x;*b=y;return 1;}current++;}begin=i+1;}}return 0;}
  cfx_status_t cfx_syntax_document_replace_scalar(cfx_syntax_document_t *handle,const cfx_path_t*p,const cfx_value_builder_t*b,uint64_t rev,cfx_error_t**err){
     cfx_document_t *d = (cfx_document_t *)handle;
     cfx_status_t ready=edit_ready(d,p,rev,err);if(ready!=CFX_STATUS_OK)return ready;if(!b||!builder_value(b)||b->object.instance!=d->object.instance)return CFX_STATUS_ABI_MISUSE;cfx_node*n=builder_value(b);if(n->kind==CFX_VALUE_KIND_ARRAY||n->kind==CFX_VALUE_KIND_TABLE)return CFX_STATUS_INVALID_ARGUMENT;cfx_node*target=lookup_path_from_handle(d,p);if(!target||target->kind==CFX_VALUE_KIND_ARRAY||target->kind==CFX_VALUE_KIND_TABLE)return CFX_STATUS_INVALID_ARGUMENT;line_match m=find_assignment_precise(d,p);if(!m.found)return fail(d->object.instance,CFX_STATUS_INVALID_ARGUMENT,"assignment not found",0,1,1,err);uint8_t*rep=NULL;uint64_t rn=0;if(!builder_text(d->object.instance,n,d->mode,&rep,&rn))return CFX_STATUS_UNSUPPORTED_REPRESENTATION;cfx_status_t st=edit_replace_range(d,m,rep,rn,err);mem_free(d->object.instance,rep);return st;}

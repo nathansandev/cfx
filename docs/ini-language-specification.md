@@ -28,30 +28,27 @@ without these words still apply.
 
 ### Glossary
 
-| Term | Meaning | |---|---| | Source | The original text of the document. | |
-EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
-Parser | Software that checks the source and reads its structure and values. | |
-Assignment | A statement that sets a key to a value, such as `name = "Ada"`. | |
-Root table | The top-level collection of keys and values. | | UTF-8 byte order |
-Compare the bytes from left to right. At the first difference, the smaller byte
-sorts first. If one sequence is a prefix of the other, the shorter one sorts
-first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
-ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
-return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
-three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
-| | Unicode scalar value | A Unicode code point outside the surrogate range
-U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
-| The number of bytes from the start of the file to a position. The first byte
-is at offset 0. | | Error code | The fixed name for a type of error, such as
-`duplicate-key`. | | Parsed result | The tables and values read from the
-document. | | Canonical output | Text written in a standard form, with
-prescribed ordering and formatting. | | Source-preserving output | A copy of the
-original text, including its formatting and comments. | | Resource limits |
-Configured maximums for quantities such as input bytes or table entries. | |
-Escape sequence | A backslash and the characters that follow it to represent a
-character in a quoted value, such as `\t` for a tab. | | Surrogate pair | Two
-UTF-16 code units, a high surrogate followed by a low surrogate, that together
-represent one Unicode scalar value. |
+| Term | Meaning |
+| --- | --- |
+| Source | The original text of the document. |
+| EBNF | Extended Backus–Naur Form, the notation used to write the grammar. |
+| Parser | Software that checks the source and reads its structure and values. |
+| Assignment | A statement that sets a key to a value, such as `name = "Ada"`. |
+| Root table | The top-level collection of keys and values. |
+| UTF-8 byte order | Compare the bytes from left to right. At the first difference, the smaller byte sorts first. If one sequence is a prefix of the other, the shorter one sorts first. |
+| Bare key | A key written without quotes. |
+| Horizontal whitespace | ASCII space or tab. |
+| LF, CR, and CRLF | LF is a line feed, CR is a carriage return, and CRLF is the two in sequence, CR first. |
+| UTF-8 BOM | An optional three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark. |
+| Unicode scalar value | A Unicode code point outside the surrogate range U+D800 through U+DFFF. A column counts one position per scalar. |
+| Byte offset | The number of bytes from the start of the file to a position. The first byte is at offset 0. |
+| Error code | The fixed name for a type of error, such as `duplicate-key`. |
+| Parsed result | The tables and values read from the document. |
+| Canonical output | Text written in a standard form, with prescribed ordering and formatting. |
+| Source-preserving output | A copy of the original text, including its formatting and comments. |
+| Resource limits | Configured maximums for quantities such as input bytes or table entries. |
+| Escape sequence | A backslash and the characters that follow it to represent a character in a quoted value, such as `\t` for a tab. |
+| Surrogate pair | Two UTF-16 code units, a high surrogate followed by a low surrogate, that together represent one Unicode scalar value. |
 
 ## Values and tables
 
@@ -61,9 +58,10 @@ Implementations MUST use the identifiers below when naming value types in
 portable APIs, error reports, test fixtures, or saved forms of the parsed
 result.
 
-| Stable identifier | Meaning | Produced by INI | |---|---|---| | `string` | A
-valid UTF-8 sequence representing Unicode scalars. | yes | | `table` | A
-string-keyed collection of values. | structural |
+| Stable identifier | Meaning | Produced by INI |
+| --- | --- | --- |
+| `string` | A valid UTF-8 sequence representing Unicode scalars. | yes |
+| `table` | A string-keyed collection of values. | structural |
 
 INI assignments produce `string` values only. The root and each named section
 are tables.
@@ -277,26 +275,17 @@ each position. Implementations MAY phrase the accompanying error message
 differently. Compare errors by the code shown in the table, regardless of
 message text or any number an implementation assigns to the code.
 
-| Error code | When it occurs | Where to report it | |---|---|---| |
-`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
-`unexpected-token` | The input does not match the grammar at this point,
-including a colon separator or continuation line. | The first token or character
-that violates the rule. | | `invalid-key` | A key or section name violates the
-key rules. | The first invalid byte or character, or the quote or bracket
-specified by the relevant rule. | | `invalid-string` | A quoted value is
-malformed or has trailing non-comment content. | The opening delimiter,
-offending scalar, or line ending selected by this specification. | |
-`invalid-escape` | A quoted value contains an invalid escape or Unicode escape
-sequence. | The backslash introducing the escape. | | `duplicate-key` | An
-assignment duplicates a key in its table. | The second declaration's key. The
-first declaration position is required in the diagnostic when it exists. | |
-`scalar-table-conflict` | A name in the root table is used for both a value and
-a section. | The second conflicting key or section name. The first declaration
-position is required when it exists. | | `resource-limit` | The input or output
-exceeds a configured limit. | The first byte, declaration, token, or source
-range that would put the count over the limit. | | `unsupported-representation`
-| Writing a value would change its INI string value. | No source position is
-required. |
+| Error code | When it occurs | Where to report it |
+| --- | --- | --- |
+| `invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. |
+| `unexpected-token` | The input does not match the grammar at this point, including a colon separator or continuation line. | The first token or character that violates the rule. |
+| `invalid-key` | A key or section name violates the key rules. | The first invalid byte or character, or the quote or bracket specified by the relevant rule. |
+| `invalid-string` | A quoted value is malformed or has trailing non-comment content. | The opening delimiter, offending scalar, or line ending selected by this specification. |
+| `invalid-escape` | A quoted value contains an invalid escape or Unicode escape sequence. | The backslash introducing the escape. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The second declaration's key. The first declaration position is required in the diagnostic when it exists. |
+| `scalar-table-conflict` | A name in the root table is used for both a value and a section. | The second conflicting key or section name. The first declaration position is required when it exists. |
+| `resource-limit` | The input or output exceeds a configured limit. | The first byte, declaration, token, or source range that would put the count over the limit. |
+| `unsupported-representation` | Writing a value would change its INI string value. | No source position is required. |
 
 An INI parser MUST use the category spellings above.
 
@@ -399,11 +388,7 @@ INI does not define:
 The INI dialect defined here is independent of CFX, Python `configparser`, and
 EditorConfig.
 
-| Source | Owner | Scope and relevant behavior | Review date | |---|---|---|---|
-| [Python `configparser`](https://docs.python.org/3/library/configparser.html) |
-Python Software Foundation and Python core developers | A configurable INI-like
-parser with selectable delimiters, comments, duplicate handling, case
-transformation, interpolation, and continuations. | 2026-08-29 | |
-[EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) |
-EditorConfig Team | An INI-like application format with sections, `=` pairs,
-comment lines, trimmed values, globs, discovery, and precedence. | 2026-08-29 |
+| Source | Owner | Scope and relevant behavior | Review date |
+| --- | --- | --- | --- |
+| [Python `configparser`](https://docs.python.org/3/library/configparser.html) | Python Software Foundation and Python core developers | A configurable INI-like parser with selectable delimiters, comments, duplicate handling, case transformation, interpolation, and continuations. | 2026-08-29 |
+| [EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) | EditorConfig Team | An INI-like application format with sections, `=` pairs, comment lines, trimmed values, globs, discovery, and precedence. | 2026-08-29 |

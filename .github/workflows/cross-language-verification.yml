@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   verify:
-    name: CFX cross-language verification
+    name: Cross-Language Verification
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

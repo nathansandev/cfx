@@ -28,33 +28,29 @@ without these words still apply.
 
 ### Glossary
 
-| Term | Meaning | |---|---| | Source | The original text of the document. | |
-EBNF | Extended Backus–Naur Form, the notation used to write the grammar. | |
-Parser | Software that checks the source and reads its structure and values. | |
-Assignment | A statement that sets a key to a value, such as `name = "Ada"`. | |
-Root table | The top-level collection of keys and values. | | UTF-8 byte order |
-Compare the bytes from left to right. At the first difference, the smaller byte
-sorts first. If one sequence is a prefix of the other, the shorter one sorts
-first. | | Bare key | A key written without quotes. | | Horizontal whitespace |
-ASCII space or tab. | | LF, CR, and CRLF | LF is a line feed, CR is a carriage
-return, and CRLF is the two in sequence, CR first. | | UTF-8 BOM | An optional
-three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark.
-| | Unicode scalar value | A Unicode code point outside the surrogate range
-U+D800 through U+DFFF. A column counts one position per scalar. | | Byte offset
-| The number of bytes from the start of the file to a position. The first byte
-is at offset 0. | | Error code | The fixed name for a type of error, such as
-`duplicate-key`. | | Parsed result | The tables and values read from the
-document, including any type checks attached to assignments. | | Canonical
-output | Text written in a standard form, with prescribed ordering and
-formatting. | | Source-preserving output | A copy of the original text,
-including its formatting and comments. | | Resource limits | Configured maximums
-for quantities such as input bytes or table entries. | | Path | A key or a
-dot-separated list of keys that leads to a value or section, such as
-`server.port`. | | Type assertion | A check attached to an assignment that
-requires the value to be of an accepted type. For example, `port:int = 80`
-requires an integer. | | Escape sequence | A backslash and the characters that
-follow it to represent a character, such as `\n` for a line feed. | | Binary64 |
-The IEEE 754 double-precision floating-point format. |
+| Term | Meaning |
+| --- | --- |
+| Source | The original text of the document. |
+| EBNF | Extended Backus–Naur Form, the notation used to write the grammar. |
+| Parser | Software that checks the source and reads its structure and values. |
+| Assignment | A statement that sets a key to a value, such as `name = "Ada"`. |
+| Root table | The top-level collection of keys and values. |
+| UTF-8 byte order | Compare the bytes from left to right. At the first difference, the smaller byte sorts first. If one sequence is a prefix of the other, the shorter one sorts first. |
+| Bare key | A key written without quotes. |
+| Horizontal whitespace | ASCII space or tab. |
+| LF, CR, and CRLF | LF is a line feed, CR is a carriage return, and CRLF is the two in sequence, CR first. |
+| UTF-8 BOM | An optional three-byte marker at the start of a UTF-8 file. BOM stands for byte order mark. |
+| Unicode scalar value | A Unicode code point outside the surrogate range U+D800 through U+DFFF. A column counts one position per scalar. |
+| Byte offset | The number of bytes from the start of the file to a position. The first byte is at offset 0. |
+| Error code | The fixed name for a type of error, such as `duplicate-key`. |
+| Parsed result | The tables and values read from the document, including any type checks attached to assignments. |
+| Canonical output | Text written in a standard form, with prescribed ordering and formatting. |
+| Source-preserving output | A copy of the original text, including its formatting and comments. |
+| Resource limits | Configured maximums for quantities such as input bytes or table entries. |
+| Path | A key or a dot-separated list of keys that leads to a value or section, such as `server.port`. |
+| Type assertion | A check attached to an assignment that requires the value to be of an accepted type. For example, `port:int = 80` requires an integer. |
+| Escape sequence | A backslash and the characters that follow it to represent a character, such as `\n` for a line feed. |
+| Binary64 | The IEEE 754 double-precision floating-point format. |
 
 ## Grammar
 
@@ -189,11 +185,10 @@ path starts at its first key, after the opening brackets for a section header.
 The grammar names the exact characters and comments allowed between parts of the
 input.
 
-| Grammar rule | What it allows | |---|---| |
-`spaces-tabs-line-endings-and-comments` | Any sequence of spaces, tabs, line
-endings, line comments, and block comments. | | `spaces-tabs-and-block-comments`
-| Any sequence of spaces, tabs, and block comments. A block comment may itself
-contain line endings. |
+| Grammar rule | What it allows |
+| --- | --- |
+| `spaces-tabs-line-endings-and-comments` | Any sequence of spaces, tabs, line endings, line comments, and block comments. |
+| `spaces-tabs-and-block-comments` | Any sequence of spaces, tabs, and block comments. A block comment may itself contain line endings. |
 
 - `#` and `//` begin line comments. A line comment ends immediately before LF,
   CRLF, or end of input. The grammar shows where line comments may appear.
@@ -262,13 +257,15 @@ Implementations MUST use the identifiers below when naming value types in
 portable APIs, error reports, test fixtures, or saved forms of the parsed
 result.
 
-| Stable identifier | Meaning | |---|---| | `string` | A valid UTF-8 sequence
-representing Unicode scalars. | | `integer` | A signed 64-bit integer in the
-inclusive range -2^63 through 2^63-1. | | `float` | A finite IEEE 754 binary64
-value. The sign of zero is retained. | | `boolean` | One of the two Boolean
-values, true or false. | | `null` | The single null value. | | `array` | An
-ordered list whose values may have different types. | | `table` | A string-keyed
-collection of values. The order of entries does not affect the table. |
+| Stable identifier | Meaning |
+| --- | --- |
+| `string` | A valid UTF-8 sequence representing Unicode scalars. |
+| `integer` | A signed 64-bit integer in the inclusive range -2^63 through 2^63-1. |
+| `float` | A finite IEEE 754 binary64 value. The sign of zero is retained. |
+| `boolean` | One of the two Boolean values, true or false. |
+| `null` | The single null value. |
+| `array` | An ordered list whose values may have different types. |
+| `table` | A string-keyed collection of values. The order of entries does not affect the table. |
 
 CFX uses `table` both for open tables created by sections or paths and for
 closed inline-table values, subject to the conflict rules in this specification.
@@ -436,10 +433,16 @@ assignment. Assertion names are ASCII and case-insensitive. The parsed result
 stores the lowercase name; source-preserving rendering retains the original
 spelling. The supported names and accepted kinds are:
 
-| Assertion | Accepted value kinds | |---|---| | `string` | string | | `int` |
-integer | | `float` | float, or an integer exactly representable as binary64 | |
-`bool` | boolean | | `number` | integer or float | | `null` | null | | `array` |
-array | | `table` | table, including an inline table value |
+| Assertion | Accepted value kinds |
+| --- | --- |
+| `string` | string |
+| `int` | integer |
+| `float` | float, or an integer exactly representable as binary64 |
+| `bool` | boolean |
+| `number` | integer or float |
+| `null` | null |
+| `array` | array |
+| `table` | table, including an inline table value |
 
 An assertion checks the type without converting the value. An integer accepted
 by `float` remains an integer. An integer is exactly representable as binary64
@@ -480,39 +483,24 @@ each position. Implementations MAY phrase the accompanying error message
 differently. Compare errors by the code shown in the table, regardless of
 message text or any number an implementation assigns to the code.
 
-| Error code | When it occurs | Where to report it | |---|---|---| |
-`invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. | |
-`unexpected-token` | The input does not match the grammar at this point,
-including malformed compounds or comments. | The first token or character that
-violates the rule. | | `invalid-key` | A key component violates bare or
-quoted-key rules. | The first invalid byte or character, or the quote or bracket
-specified by the relevant rule. | | `invalid-string` | A string is unterminated
-or contains a forbidden raw character. | The opening delimiter, offending
-scalar, or line ending selected by this specification. | | `invalid-escape` | A
-string escape or Unicode scalar escape is invalid. | The backslash introducing
-the escape. | | `invalid-number` | Numeric text violates the lexical grammar. |
-The first byte of the full sequence of number characters. | | `integer-overflow`
-| An integer is outside signed 64-bit range. | The first byte of the full
-sequence of number characters. | | `float-underflow` | A nonzero finite float
-rounds to zero. | The first byte of the full sequence of number characters. | |
-`non-finite-float` | A float conversion is non-finite or an explicit non-finite
-spelling is used. | The first byte of the full sequence of number characters or
-spelling. | | `duplicate-key` | An assignment duplicates a key in its table. |
-The start of the second assignment path. The first declaration position is
-required in the diagnostic when it exists. | |
-`duplicate-or-conflicting-section` | A section/path targets a closed table or
-otherwise repeats a section declaration incompatibly. | The start of the second
-section/path. The conflicting declaration position is required when it exists. |
-| `scalar-table-conflict` | A scalar or array conflicts with a required table
-path. | The start of the second assignment or section path. The first
-declaration position is required when it exists. | | `type-assertion-mismatch` |
-A known assertion does not accept the assigned value kind. | The assertion name.
-| | `unknown-type-assertion` | An assertion name is not supported. | The
-assertion name. | | `resource-limit` | The input or output exceeds a configured
-limit. | The first byte, opening delimiter, declaration, token, or source range
-that would put the count over the limit. | | `unsupported-representation` |
-Writing a value would change its CFX meaning. | No source position is required.
-|
+| Error code | When it occurs | Where to report it |
+| --- | --- | --- |
+| `invalid-utf8` | Input contains invalid UTF-8. | The first invalid byte. |
+| `unexpected-token` | The input does not match the grammar at this point, including malformed compounds or comments. | The first token or character that violates the rule. |
+| `invalid-key` | A key component violates bare or quoted-key rules. | The first invalid byte or character, or the quote or bracket specified by the relevant rule. |
+| `invalid-string` | A string is unterminated or contains a forbidden raw character. | The opening delimiter, offending scalar, or line ending selected by this specification. |
+| `invalid-escape` | A string escape or Unicode scalar escape is invalid. | The backslash introducing the escape. |
+| `invalid-number` | Numeric text violates the lexical grammar. | The first byte of the full sequence of number characters. |
+| `integer-overflow` | An integer is outside signed 64-bit range. | The first byte of the full sequence of number characters. |
+| `float-underflow` | A nonzero finite float rounds to zero. | The first byte of the full sequence of number characters. |
+| `non-finite-float` | A float conversion is non-finite or an explicit non-finite spelling is used. | The first byte of the full sequence of number characters or spelling. |
+| `duplicate-key` | An assignment duplicates a key in its table. | The start of the second assignment path. The first declaration position is required in the diagnostic when it exists. |
+| `duplicate-or-conflicting-section` | A section/path targets a closed table or otherwise repeats a section declaration incompatibly. | The start of the second section/path. The conflicting declaration position is required when it exists. |
+| `scalar-table-conflict` | A scalar or array conflicts with a required table path. | The start of the second assignment or section path. The first declaration position is required when it exists. |
+| `type-assertion-mismatch` | A known assertion does not accept the assigned value kind. | The assertion name. |
+| `unknown-type-assertion` | An assertion name is not supported. | The assertion name. |
+| `resource-limit` | The input or output exceeds a configured limit. | The first byte, opening delimiter, declaration, token, or source range that would put the count over the limit. |
+| `unsupported-representation` | Writing a value would change its CFX meaning. | No source position is required. |
 
 A parser that reports a categorized parse error MUST use one of the category
 spellings listed above. In the C implementation, float candidates of 256 bytes

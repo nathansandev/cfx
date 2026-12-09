@@ -619,18 +619,6 @@ fn install_expected_at(
     }
 }
 
-fn lookup_owned<'value>(value: &'value OwnedValue, path: &[String]) -> Option<&'value OwnedValue> {
-    let mut current = value;
-    for component in path {
-        current = match current {
-            OwnedValue::Table(table) => table.get(component)?,
-            OwnedValue::Array(values) => values.get(component.parse::<usize>().ok()?)?,
-            _ => return None,
-        };
-    }
-    Some(current)
-}
-
 fn expected_assertion_path(root: &OwnedValue, path: &[String]) -> Option<String> {
     if path.is_empty() {
         return None;

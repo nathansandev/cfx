@@ -1433,7 +1433,8 @@ class cfx_parser {
     std::size_t cursor = text.front() == '-' ? 1 : 0;
     const auto integer_start = cursor;
     while (cursor < text.size() && is_digit(text[cursor])) ++cursor;
-    if (cursor == integer_start || cursor - integer_start > 1 && text[integer_start] == '0') {
+    if (cursor == integer_start ||
+        (cursor - integer_start > 1 && text[integer_start] == '0')) {
       return positioned<value>(error_category::invalid_number, source_, offset, "invalid number");
     }
     if (cursor < text.size() && text[cursor] == '.') {
@@ -2360,7 +2361,10 @@ result<config> parse_config(std::string_view source, const options& opts,
   if (!effective) return effective.error_value();
   auto valid = validate_source(source, effective.value());
   if (!valid) return valid.error_value();
-  parse_state state{opts.language, source, effective.value()};
+  parse_state state{};
+  state.language = opts.language;
+  state.source = source;
+  state.resource_limits = effective.value();
   state.syntax = syntax;
   auto parsed = opts.language == mode::cfx ? cfx_parser(state).run()
                                           : line_parser{state, {}}.run();
