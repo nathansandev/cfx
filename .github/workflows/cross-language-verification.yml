@@ -2,14 +2,17 @@ name: Cross-Language Verification
 
 on:
   push:
+    branches:
+      - "**"
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    name: Cross-Language Verification
+    name: Build and Test
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

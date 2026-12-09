@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check tag format
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Release tags must use vMAJOR.MINOR.PATCH without leading zeroes: $TAG" >&2
+            exit 1
+          fi
+
+  verify:
+    name: Cross-Language Verification
+    needs: validate-tag
+    uses: ./.github/workflows/cross-language-verification.yml
+
+  build-sdk:
+    name: Build SDK (${{ matrix.os }})
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure and install C and C++ SDKs
+        shell: bash
+        run: |
+          cmake -S c -B build/c \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/package" \
+            -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF
+          cmake --build build/c --config Release
+          cmake --install build/c --config Release
+
+          cmake -S cpp -B build/cpp \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/package" \
+            -DCFX_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF
+          cmake --build build/cpp --config Release
+          cmake --install build/cpp --config Release
+
+          archive="cfx-sdk-${GITHUB_REF_NAME}-${RUNNER_OS}-${RUNNER_ARCH}.zip"
+          cd package
+          cmake -E tar cfv "$GITHUB_WORKSPACE/$archive" --format=zip .
+
+      - name: Upload SDK archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfx-sdk-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ github.workspace }}/cfx-sdk-${{ github.ref_name }}-${{ runner.os }}-${{ runner.arch }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build-sdk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download SDK archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cfx-sdk-*
+          path: dist/sdk
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/sdk/*
+          --title "CFX $GITHUB_REF_NAME"
+          --generate-notes
