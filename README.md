@@ -105,8 +105,7 @@ From the repository root, run:
 ./tools/test-cross-language.sh
 ```
 
-This builds the four implementations, runs their tests against the shared
-fixture corpus, checks release and development version behavior, and writes an
-aggregate report to `build/cross-language-tests/report.json`. The script provides
-options for testing individual implementations and changing the report path.
-[Cross-language test script](tools/test-cross-language.sh)
+The suite builds and tests all four implementations against the shared fixture
+corpus, checks release and development version behavior, and writes a report to
+`build/cross-language-tests/report.json`. See the [cross-language test script](tools/test-cross-language.sh)
+for options to test individual implementations or choose a different report path.
