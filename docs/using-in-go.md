@@ -13,7 +13,7 @@ release or commit, use its tag or commit ID in place of `main`.
 
 ## Read a configuration file
 
-Given a `settings.cfx` file with this content:
+Create a `settings.cfx` file containing the following line.
 
 ```cfx
 port = 8080

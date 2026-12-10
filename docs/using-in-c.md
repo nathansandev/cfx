@@ -9,7 +9,7 @@ POSIX, link with the math library (`-lm`). If you use CMake, you can also
 
 ## Read a configuration file
 
-Given a `settings.cfx` file with this content:
+Create a `settings.cfx` file containing the following line.
 
 ```cfx
 port = 8080
@@ -61,8 +61,9 @@ cfx_status_t read_port(cfx_instance_t *instance, const char *filename,
 Create the instance with
 `cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL)`. Pass
 it to `read_port` after creation succeeds, and release it with
-`cfx_instance_release` when your application is finished using CFX. The lookup
-handles borrow from the parsed configuration and stay inside `read_port`.
+`cfx_instance_release` when your application is finished using CFX. The value
+handles used in `read_port` are borrowed and remain valid until the function
+releases the configuration.
 
 ## Choose a file format
 
@@ -98,7 +99,7 @@ Here `sizeof(source) - 1` excludes the terminating NUL added by the C string
 literal. For an existing buffer, pass its actual byte count. Use `CFX_MODE_INI`
 or `CFX_MODE_CONF` for those formats.
 
-`CFX_MODE_AUTO` returns `CFX_STATUS_INVALID_MODE` with `cfx_parse_bytes`. The
+`CFX_MODE_AUTO` causes `cfx_parse_bytes` to return `CFX_STATUS_INVALID_MODE`. The
 function receives only bytes and their length, so it has no filename extension
 to use. If you have a path and want the library to choose the format from its
 extension, call `cfx_parse_file` with `CFX_MODE_AUTO`. If the bytes are already

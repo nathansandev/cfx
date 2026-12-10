@@ -1,8 +1,8 @@
 # cfxq
 
-`cfxq` queries CONF, INI, and CFX configuration documents with a bounded
-query language. CONF and INI values are strings. CFX also supports typed
-numbers, booleans, nulls, arrays, and tables.
+`cfxq` queries CONF, INI, and CFX files. Its query language lets you select
+and transform configuration values. CONF and INI assignments contain strings.
+CFX assignments can also contain numbers, Booleans, nulls, arrays, and tables.
 
 ## Install
 
@@ -10,26 +10,20 @@ Install the current release with the platform installer described in the
 [project README](../README.md#install). Release bundles include `cfxq`, the C
 and C++ libraries, public headers, and CMake package files.
 
-## Build and test
+## Quickstart
 
-Run these commands from the repository root. They use the root Go module and
-the CFX Go library in the same checkout.
+Pass a query in single quotes so your shell treats it as one argument. The following
+command reads a CFX document from standard input and selects its `port` value.
 
 ```sh
-mkdir -p build
-go build -o build/cfxq ./cfxq
-go test ./cfxq/...
+printf '%s\n' 'port = 8080' | cfxq --mode cfx '{port: .port}'
+# stdout:
+# port = 8080
 ```
 
-The CFX Go library source is in `go/`. cfxq builds against that source at the
-checked-out revision. Release builds use the Go library from the same release
-tag as the native libraries.
-
-## Source layout
-
-`main.go` handles command-line options. `query/` implements the query parser,
-evaluator, and value model. `config/` adapts the CFX Go library for document
-parsing, mode selection, value conversion, and canonical output encoding.
+The expression `{port: .port}` puts the value of `.port` under the output key
+`port`. Queries must return objects or tables for configuration output. Use
+`.` to return the entire input document.
 
 ## Invocation
 
@@ -37,20 +31,22 @@ parsing, mode selection, value conversion, and canonical output encoding.
 cfxq [OPTIONS] [QUERY] [PATH]
 ```
 
-The query defaults to `.`. The path defaults to standard input. Standard input,
-including path `-`, requires an explicit `--mode conf`, `--mode ini`, or
-`--mode cfx`. Auto mode selects by filename extension only: `.conf`, `.ini`,
-or `.cfx`, case-insensitively. Unknown extensions fail. An explicit mode
-overrides the extension. Output defaults to the resolved input mode.
+The default query is `.`. Omit the path or pass `-` to read from standard input.
 
-Use `--null-input` to evaluate once with `null` as input. It requires an
-explicit mode. Use `--from-file FILE` to read a bounded UTF-8 query program.
-This option cannot be combined with a query argument. When using it, the
-optional positional argument is the input path.
+| Option | Behavior |
+| --- | --- |
+| `-m`, `--mode MODE` | Choose `conf`, `ini`, or `cfx` explicitly. The default, `auto`, matches those filename extensions regardless of case and rejects unknown extensions. Standard input requires an explicit format. |
+| `-o`, `--output FORMAT` | Write `conf`, `ini`, or `cfx`. The default, `auto`, uses the input format. |
+| `-n`, `--null-input` | Evaluate once with `null` as input. Specify an explicit input format. |
+| `-f`, `--from-file FILE` | Read the UTF-8 query from a file, subject to the `query-bytes` limit. The only positional argument is the optional input path. |
+| `-e`, `--exit-status` | Return status 1 when the query produces no results or its final result is false or null. |
+| `-h`, `--help` | Show command-line help. |
 
-Use `--limit NAME=VALUE` to set resource limits. Limits take positive decimal
-byte or element counts, may be repeated for distinct names, and cannot exceed
-the hard ceilings.
+## Resource limits
+
+Use `--limit NAME=VALUE` to set a resource limit. Supply a positive decimal
+count up to the maximum shown below. To set several limits, repeat the option
+with a different name each time.
 
 | Limit | Default | Maximum |
 | --- | ---: | ---: |
@@ -66,14 +62,14 @@ the hard ceilings.
 
 ## Query language
 
-The v1 language supports identity and key/index paths, array iteration,
-string, number, boolean, and null literals, array and object constructors,
-pipes, comma-separated result streams, comparisons, addition, and these
-built-ins: `keys`, `length`, `type`, `tostring`, `tonumber`, `sort`,
+The query language supports identity (`.`), lookup by key or index, array
+iteration, string, number, Boolean, and null literals, array and object
+constructors, pipes, comma-separated results, comparisons, and addition. Its
+built-in functions include `keys`, `length`, `type`, `tostring`, `tonumber`, `sort`,
 `unique`, `reverse`, `add`, `empty`, `map`, `select`, `has`, and
 `sort_by`.
 
-Path forms include `.`, `.name`, `.name.child`, ".[\"quoted key\"]`,
+Path forms include `.`, `.name`, `.name.child`, `.["quoted key"]`,
 `.items[index]`, and `.items[]`. Object constructors use
 `{name, value: expression}`. Arrays use `[expression, expression]`.
 Parentheses group expressions. Functions with arguments use forms such as
@@ -86,22 +82,26 @@ conditionals, or arbitrary functions.
 
 ## Output and exit status
 
-Output is canonical CONF, INI, or CFX. It can normalize comments, whitespace,
-ordering, quote style, and numeric spelling. It is semantic output rather than
-a lossless rewrite. cfxq never modifies input files.
+`cfxq` writes canonical CONF, INI, or CFX. It omits comments and uses standard
+whitespace, ordering, quoting, and number formatting. It leaves input files
+untouched.
 
-Each result is encoded separately. The selected format must represent every
-result. CONF and INI cannot represent typed CFX-only values unless the query
-converts them to strings with `tostring`. Results must be objects or tables.
+Each result is encoded separately as a configuration document. For CONF or INI
+output, shape the result as string assignments with at most one level of
+sections. Use `tostring` to convert a typed scalar to a string when needed.
 
-Exit status is 0 on success, 1 for input, query, evaluation, conversion, output,
-or `--exit-status` failure, and 2 for command-line usage errors. Diagnostics go
-to standard error. Query and conversion errors leave standard output empty
-because results are buffered before writing.
+| Exit status | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Input, query, evaluation, conversion, or output failure, or an unmet `--exit-status` condition |
+| `2` | Command-line usage error |
+
+Diagnostics go to standard error. `cfxq` evaluates the query and encodes every
+result before writing to standard output.
 
 ## Examples
 
-The command and expected output pairs below are checked by the Go tests.
+The Go tests check the output of these commands.
 
 ```sh
 printf '%s\n' 'enabled = true' | cfxq --mode cfx '{enabled: .enabled}'
@@ -122,18 +122,12 @@ printf '%s\n' 'host = localhost' | cfxq --mode conf --output ini '.'
 ```
 
 ```sh
-printf '%s\n' 'port = 8080' | cfxq --mode cfx '{port: .port}'
-# stdout:
-# port = 8080
-```
-
-```sh
 printf '%s\n' 'message = "ready"' | cfxq --mode cfx '{message: .message}'
 # stdout:
 # message = "ready"
 ```
 
-For files, auto mode uses the extension:
+This example reads a file and selects the input format from its extension.
 
 ```sh
 tmpdir=$(mktemp -d)
@@ -143,3 +137,23 @@ cfxq --mode auto '{port: .port}' "$tmpdir/app.cfx"
 # stdout:
 # port = 8080
 ```
+
+## Build and test
+
+Run these commands from the repository root. They use the root Go module and
+the CFX Go library in the same checkout.
+
+```sh
+mkdir -p build
+go build -o build/cfxq ./cfxq
+go test ./cfxq/...
+```
+
+`cfxq` builds with the copy of the CFX Go library in `go/`. Release builds use
+the same tag for the Go library and the C and C++ libraries.
+
+## Source layout
+
+`main.go` handles command-line options. `query/` implements the query parser,
+evaluator, and value model. `config/` adapts the CFX Go library for document
+parsing, mode selection, value conversion, and canonical output encoding.

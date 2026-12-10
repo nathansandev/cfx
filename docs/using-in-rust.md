@@ -19,7 +19,7 @@ directory that contains the CFX crate's `Cargo.toml`.
 
 ## Read a configuration file
 
-Given a `settings.cfx` file with this content:
+Create a `settings.cfx` file containing the following line.
 
 ```cfx
 port = 8080
@@ -51,9 +51,9 @@ have the bytes in memory, use `parse_bytes` with `ModeCfx`, `ModeIni`, or
 `encode(&config)` to produce canonical output. Use `parse_syntax_bytes` or
 `parse_syntax_file` to retain source text and formatting in a `SyntaxDocument`.
 
-## Change a value and keep the comments
+## Edit a value while preserving formatting
 
-This example updates `service.port` while keeping the original spacing and
+This example updates `service.port` while preserving the spacing and inline
 comment.
 
 ```cfx

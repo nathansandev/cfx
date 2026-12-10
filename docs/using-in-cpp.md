@@ -9,7 +9,7 @@ with C++20. If you use CMake, you can also
 
 ## Read a configuration file
 
-Given a `settings.cfx` file with this content:
+Create a `settings.cfx` file containing the following line.
 
 ```cfx
 port = 8080
@@ -45,9 +45,9 @@ or `parse_syntax_file`. It recognizes `.cfx`, `.ini`, and `.conf`. To parse text
 already in memory, call `parse_text` or `parse_syntax_text` with an explicit
 format. INI and CONF assignment values are strings.
 
-## Change a value and keep the comments
+## Edit a value while preserving formatting
 
-This example updates `service.port` while keeping the original spacing and
+This example updates `service.port` while preserving the spacing and inline
 comment.
 
 ```cfx

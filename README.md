@@ -1,12 +1,12 @@
 # CFX
 
-CFX is a configuration library for C, C++, Go, and Rust. Its independent native
-implementations read CONF, INI, and CFX files, serialize values in a deterministic
-format, and edit source while preserving comments and formatting.
+CFX is a configuration library for C, C++, Go, and Rust. It parses CONF, INI,
+and CFX files, serializes values in a consistent format, and preserves comments
+and formatting when you edit a file.
 
 The CFX format supports typed values, dotted paths, nested sections, inline
-tables, arrays, and arrays of tables. Parsing is data-only; it does not import
-files or interpolate values.
+tables, arrays, and arrays of tables. The parser reads configuration values
+without importing files or expanding placeholders.
 
 ```cfx
 [service]
@@ -21,9 +21,9 @@ host = "backup.example"
 
 ## Install
 
-The repository installers download a prebuilt archive from the latest GitHub
-Release. Bundles are available for Linux x86-64, macOS Apple silicon, and
-Windows x86-64.
+The install scripts download a prebuilt bundle from the latest GitHub release.
+Bundles are available for Linux x86-64, macOS on Apple silicon, and Windows
+x86-64.
 
 On Linux and macOS, run:
 
@@ -31,10 +31,11 @@ On Linux and macOS, run:
 curl -fsSL https://raw.githubusercontent.com/nathansandev/cfx/main/scripts/install.sh | sh
 ```
 
-The installer downloads the current platform bundle into `~/.local` and prints
-the directory to add when `~/.local/bin` is missing from PATH. The bundle includes `cfxq`, the
-C and C++ libraries, public headers, and CMake package files. CMake is only
-needed when building CFX from source or configuring a CMake consumer.
+The installer unpacks the bundle into `~/.local` and tells you how to update
+`PATH` if it does not include `~/.local/bin`. The bundle includes `cfxq`, the C
+and C++ libraries, public headers, and CMake package files. You need CMake to
+build the C or C++ library from source or to configure a project that uses the
+CMake package.
 
 On Windows, run the PowerShell installer:
 
@@ -45,7 +46,7 @@ Invoke-WebRequest https://raw.githubusercontent.com/nathansandev/cfx/main/script
 ```
 
 The Windows installer uses `%LOCALAPPDATA%\CFX` and adds its `bin` directory
-to your user PATH. Open a new terminal after installation. Set
+to your user `PATH`. Open a new terminal after installation. Set
 `CFX_INSTALL_PREFIX` before running either installer to use a different
 directory.
 
@@ -89,14 +90,15 @@ lifetimes, and version negotiation for callers using [`cfx.h`](abi/cfx.h).
 | [INI](docs/ini-language-specification.md) (`.ini`) | Raw or quoted strings and one-level sections |
 | [CFX](docs/cfx-language-specification.md) (`.cfx`) | Typed scalars, dotted paths, arrays, inline tables, and arrays of tables |
 
-These specifications define the dialects supported by CFX. File extensions do
-not imply compatibility with every other CONF, INI, or TOML implementation.
+CFX follows the dialects defined in these specifications. Other tools that use
+the same file extensions may follow different syntax rules.
 
 ## Build and test
 
-The full cross-language tests requires Go 1.21 or later, Rust, C17 and
-C++20 compilers, CMake 3.20 or later, and Bash. Python 3 enables the complete
-machine-readable report; without it, the verifier writes a reduced report.
+The cross-language test suite requires Go 1.21 or later, Rust, C17 and C++20
+compilers, CMake 3.20 or later, and Bash. The test script uses Python 3 to write
+the full machine-readable report. If Python 3 is unavailable, the script writes
+a shorter report.
 From the repository root, run:
 
 ```sh
@@ -105,5 +107,6 @@ From the repository root, run:
 
 This builds the four implementations, runs their tests against the shared
 fixture corpus, checks release and development version behavior, and writes an
-aggregate report to `build/cross-language-tests/report.json`. See [tools/test-cross-language.sh](tools/test-cross-language.sh)
-for options to select individual implementations or choose another report path.
+aggregate report to `build/cross-language-tests/report.json`. The script provides
+options for testing individual implementations and changing the report path.
+[Cross-language test script](tools/test-cross-language.sh)

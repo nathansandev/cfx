@@ -13,7 +13,7 @@ see the language guides linked in each section.
 
 A **config** contains parsed values. A **syntax document** retains the source so
 you can edit it and render the original formatting and comments. A **table** is
-a key-value data structure. A **section** is a named block in the source.
+a collection of key-value pairs. A **section** is a named block in the source.
 
 ## C
 
@@ -28,7 +28,7 @@ release owned handles with the corresponding release or destroy function.
 | Version and instance | `cfx_abi_version`, `cfx_version_string`, `cfx_instance_create`, `cfx_instance_release` |
 | Parse options | `cfx_parse_options_create`, `cfx_parse_options_set_limit`, `cfx_parse_options_release` |
 | Parsing | `cfx_parse_bytes` and `cfx_parse_file` return `cfx_config_t` handles. `cfx_parse_syntax_bytes` and `cfx_parse_syntax_file` return `cfx_syntax_document_t` handles. |
-| Config and syntax handles | Both handle types provide `mode`, `root`, `lookup`, and `release` functions under their respective prefixes. `cfx_syntax_document_revision` returns the revision required for edits. |
+| Config and syntax handles | Both handle types provide `mode`, `root`, `lookup`, and `release` functions with prefixes that identify the handle type. `cfx_syntax_document_revision` returns the revision required for edits. |
 | Paths and traversal | `cfx_path_create`, `cfx_path_release`, `cfx_value_array_length`, `cfx_value_array_at`, `cfx_value_table_lookup`, `cfx_table_iterator_create`, `cfx_iterator_next`, `cfx_iterator_destroy` |
 | Value inspection | `cfx_value_kind`, `cfx_value_get_string`, `cfx_value_get_integer`, `cfx_value_get_float_bits`, `cfx_value_get_boolean`, `cfx_value_is_null`, `cfx_value_get_assertion` |
 | Value builders | `cfx_value_builder_create`, `cfx_value_builder_set_string`, `cfx_value_builder_set_integer`, `cfx_value_builder_set_float_bits`, `cfx_value_builder_set_boolean`, `cfx_value_builder_array_append`, `cfx_value_builder_table_set`, `cfx_value_builder_release` |
@@ -51,12 +51,12 @@ calling `value()` or `error_value()`. [Using CFX from C++](using-in-cpp.md) ·
 | Area | Types and operations |
 | --- | --- |
 | Parsing | `parse_text` reads text in memory and `parse_file` takes a file path. Both return `result<config>`. Use `parse_syntax_text` or `parse_syntax_file` to retain source for editing. |
-| Semantic configuration | `config` provides `root`, `mutable_root`, `root_view`, `lookup`, `assertion`, `assertions`, `set_assertion`, `is_open_table`, `mark_open_table`, and `equal`. Use `config_equal` for free-function comparison. |
+| Semantic configuration | `config` provides `root`, `mutable_root`, `root_view`, `lookup`, `assertion`, `assertions`, `set_assertion`, `is_open_table`, `mark_open_table`, and `equal`. Use the free function `config_equal` to compare two configurations. |
 | Owned values | `value` provides scalar constructors, `array` and `table` factories, `kind`, scalar getters, `array_elements`, `table_entries`, and mutable container accessors. Related types are `value_kind`, `null_value`, `array_value`, and `table_value`. Use `operator==` or `value_equal` for comparison. |
 | Borrowed values | `value_view` provides `valid`, `kind`, scalar getters, `size`, `at`, `as_int64`, `as_uint64`, `as_double`, and `as_float`. Keep the owning configuration or value alive while using the view. |
 | Syntax inspection | `syntax_document` provides `language`, `source`, `values`, `copy_values`, `root`, and `lookup`. A `syntax_node_view` provides `valid`, `removed`, `kind`, `start`, `end`, `path`, `key`, `text`, and `value`. |
 | Syntax edits | `syntax_document` provides `replace_scalar`, `insert_assignment`, `remove_assignment`, `create_section`, `remove_section`, `append_array_element`, `remove_array_element`, `append_array_table_entry`, `remove_array_table_entry`, `set_assertion`, and `remove_assertion`. |
-| Output | `encode` returns serialized text, `encode_file` writes it to a file, and `syntax_document::render` emits the retained source with edits applied. |
+| Output | `encode` returns serialized text, `encode_file` writes it to a file, and `syntax_document::render` returns the source text with the edits applied. |
 | Options and diagnostics | `options`, `mode`, `mode_name`, `mode_from_extension`, `default_max_*` constants, `error`, `error_category`, `error_category_name`, `position`, `result<T>`, `failure`, and `failure_void`. Use `value_kind_name` for value kind names and `version_string` for the library version. |
 
 ## Go
