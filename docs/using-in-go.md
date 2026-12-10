@@ -1,8 +1,19 @@
 # Using CFX from Go
 
-## Add CFX to your project
+## Run the example
 
-From the directory containing your project’s `go.mod`, add CFX.
+From the repository root, run the [bundled example](../go/examples/) with
+Go 1.21 or later.
+
+```sh
+(cd go/examples && go run .)
+```
+
+The example prints `8080`.
+
+## Project integration
+
+Run `go get` from the directory containing the application’s `go.mod`.
 
 ```sh
 go get github.com/nathansandev/cfx/go@main
@@ -11,9 +22,40 @@ go get github.com/nathansandev/cfx/go@main
 This adds CFX as a dependency from the repository's main branch. To pin a
 release or commit, use its tag or commit ID in place of `main`.
 
+## Parse configuration from memory
+
+`ParseBytes` parses a configuration document from memory. The program
+below reads `port` as a 64-bit integer and prints `8080`.
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/nathansandev/cfx/go"
+)
+
+func main() {
+	config, err := cfx.ParseBytes([]byte("port = 8080\n"), cfx.Options{Mode: cfx.ModeCfx})
+	if err != nil {
+		log.Fatal(err)
+	}
+	port, ok := config.Root.GetInt("port")
+	if !ok {
+		log.Fatal("port is missing or is not an integer")
+	}
+	fmt.Println(port)
+}
+```
+
+`ParseBytes` takes an explicit format. `GetInt` reports success through its
+second return value. The program prints an error and exits if either step fails.
+
 ## Read a configuration file
 
-Create a `settings.cfx` file containing the following line.
+The file-loading example uses a file named `settings.cfx` with this content.
 
 ```cfx
 port = 8080
@@ -43,7 +85,7 @@ func loadPort(path string) (int64, error) {
 }
 ```
 
-## Choose a file format
+## Format selection
 
 `ModeAuto` selects CFX, INI, or CONF from the filename extension. Use
 `ParseBytes` for an in-memory buffer or `ParseReader` for an `io.Reader`. Both

@@ -55,28 +55,17 @@ directory.
 Use `cfxq` to query CONF, INI, and CFX files and write the results as
 configuration. Run `cfxq --help` to see the available options. [cfxq usage guide](cfxq/README.md)
 
-## Quickstart
+## Quickstarts
 
-With Go 1.21 or later, run the example from the repository root:
+Choose your language to browse the source, add CFX to your project, or run the
+bundled example. Each example prints `8080`.
 
-```sh
-cd go/examples && go run .
-```
-
-It prints:
-
-```text
-8080
-```
-
-## Implementations
-
-| Language | Source | Guide | Example |
+| Language | Source | Guide | Run the bundled example |
 | --- | --- | --- | --- |
-| C17 | [`c/`](c/) | [Using CFX in C](docs/using-in-c.md) | [C consumer](c/examples/) |
-| C++20 | [`cpp/`](cpp/) | [Using CFX in C++](docs/using-in-cpp.md) | [C++ consumer](cpp/examples/) |
-| Go | [`go/`](go/) | [Using CFX in Go](docs/using-in-go.md) | [Go consumer](go/examples/) |
-| Rust 2021 | [`rust/`](rust/) | [Using CFX in Rust](docs/using-in-rust.md) | [Rust consumer](rust/examples/) |
+| C17 | [`c/`](c/) | [Using CFX in C](docs/using-in-c.md) | [Build and run](docs/using-in-c.md#run-the-example) |
+| C++20 | [`cpp/`](cpp/) | [Using CFX in C++](docs/using-in-cpp.md) | [Build and run](docs/using-in-cpp.md#run-the-example) |
+| Go 1.21+ | [`go/`](go/) | [Using CFX in Go](docs/using-in-go.md) | [Run with Go](docs/using-in-go.md#run-the-example) |
+| Rust 2021 | [`rust/`](rust/) | [Using CFX in Rust](docs/using-in-rust.md) | [Run with Cargo](docs/using-in-rust.md#run-the-example) |
 
 The [public API reference](docs/public-api.md) compares the four interfaces.
 The [C ABI specification](docs/c-abi-specification.md) documents ownership,

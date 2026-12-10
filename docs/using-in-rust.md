@@ -1,8 +1,19 @@
 # Using CFX from Rust
 
-## Add CFX to your project
+## Run the example
 
-Add this entry to the `[dependencies]` section of your project's `Cargo.toml`.
+From the repository root, run the [bundled example](../rust/examples/) with
+Cargo and a Rust toolchain that supports edition 2021.
+
+```sh
+cargo run --quiet --manifest-path rust/examples/Cargo.toml
+```
+
+The example prints `8080`.
+
+## Project integration
+
+Add this entry to the `[dependencies]` section of the application’s `Cargo.toml`.
 
 ```toml
 [dependencies]
@@ -13,48 +24,67 @@ Cargo fetches the repository and finds the `cfx` crate under `rust/`. To pin a
 release, add `tag` with the release tag. To pin a commit, add `rev` with its
 hash.
 
-If you're working with a local copy of CFX, use
-`cfx = { path = "/path/to/cfx/rust" }` instead. The path must point to the
-directory that contains the CFX crate's `Cargo.toml`.
+For a local checkout, set the dependency to
+`cfx = { path = "/path/to/cfx/rust" }`. The path must refer to the directory
+containing the crate’s `Cargo.toml`.
+
+## Parse configuration from memory
+
+`parse_cfx` parses a configuration document from memory. The program
+below reads `port` as a 64-bit integer and prints `8080`.
+
+```rust
+fn main() {
+    let config = cfx::parse_cfx(b"port = 8080\n").expect("valid CFX");
+    let port: i64 = config.lookup_typed("port").expect("integer port");
+    println!("{port}");
+}
+```
+
+The `i64` annotation specifies the lookup type. This example uses `expect`
+with a fixed input. A parse failure or an invalid `port` value terminates the
+program with the corresponding message.
 
 ## Read a configuration file
 
-Create a `settings.cfx` file containing the following line.
+The file-loading example uses a file named `settings.cfx` with this content.
 
 ```cfx
 port = 8080
 ```
 
-Call `parse_file` to load a `Config` and `lookup_typed` to read the setting.
-With this file, `load_port("settings.cfx")` returns `Ok(8080)`.
+Save the following program as `src/main.rs` in the Cargo project. Run
+`cargo run` from the directory containing `settings.cfx`.
 
 ```rust
-use std::path::Path;
+use cfx::{parse_file, Options};
 
-use cfx::{parse_file, ModeAuto, Options};
-
-fn load_port(path: impl AsRef<Path>) -> Result<i64, Box<dyn std::error::Error>> {
-    let options = Options {
-        mode: ModeAuto,
-        ..Default::default()
-    };
-    let config = parse_file(path, &options)?;
-    Ok(config.lookup_typed("port")?)
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = parse_file("settings.cfx", &Options::default())?;
+    let port: i64 = config.lookup_typed("port")?;
+    println!("{port}");
+    Ok(())
 }
 ```
 
-## Choose a file format
+The program prints `8080`. Default options select the format from the file
+extension. The `i64` annotation tells `lookup_typed` which type to read.
+Each `?` returns an error if its operation fails. The boxed error type lets
+the program return either a file or parse error from `parse_file`, or a
+lookup error from `lookup_typed`, through the same return type.
 
-`ModeAuto` uses the file extension to select CFX, INI, or CONF. If you already
-have the bytes in memory, use `parse_bytes` with `ModeCfx`, `ModeIni`, or
+## Format selection
+
+`ModeAuto` uses the file extension to select CFX, INI, or CONF. For in-memory
+input, call `parse_bytes` with `ModeCfx`, `ModeIni`, or
 `ModeConf`. Read INI and CONF assignment values as strings. Use
 `encode(&config)` to produce canonical output. Use `parse_syntax_bytes` or
 `parse_syntax_file` to retain source text and formatting in a `SyntaxDocument`.
 
 ## Edit a value while preserving formatting
 
-This example updates `service.port` while preserving the spacing and inline
-comment.
+A syntax document retains the source text. Replacing `service.port` changes
+the value while preserving the spacing and inline comment in this input.
 
 ```cfx
 [service]
@@ -87,6 +117,6 @@ Calling `render_service_port("settings.cfx", 9000)` returns the updated text.
 port  = 9000 # HTTP listener
 ```
 
-To save the edit, write the bytes returned by `render` to your file.
+To save the edit, write the bytes returned by `render` to the file.
 
 See the [standalone consumer example](../rust/examples/) for a complete project.

@@ -63,8 +63,8 @@ handle is available, use its `cfx_error_code_t` value (`CFX_ERROR_*`) for
 structured handling. Compare named codes directly. Error messages are for
 diagnostics.
 
-Pass `NULL` for `out_error` to skip the error handle. When you supply that
-parameter, a failure may return an owned `cfx_error_t`. Initialize the output
+Pass `NULL` for `out_error` to skip the error handle. With a non-null
+`out_error` pointer, a failure may return an owned `cfx_error_t`. Initialize the output
 variable to `NULL` before the call and release any returned handle exactly once
 with `cfx_error_release`. Some failures report only a status, including missing
 required output pointers and scalar getter calls with the wrong value kind. If
@@ -126,7 +126,7 @@ instance.
 Keep the allocator callbacks and `user_data` valid through instance release. On
 a version mismatch, instance creation may allocate an error with the supplied
 allocator even though it creates no instance. Keep the callbacks and `user_data`
-valid until you release that error with `cfx_error_release`.
+valid until the error is released with `cfx_error_release`.
 
 ______________________________________________________________________
 
@@ -244,7 +244,7 @@ ______________________________________________________________________
 
 ## Nullability
 
-- Pass `NULL` for `out_error` when you only need the status. All other output
+- Pass `NULL` for `out_error` when only the status is required. All other output
   pointers are required.
 - For parse input, strings, keys, assertion names, and individual path
   components, a null byte pointer requires a length of zero.

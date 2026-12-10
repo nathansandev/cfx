@@ -1,15 +1,110 @@
 # Using CFX from C
 
-## Add CFX to your project
+## Run the example
 
-If you compile dependencies from source, add `c/src/cfx.c` from your CFX copy to
-your existing build and add `abi` to its include path. Compile with C17. On
-POSIX, link with the math library (`-lm`). If you use CMake, you can also
-[link an installed library](#link-an-installed-library-with-cmake).
+From the repository root, run the [bundled example](../c/examples/) with
+CMake 3.16 or later and a C17 compiler. These commands use a POSIX shell and a
+single-config CMake generator.
+
+```sh
+cmake -S c -B build/c-quickstart-lib \
+  -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF \
+  -DCMAKE_INSTALL_PREFIX="$PWD/build/c-quickstart-install"
+cmake --build build/c-quickstart-lib
+cmake --install build/c-quickstart-lib
+cmake -S c/examples -B build/c-quickstart-example \
+  -DCMAKE_PREFIX_PATH="$PWD/build/c-quickstart-install"
+cmake --build build/c-quickstart-example
+./build/c-quickstart-example/cfx_c_consumer
+```
+
+The example prints `8080`.
+
+## Project integration
+
+The [release installer](../README.md#install) provides the `CFXC` CMake
+package. Use the installer’s prefix as `CMAKE_PREFIX_PATH` and link the
+[exported CMake target](#link-an-installed-library-with-cmake).
+
+To compile CFX from source, add `c/src/cfx.c` to the build and `abi/` to
+the include path. Compile with C17 and link with `-lm` on POSIX.
+
+## Parse configuration from memory
+
+`cfx_parse_bytes` parses a configuration document from memory. The program
+below reads `port` as a 64-bit integer and prints `8080`.
+
+```c
+#include <stdint.h>
+#include <stdio.h>
+
+#include "cfx.h"
+
+int main(void) {
+    const uint8_t source[] = "port = 8080\n";
+    const uint8_t key[] = "port";
+    cfx_instance_t *instance = NULL;
+    cfx_config_t *document = NULL;
+    cfx_value_t *root = NULL;
+    cfx_value_t *port_value = NULL;
+    int64_t port = 0;
+    cfx_status_t status;
+    int result = 1;
+
+    status = cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL);
+    if (status != CFX_STATUS_OK) {
+        fprintf(stderr, "cfx_instance_create failed: %u\n", status);
+        goto cleanup;
+    }
+    status = cfx_parse_bytes(instance, CFX_MODE_CFX, source, sizeof(source) - 1, NULL,
+                             &document, NULL);
+    if (status != CFX_STATUS_OK) {
+        fprintf(stderr, "cfx_parse_bytes failed: %u\n", status);
+        goto cleanup;
+    }
+    status = cfx_config_root(document, &root);
+    if (status != CFX_STATUS_OK) {
+        fprintf(stderr, "cfx_config_root failed: %u\n", status);
+        goto cleanup;
+    }
+    status = cfx_value_table_lookup(root, key, sizeof(key) - 1, &port_value, NULL);
+    if (status != CFX_STATUS_OK) {
+        fprintf(stderr, "cfx_value_table_lookup failed: %u\n", status);
+        goto cleanup;
+    }
+    status = cfx_value_get_integer(port_value, &port);
+    if (status != CFX_STATUS_OK) {
+        fprintf(stderr, "cfx_value_get_integer failed: %u\n", status);
+        goto cleanup;
+    }
+    printf("%lld\n", (long long)port);
+    result = 0;
+
+cleanup:
+    if (document != NULL) {
+        status = cfx_config_release(document);
+        if (status != CFX_STATUS_OK) {
+            fprintf(stderr, "cfx_config_release failed: %u\n", status);
+            result = 1;
+        }
+    }
+    if (instance != NULL) {
+        status = cfx_instance_release(instance);
+        if (status != CFX_STATUS_OK) {
+            fprintf(stderr, "cfx_instance_release failed: %u\n", status);
+            result = 1;
+        }
+    }
+    return result;
+}
+```
+
+The C API returns a status for each operation. The program checks those
+statuses and releases the configuration before releasing its instance.
 
 ## Read a configuration file
 
-Create a `settings.cfx` file containing the following line.
+The file-loading example uses a file named `settings.cfx` with this content.
 
 ```cfx
 port = 8080
@@ -61,11 +156,11 @@ cfx_status_t read_port(cfx_instance_t *instance, const char *filename,
 Create the instance with
 `cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL)`. Pass
 it to `read_port` after creation succeeds, and release it with
-`cfx_instance_release` when your application is finished using CFX. The value
+`cfx_instance_release` when the application no longer needs the instance. The value
 handles used in `read_port` are borrowed and remain valid until the function
 releases the configuration.
 
-## Choose a file format
+## Format selection
 
 `cfx_parse_file` recognizes `.cfx`, `.ini`, and `.conf` with `CFX_MODE_AUTO`. To
 select a format explicitly, pass `CFX_MODE_CFX`, `CFX_MODE_INI`, or
@@ -78,42 +173,17 @@ an unrecognized extension. For details, pass an error output pointer as the last
 argument and release any returned error with `cfx_error_release`. See the
 [C API reference](c-abi-specification.md#cfx_parse_file).
 
-## Parse configuration from memory
+## Edit a value while preserving formatting
 
-Use `cfx_parse_bytes` when your application already has the configuration in a
-buffer. Pass the buffer, its length in bytes, and the format explicitly.
-
-```c
-const uint8_t source[] = "port = 8080\n";
-cfx_config_t *config = NULL;
-
-cfx_status_t status = cfx_parse_bytes(instance, CFX_MODE_CFX, source,
-                                     sizeof(source) - 1, NULL, &config, NULL);
-if (status == CFX_STATUS_OK) {
-    /* Read values from config as in the file example. */
-    status = cfx_config_release(config);
-}
-```
-
-Here `sizeof(source) - 1` excludes the terminating NUL added by the C string
-literal. For an existing buffer, pass its actual byte count. Use `CFX_MODE_INI`
-or `CFX_MODE_CONF` for those formats.
-
-`CFX_MODE_AUTO` causes `cfx_parse_bytes` to return `CFX_STATUS_INVALID_MODE`. The
-function receives only bytes and their length, so it has no filename extension
-to use. If you have a path and want the library to choose the format from its
-extension, call `cfx_parse_file` with `CFX_MODE_AUTO`. If the bytes are already
-in memory, select the explicit mode before calling `cfx_parse_bytes`.
-
-For source-preserving edits, use `cfx_parse_syntax_file` or
-`cfx_parse_syntax_bytes` to obtain a syntax document. The
-[C ABI specification](c-abi-specification.md#syntax-edits) lists the edit
-functions.
+Use `cfx_parse_syntax_file` or `cfx_parse_syntax_bytes` to load a syntax
+document. Call `cfx_syntax_document_replace_scalar` to update the setting
+and `cfx_syntax_document_render` to produce the updated text. See the
+[C ABI syntax editing reference](c-abi-specification.md#syntax-edits) for
+the function signatures and ownership rules.
 
 ## Link an installed library with CMake
 
-If your application uses CMake, install CFX to a prefix of your choice. The
-commands below build a static library.
+These commands build a static CFX library and install it to a local prefix.
 
 ```sh
 cfx_source=/path/to/cfx
@@ -124,8 +194,8 @@ cmake --build cfx-build
 cmake --install cfx-build
 ```
 
-In your existing `CMakeLists.txt`, add these lines after your target is defined.
-Replace `app` with your target name.
+After declaring the application target in `CMakeLists.txt`, add the following
+package and link directives. Replace `app` with the application target name.
 
 ```cmake
 find_package(CFXC CONFIG REQUIRED)
@@ -133,9 +203,8 @@ target_link_libraries(app PRIVATE cfx::c)
 target_compile_features(app PRIVATE c_std_17)
 ```
 
-From your application's source directory, configure and build with the same
-prefix. If you already use a build directory or other CMake options, use those
-here as well.
+Configure and build from the application's source directory. Set
+`CMAKE_PREFIX_PATH` to the CFX installation prefix.
 
 ```sh
 cmake -S . -B build -DCMAKE_PREFIX_PATH="$cfx_prefix"

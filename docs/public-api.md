@@ -11,8 +11,8 @@ see the language guides linked in each section.
 | [Go](#go) | `ParseBytes` | `ParseSyntaxBytes` | `Encode` |
 | [Rust](#rust) | `parse_bytes` | `parse_syntax_bytes` | `encode` |
 
-A **config** contains parsed values. A **syntax document** retains the source so
-you can edit it and render the original formatting and comments. A **table** is
+A **config** contains parsed values. A **syntax document** retains the source so edits can preserve
+comments and formatting. A **table** is
 a collection of key-value pairs. A **section** is a named block in the source.
 
 ## C
@@ -80,8 +80,8 @@ repository root for signatures, exported fields, and constants.
 | Options, diagnostics, and version | `Options`, `Mode`, `Error`, `ErrorCategory`, `Position`, `NewPositionError`, `NewPositionErrorf`, `PositionError`, `PositionErrorf`, and `Version` |
 
 Each SyntaxDocument edit has a companion method ending in `Path` that accepts
-path components as a `[]string`. For example, use `ReplaceScalarPath` when you
-already have the components of the assignment path.
+path components as a `[]string`. For example, `ReplaceScalarPath` accepts the
+components of an assignment path directly.
 
 ## Rust
 

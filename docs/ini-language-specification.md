@@ -13,18 +13,16 @@ defines how to count input and output against configured limits.
 
 ## Reading guide
 
-### Words used in rules
+### Requirement keywords
 
-- **MUST** means you are required to do it.
-- **MUST NOT** means it is forbidden.
-- **SHOULD** means you are expected to do it unless you have a good reason to
-  skip it.
-- **SHOULD NOT** means you are expected to avoid it unless you have a good
-  reason to do it.
-- **MAY** means it is optional.
+- **MUST** indicates a requirement.
+- **MUST NOT** indicates a prohibition.
+- **SHOULD** indicates a recommended action.
+- **SHOULD NOT** indicates an action that should generally be avoided.
+- **MAY** indicates an optional action.
 
-Consider the consequences before departing from a recommendation. Rules stated
-without these words still apply.
+A departure from a recommendation requires a reason and consideration of its
+consequences. Rules without these keywords still apply.
 
 ### Glossary
 

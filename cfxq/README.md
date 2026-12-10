@@ -1,7 +1,7 @@
 # cfxq
 
-`cfxq` queries CONF, INI, and CFX files. Its query language lets you select
-and transform configuration values. CONF and INI assignments contain strings.
+`cfxq` queries CONF, INI, and CFX files. Its query language selects and transforms
+configuration values. CONF and INI assignments contain strings.
 CFX assignments can also contain numbers, Booleans, nulls, arrays, and tables.
 
 ## Install
@@ -12,8 +12,8 @@ and C++ libraries, public headers, and CMake package files.
 
 ## Quickstart
 
-Pass a query in single quotes so your shell treats it as one argument. The following
-command reads a CFX document from standard input and selects its `port` value.
+In POSIX shells, enclose the query in single quotes to pass it as one argument.
+The following command reads a CFX config from standard input and selects its `port` value.
 
 ```sh
 printf '%s\n' 'port = 8080' | cfxq --mode cfx '{port: .port}'
