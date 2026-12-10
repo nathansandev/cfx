@@ -17,6 +17,11 @@
 #include <system_error>
 #include <utility>
 
+#ifdef __APPLE__
+#include <locale.h>
+#include <stdlib.h>
+#endif
+
 namespace cfx {
 
 namespace {
@@ -1458,13 +1463,32 @@ class cfx_parser {
       return positioned<value>(error_category::invalid_number, source_, offset, "invalid number");
     }
     double output{};
+    const auto exponent_marker = text.find_first_of("eE");
+    const auto mantissa = text.substr(0, exponent_marker);
+    const bool nonzero = mantissa.find_first_of("123456789") != std::string_view::npos;
+#ifdef __APPLE__
+    // Apple libc++ lacks the floating-point from_chars overload.
+    const std::string terminated(text);
+    const locale_t locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (!locale) {
+      return positioned<value>(error_category::invalid_number, source_, offset,
+                               "cannot create numeric locale");
+    }
+    char* end = nullptr;
+    output = strtod_l(terminated.c_str(), &end, locale);
+    freelocale(locale);
+    if (end != terminated.c_str() + terminated.size()) {
+      return positioned<value>(error_category::invalid_number, source_, offset, "invalid number");
+    }
+    if (!std::isfinite(output)) {
+      return positioned<value>(error_category::non_finite_float, source_, offset,
+                               "float is not representable");
+    }
+#else
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), output,
                                          std::chars_format::general);
     if (parsed.ec == std::errc::result_out_of_range || !std::isfinite(output)) {
-      bool nonzero = false;
-      for (char c : text) if (c >= '1' && c <= '9') nonzero = true;
       int exponent10 = 0;
-      const auto exponent_marker = text.find_first_of("eE");
       if (exponent_marker != std::string_view::npos) {
         (void)std::from_chars(text.data() + exponent_marker + 1,
                               text.data() + text.size(), exponent10);
@@ -1487,8 +1511,7 @@ class cfx_parser {
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
       return positioned<value>(error_category::invalid_number, source_, offset, "invalid number");
     }
-    bool nonzero = false;
-    for (char c : text) if (c >= '1' && c <= '9') nonzero = true;
+#endif
     if (nonzero && output == 0.0) {
       return positioned<value>(error_category::float_underflow, source_, offset,
                               "float underflows binary64");

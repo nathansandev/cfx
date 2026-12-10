@@ -36,7 +36,6 @@ class config {
   std::map<std::string, bool> open_tables_;
 
   friend class syntax_document;
-  friend struct parse_state;
   friend bool config_equal(const config&, const config&) noexcept;
   friend result<std::string> encode(const config&, const options&);
 };

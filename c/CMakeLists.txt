@@ -22,7 +22,11 @@ target_include_directories(cfx PUBLIC
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_compile_definitions(cfx PUBLIC CFX_USE_GENERATED_VERSION=1)
-target_compile_options(cfx PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+if(MSVC)
+  target_compile_options(cfx PRIVATE /W4)
+else()
+  target_compile_options(cfx PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
 if(UNIX)
   target_link_libraries(cfx PRIVATE m)
 endif()

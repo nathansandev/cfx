@@ -26,7 +26,11 @@ target_include_directories(cfx_cpp
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_compile_options(cfx_cpp PRIVATE -Wall -Wextra -Wpedantic)
+if(MSVC)
+  target_compile_options(cfx_cpp PRIVATE /W4)
+else()
+  target_compile_options(cfx_cpp PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 
 if(CFX_ENABLE_SANITIZERS)
   target_compile_options(cfx_cpp PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)

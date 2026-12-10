@@ -8,15 +8,15 @@ set -euo pipefail
 
 usage() {
 	cat <<'EOF'
-Usage: tools/verify.sh [options]
+Usage: tools/test-cross-language.sh [options]
 
 Options:
   --target <name>   Run only the named target (go, c, cpp, rust). Repeatable.
                      Without --target, all four targets are required.
                      Every selected target runs the same complete shared case list.
   --report <path>   Write the aggregate JSON report to this path
-                     (default: build/verify/report.json).
-  --work-dir <path> Build and log directory (default: build/verify).
+                     (default: build/cross-language-tests/report.json).
+  --work-dir <path> Build and log directory (default: build/cross-language-tests).
   -h, --help        Show this help.
 
 Exit status is non-zero when any selected target is unavailable, fails to
@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--target)
 		[[ $# -ge 2 ]] || {
-			echo "tools/verify.sh: --target requires a value" >&2
+			echo "tools/test-cross-language.sh: --target requires a value" >&2
 			exit 2
 		}
 		TARGETS+=("$2")
@@ -44,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--report)
 		[[ $# -ge 2 ]] || {
-			echo "tools/verify.sh: --report requires a value" >&2
+			echo "tools/test-cross-language.sh: --report requires a value" >&2
 			exit 2
 		}
 		REPORT_PATH=$2
@@ -52,7 +52,7 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--work-dir)
 		[[ $# -ge 2 ]] || {
-			echo "tools/verify.sh: --work-dir requires a value" >&2
+			echo "tools/test-cross-language.sh: --work-dir requires a value" >&2
 			exit 2
 		}
 		WORK_DIR=$2
@@ -63,7 +63,7 @@ while [[ $# -gt 0 ]]; do
 		exit 0
 		;;
 	*)
-		echo "tools/verify.sh: unknown option: $1" >&2
+		echo "tools/test-cross-language.sh: unknown option: $1" >&2
 		usage >&2
 		exit 2
 		;;
@@ -81,14 +81,14 @@ for target in "${TARGETS[@]}"; do
 	case "$target" in
 	go | c | cpp | rust) ;;
 	*)
-		echo "tools/verify.sh: invalid target '$target' (expected go, c, cpp, or rust)" >&2
+		echo "tools/test-cross-language.sh: invalid target '$target' (expected go, c, cpp, or rust)" >&2
 		exit 2
 		;;
 	esac
 done
 
 if [[ -z "$WORK_DIR" ]]; then
-	WORK_DIR=$REPO_ROOT/build/verify
+	WORK_DIR=$REPO_ROOT/build/cross-language-tests
 fi
 mkdir -p "$WORK_DIR"
 WORK_ROOT=$WORK_DIR
@@ -103,7 +103,7 @@ mkdir -p "$LOG_DIR" "$CASE_DIR"
 
 CFX_VERSION=$(bash "$REPO_ROOT/tools/cfx-version.sh")
 if [[ -z "$CFX_VERSION" ]]; then
-	echo "tools/verify.sh: CFX version resolver returned an empty version" >&2
+	echo "tools/test-cross-language.sh: CFX version resolver returned an empty version" >&2
 	exit 1
 fi
 VERSIONING_STATUS=not_run
@@ -135,7 +135,7 @@ discover_cases() {
 		for cat in "${CATEGORIES[@]}"; do
 			dir=$FIXTURE_ROOT/$lang/$cat
 			if [[ ! -d "$dir" ]]; then
-				echo "tools/verify.sh: missing fixture category directory: $lang/$cat" >&2
+				echo "tools/test-cross-language.sh: missing fixture category directory: $lang/$cat" >&2
 				return 1
 			fi
 			ext=.$lang
@@ -145,7 +145,7 @@ discover_cases() {
 				stem=$(basename -- "$path")
 				stem=${stem%"$ext"}
 				if [[ -z "$stem" ]]; then
-					echo "tools/verify.sh: invalid empty stem in $path" >&2
+					echo "tools/test-cross-language.sh: invalid empty stem in $path" >&2
 					return 1
 				fi
 				printf '%s\n' "$lang/$cat/$stem"
@@ -263,7 +263,7 @@ run_go() {
 	: >"$WORK_DIR/meta.go.commands"
 	if ! have_cmd go; then
 		impl_meta go unavailable missing "go toolchain not found on PATH" 127
-		echo "tools/verify.sh: go toolchain unavailable" >&2
+		echo "tools/test-cross-language.sh: go toolchain unavailable" >&2
 		return 1
 	fi
 	sh "$REPO_ROOT/tools/generate-version.sh" go
@@ -281,7 +281,7 @@ run_go() {
 	parse_go_json_cases "$log"
 	if [[ $rc -ne 0 ]]; then
 		impl_meta go failed available "go test failed" "$rc"
-		echo "tools/verify.sh: go tests failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: go tests failed (see $log)" >&2
 		return "$rc"
 	fi
 	append_command go "cd go/examples && go run -tags cfx_version_generated ."
@@ -290,7 +290,7 @@ run_go() {
 		CFX_EXPECT_VERSION="$CFX_VERSION" go run -tags cfx_version_generated .
 	) >>"$log" 2>&1; then
 		impl_meta go failed available "Go clean-checkout consumer failed" 1
-		echo "tools/verify.sh: Go consumer failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: Go consumer failed (see $log)" >&2
 		return 1
 	fi
 	impl_meta go passed available "" 0
@@ -307,7 +307,7 @@ run_c() {
 	have_cmd cc || have_cmd gcc || have_cmd clang || missing+=(c-compiler)
 	if [[ ${#missing[@]} -gt 0 ]]; then
 		impl_meta c unavailable missing "missing tools: ${missing[*]}" 127
-		echo "tools/verify.sh: c toolchain unavailable (${missing[*]})" >&2
+		echo "tools/test-cross-language.sh: c toolchain unavailable (${missing[*]})" >&2
 		return 1
 	fi
 	mkdir -p "$build_dir"
@@ -342,13 +342,13 @@ run_c() {
 		fi
 	else
 		: >"$CASE_DIR/c.tsv"
-		echo "tools/verify.sh: c conformance binary missing: $spec_bin" >&2
+		echo "tools/test-cross-language.sh: c conformance binary missing: $spec_bin" >&2
 		rc=1
 	fi
 
 	if [[ $rc -ne 0 ]]; then
 		impl_meta c failed available "c build or tests failed" "$rc"
-		echo "tools/verify.sh: c verification failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: c verification failed (see $log)" >&2
 		return "$rc"
 	fi
 	impl_meta c passed available "" 0
@@ -365,7 +365,7 @@ run_cpp() {
 	have_cmd c++ || have_cmd g++ || have_cmd clang++ || missing+=(c++-compiler)
 	if [[ ${#missing[@]} -gt 0 ]]; then
 		impl_meta cpp unavailable missing "missing tools: ${missing[*]}" 127
-		echo "tools/verify.sh: cpp toolchain unavailable (${missing[*]})" >&2
+		echo "tools/test-cross-language.sh: cpp toolchain unavailable (${missing[*]})" >&2
 		return 1
 	fi
 	mkdir -p "$build_dir"
@@ -400,13 +400,13 @@ run_cpp() {
 		fi
 	else
 		: >"$CASE_DIR/cpp.tsv"
-		echo "tools/verify.sh: cpp conformance binary missing: $spec_bin" >&2
+		echo "tools/test-cross-language.sh: cpp conformance binary missing: $spec_bin" >&2
 		rc=1
 	fi
 
 	if [[ $rc -ne 0 ]]; then
 		impl_meta cpp failed available "cpp build or tests failed" "$rc"
-		echo "tools/verify.sh: cpp verification failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: cpp verification failed (see $log)" >&2
 		return "$rc"
 	fi
 	impl_meta cpp passed available "" 0
@@ -418,7 +418,7 @@ run_rust() {
 	: >"$WORK_DIR/meta.rust.commands"
 	if ! have_cmd cargo; then
 		impl_meta rust unavailable missing "cargo toolchain not found on PATH" 127
-		echo "tools/verify.sh: rust toolchain unavailable" >&2
+		echo "tools/test-cross-language.sh: rust toolchain unavailable" >&2
 		return 1
 	fi
 	append_command rust "cargo test --manifest-path rust/Cargo.toml -- --nocapture"
@@ -431,7 +431,7 @@ run_rust() {
 	parse_cfx_case_lines rust "$log"
 	if [[ $rc -ne 0 ]]; then
 		impl_meta rust failed available "cargo test failed" "$rc"
-		echo "tools/verify.sh: rust tests failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: rust tests failed (see $log)" >&2
 		return "$rc"
 	fi
 	append_command rust "cargo run --manifest-path rust/examples/Cargo.toml"
@@ -441,26 +441,26 @@ run_rust() {
 			cargo run --manifest-path rust/examples/Cargo.toml
 	) >>"$log" 2>&1; then
 		impl_meta rust failed available "Rust clean-checkout consumer failed" 1
-		echo "tools/verify.sh: Rust consumer failed (see $log)" >&2
+		echo "tools/test-cross-language.sh: Rust consumer failed (see $log)" >&2
 		return 1
 	fi
 	impl_meta rust passed available "" 0
 	return 0
 }
 
-echo "tools/verify.sh: discovering shared fixture cases"
+echo "tools/test-cross-language.sh: discovering shared fixture cases"
 CASE_LIST=$WORK_DIR/case-ids.txt
 if ! discover_cases >"$CASE_LIST"; then
-	echo "tools/verify.sh: fixture discovery failed" >&2
+	echo "tools/test-cross-language.sh: fixture discovery failed" >&2
 	exit 1
 fi
 CASE_COUNT=$(wc -l <"$CASE_LIST" | tr -d ' ')
-echo "tools/verify.sh: $CASE_COUNT shared fixture case(s); targets: ${TARGETS[*]}"
+echo "tools/test-cross-language.sh: $CASE_COUNT shared fixture case(s); targets: ${TARGETS[*]}"
 
 OVERALL_RC=0
 
 for target in "${TARGETS[@]}"; do
-	echo "tools/verify.sh: running target $target"
+	echo "tools/test-cross-language.sh: running target $target"
 	case "$target" in
 	go) run_go || OVERALL_RC=1 ;;
 	c) run_c || OVERALL_RC=1 ;;
@@ -470,13 +470,13 @@ for target in "${TARGETS[@]}"; do
 done
 
 if [[ $PARTIAL -eq 0 ]]; then
-	echo "tools/verify.sh: checking release and development version contracts"
+	echo "tools/test-cross-language.sh: checking release and development version contracts"
 	if bash "$REPO_ROOT/tools/test-versioning.sh" >"$LOG_DIR/versioning.log" 2>&1; then
 		VERSIONING_STATUS=passed
 	else
 		VERSIONING_STATUS=failed
 		OVERALL_RC=1
-		echo "tools/verify.sh: version checks failed (see $LOG_DIR/versioning.log)" >&2
+		echo "tools/test-cross-language.sh: version checks failed (see $LOG_DIR/versioning.log)" >&2
 	fi
 fi
 
@@ -630,7 +630,7 @@ report = {
 
 Path(report_path).parent.mkdir(parents=True, exist_ok=True)
 Path(report_path).write_text(json.dumps(report, indent=2, sort_keys=False) + "\n", encoding="utf-8")
-print(f"tools/verify.sh: wrote report {report_path} status={overall}")
+print(f"tools/test-cross-language.sh: wrote report {report_path} status={overall}")
 if overall != "passed":
     sys.exit(1)
 PY
@@ -748,7 +748,7 @@ PY
 			printf '  "disagreements": []\n'
 		fi
 	} >"$REPORT_PATH"
-	echo "tools/verify.sh: wrote report $REPORT_PATH status=$overall"
+	echo "tools/test-cross-language.sh: wrote report $REPORT_PATH status=$overall"
 	[[ "$overall" == "passed" ]]
 }
 
@@ -762,9 +762,9 @@ if [[ $REPORT_RC -ne 0 ]]; then
 fi
 
 if [[ $OVERALL_RC -ne 0 ]]; then
-	echo "tools/verify.sh: verification failed" >&2
+	echo "tools/test-cross-language.sh: verification failed" >&2
 	exit 1
 fi
 
-echo "tools/verify.sh: verification passed"
+echo "tools/test-cross-language.sh: verification passed"
 exit 0

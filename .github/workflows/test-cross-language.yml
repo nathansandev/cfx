@@ -1,4 +1,4 @@
-name: Cross-Language Verification
+name: Cross-Language Tests
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  test:
     name: Build and Test
     runs-on: ubuntu-latest
     steps:
@@ -35,8 +35,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake g++ gcc locales ninja-build
           sudo localedef -i de_DE -f UTF-8 de_DE.UTF-8
 
-      - name: Run cross-language verification
-        run: ./tools/verify.sh --work-dir build/verify --report build/verify/report.json
+      - name: Run cross-language tests
+        run: ./tools/test-cross-language.sh --work-dir build/cross-language-tests --report build/cross-language-tests/report.json
+
+      - name: Run cfxq tests
+        run: go test -count=1 ./cfxq/...
 
       - name: Upload aggregate report
         if: always()
@@ -44,6 +47,6 @@ jobs:
         with:
           name: cross-language-report
           path: |
-            build/verify/report.json
-            build/verify/run.*/logs/
+            build/cross-language-tests/report.json
+            build/cross-language-tests/run.*/logs/
           if-no-files-found: warn
