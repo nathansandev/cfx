@@ -16,11 +16,11 @@ The example prints `8080`.
 Run `go get` from the directory containing the application’s `go.mod`.
 
 ```sh
-go get github.com/nathansandev/cfx/go@main
+go get github.com/nathansandev/cfx/go@latest
 ```
 
-This adds CFX as a dependency from the repository's main branch. To pin a
-release or commit, use its tag or commit ID in place of `main`.
+This adds the latest released CFX version as a dependency. To pin a specific
+release, replace `latest` with its version tag, such as `v0.1.0`.
 
 ## Parse configuration from memory
 
