@@ -1,0 +1,52 @@
+{
+  "name": "cfx",
+  "displayName": "CFX",
+  "description": "Language support for CFX configuration files",
+  "version": "0.1.0",
+  "publisher": "nathansandev",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nathansandev/cfx.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "cfx",
+    "configuration",
+    "syntax"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "cfx",
+        "aliases": [
+          "CFX",
+          "cfx"
+        ],
+        "extensions": [
+          ".cfx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "cfx",
+        "scopeName": "source.cfx",
+        "path": "./syntaxes/cfx.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "cfx",
+        "path": "./snippets/cfx.json"
+      }
+    ]
+  }
+}

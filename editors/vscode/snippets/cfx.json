@@ -1,0 +1,41 @@
+{
+  "Assignment": {
+    "prefix": "cfx",
+    "body": [
+      "${1:key} = ${2:value}"
+    ],
+    "description": "A CFX key and value assignment"
+  },
+  "Typed assignment": {
+    "prefix": "cfx-type",
+    "body": [
+      "${1:key}:${2|string,int,float,bool,number,null,array,table|} = ${3:value}"
+    ],
+    "description": "A CFX assignment with a type assertion"
+  },
+  "Section": {
+    "prefix": "cfx-section",
+    "body": [
+      "[${1:section}]",
+      "${0}"
+    ],
+    "description": "A CFX section header"
+  },
+  "Array of tables": {
+    "prefix": "cfx-array-table",
+    "body": [
+      "[[${1:items}]]",
+      "${0}"
+    ],
+    "description": "A CFX array-of-tables entry"
+  },
+  "Multiline string": {
+    "prefix": "cfx-multiline",
+    "body": [
+      "\"\"\"",
+      "${1:text}",
+      "\"\"\"${0}"
+    ],
+    "description": "A CFX multiline string"
+  }
+}

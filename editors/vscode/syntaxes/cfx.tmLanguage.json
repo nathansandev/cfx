@@ -1,0 +1,157 @@
+{
+  "scopeName": "source.cfx",
+  "name": "CFX",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#multiline-string" },
+    { "include": "#string" },
+    { "include": "#array-separator" },
+    { "include": "#array-section" },
+    { "include": "#section" },
+    { "include": "#assignment" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.cfx",
+          "match": "#.*$"
+        },
+        {
+          "name": "comment.line.double-slash.cfx",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.cfx",
+          "begin": "/\\*",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.comment.begin.cfx" }
+          },
+          "end": "\\*/",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.comment.end.cfx" }
+          }
+        }
+      ]
+    },
+    "multiline-string": {
+      "name": "string.quoted.triple.cfx",
+      "begin": "\"\"\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.cfx" }
+      },
+      "end": "(?<!\\\\)(?:\\\\\\\\)*\"\"\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.cfx" }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.cfx",
+          "match": "\\\\(?:[\\\"bfnrt]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+        }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.cfx",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.cfx" }
+      },
+      "end": "(?<!\\\\)(?:\\\\\\\\)*\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.cfx" }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.cfx",
+          "match": "\\\\(?:[\\\"bfnrt]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+        }
+      ]
+    },
+    "array-separator": {
+      "name": "keyword.control.array-separator.cfx",
+      "match": "^\\s*(---)(?=\\s|$|[#/])",
+      "captures": {
+        "1": { "name": "punctuation.separator.array-entry.cfx" }
+      }
+    },
+    "array-section": {
+      "name": "meta.section.array.cfx",
+      "match": "^\\s*(\\[\\[)(\\s*)(.+?)(\\s*)(\\]\\])(?=\\s*(?:#|//|/\\*|$))",
+      "captures": {
+        "1": { "name": "punctuation.section.begin.cfx" },
+        "3": { "name": "entity.name.section.cfx" },
+        "5": { "name": "punctuation.section.end.cfx" }
+      }
+    },
+    "section": {
+      "name": "meta.section.cfx",
+      "match": "^\\s*(\\[)(\\s*)(.+?)(\\s*)(\\])(?=\\s*(?:#|//|/\\*|$))",
+      "captures": {
+        "1": { "name": "punctuation.section.begin.cfx" },
+        "3": { "name": "entity.name.section.cfx" },
+        "5": { "name": "punctuation.section.end.cfx" }
+      }
+    },
+    "assignment": {
+      "name": "meta.assignment.cfx",
+      "match": "^([ \\t]*)((?:[A-Za-z_-][A-Za-z0-9_-]*|\"(?:\\\\.|[^\"\\\\])*\")(?:[ \\t]*\\.[ \\t]*(?:[A-Za-z_-][A-Za-z0-9_-]*|\"(?:\\\\.|[^\"\\\\])*\"))*)([ \\t]*:[ \\t]*[A-Za-z]+)?([ \\t]*=)",
+      "captures": {
+        "2": { "name": "variable.other.key.cfx" },
+        "3": { "name": "storage.type.assertion.cfx" },
+        "4": { "name": "keyword.operator.assignment.cfx" }
+      }
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.cfx",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.cfx",
+          "match": "\\bnull\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.non-finite.cfx",
+          "match": "(?<![A-Za-z0-9_])(?:NaN|nan|-?(?:Inf|inf|Infinity|infinity))(?![A-Za-z0-9_])"
+        },
+        {
+          "name": "constant.numeric.cfx",
+          "match": "(?<![A-Za-z0-9_.])(?:-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?![A-Za-z0-9_.])"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.key-value.cfx",
+          "match": "="
+        },
+        {
+          "name": "punctuation.separator.path.cfx",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.separator.array.cfx",
+          "match": ","
+        },
+        {
+          "name": "punctuation.section.inline-table.begin.cfx",
+          "match": "[{}]"
+        },
+        {
+          "name": "punctuation.section.array.begin.cfx",
+          "match": "[\\[\\]]"
+        }
+      ]
+    }
+  }
+}
