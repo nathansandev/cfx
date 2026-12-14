@@ -32,13 +32,13 @@ func (d *Document) QueryRoot() query.Value {
 
 // Adapt converts a CFX semantic document into the query value model.
 //
-// mode is the effective concrete input mode and drives CONF/INI string-only
-// conformance. Assertions are copied and kept separate from Root. Tables become
+// mode is the effective concrete input mode and enforces CONF/INI string-only
+// value rules. Assertions are copied and kept separate from Root. Tables become
 // objects; array order is preserved. Object key order is not stored; query
 // traversal sorts decoded UTF-8 keys.
 func Adapt(doc *cfx.Config, mode Mode) (*Document, error) {
 	if doc == nil {
-		return nil, newError(KindConformance, "nil CFX document")
+		return nil, newError(KindValidation, "nil CFX document")
 	}
 	if !mode.IsConcrete() {
 		return nil, newError(KindInvalidMode, "adapt requires a concrete mode")
@@ -54,7 +54,7 @@ func Adapt(doc *cfx.Config, mode Mode) (*Document, error) {
 	if len(doc.Assertions) > 0 {
 		if mode != ModeCfx {
 			return nil, &Error{
-				Kind:    KindConformance,
+				Kind:    KindValidation,
 				Message: fmt.Sprintf("%s documents cannot carry CFX type assertions", mode),
 				Index:   -1,
 			}
@@ -99,7 +99,7 @@ func adaptTable(tbl cfx.Table, mode Mode, semanticPath string, depth int) (query
 func adaptValue(v cfx.Value, mode Mode, semanticPath string, depth int) (query.Value, error) {
 	if v == nil {
 		return query.Value{}, &Error{
-			Kind:    KindConformance,
+			Kind:    KindValidation,
 			Message: "nil CFX value",
 			Path:    semanticPath,
 			Index:   -1,
@@ -119,7 +119,7 @@ func adaptValue(v cfx.Value, mode Mode, semanticPath string, depth int) (query.V
 		}
 		if math.IsNaN(val.F) || math.IsInf(val.F, 0) {
 			return query.Value{}, &Error{
-				Kind:    KindConformance,
+				Kind:    KindValidation,
 				Message: fmt.Sprintf("non-finite float at %s", displayPath(semanticPath)),
 				Path:    semanticPath,
 				Index:   -1,
@@ -154,7 +154,7 @@ func adaptValue(v cfx.Value, mode Mode, semanticPath string, depth int) (query.V
 		if mode == ModeConf || mode == ModeIni {
 			if depth >= 1 {
 				return query.Value{}, &Error{
-					Kind: KindConformance,
+					Kind: KindValidation,
 					Message: fmt.Sprintf(
 						"%s does not support nested sections at %s",
 						mode,
@@ -168,7 +168,7 @@ func adaptValue(v cfx.Value, mode Mode, semanticPath string, depth int) (query.V
 		return adaptTable(val.T, mode, semanticPath, depth+1)
 	default:
 		return query.Value{}, &Error{
-			Kind:    KindConformance,
+			Kind:    KindValidation,
 			Message: fmt.Sprintf("unsupported CFX value type %T at %s", v, displayPath(semanticPath)),
 			Path:    semanticPath,
 			Index:   -1,
@@ -178,7 +178,7 @@ func adaptValue(v cfx.Value, mode Mode, semanticPath string, depth int) (query.V
 
 func typedValueError(mode Mode, kind, semanticPath string) error {
 	return &Error{
-		Kind: KindConformance,
+		Kind: KindValidation,
 		Message: fmt.Sprintf(
 			"%s values must be strings or tables; found %s at %s",
 			mode,

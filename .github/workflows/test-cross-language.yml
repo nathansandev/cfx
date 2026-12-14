@@ -12,8 +12,15 @@ permissions:
 
 jobs:
   test:
-    name: Build and Test
-    runs-on: ubuntu-24.04
+    name: Build and Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-15
+          - windows-2022
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -29,17 +36,50 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+
+      - name: Install JavaScript dev dependencies
+        if: runner.os != 'Windows'
+        run: npm --prefix bindings/javascript ci --ignore-scripts
+
       - name: Generate German UTF-8 locale
+        if: runner.os == 'Linux'
         run: sudo localedef -i de_DE -f UTF-8 de_DE.UTF-8
 
       - name: Run cross-language tests
+        if: runner.os != 'Windows'
         run: ./tools/test-cross-language.sh --work-dir build/cross-language-tests --report build/cross-language-tests/report.json
 
       - name: Run cfxq tests
         run: go test -count=1 ./cfxq/...
 
+      - name: Build and test C and C++
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake -S c -B build/c -DBUILD_TESTING=ON
+          cmake --build build/c --config Release
+          ctest --test-dir build/c -C Release --output-on-failure
+
+          cmake -S cpp -B build/cpp -DCFX_BUILD_TESTS=ON
+          cmake --build build/cpp --config Release
+          ctest --test-dir build/cpp -C Release --output-on-failure
+
+      - name: Run Go tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: go test -count=1 ./...
+
+      - name: Run Rust tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cargo test --manifest-path rust/Cargo.toml -- --nocapture
+
       - name: Upload aggregate report
-        if: always()
+        if: always() && runner.os != 'Windows'
         uses: actions/upload-artifact@v4
         with:
           name: cross-language-report

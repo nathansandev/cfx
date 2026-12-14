@@ -16,6 +16,7 @@ add_library(cfx::c ALIAS cfx)
 set_target_properties(cfx PROPERTIES
   EXPORT_NAME c
   WINDOWS_EXPORT_ALL_SYMBOLS ON
+  POSITION_INDEPENDENT_CODE ON
 )
 target_include_directories(cfx PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../abi>
@@ -119,4 +120,9 @@ if(BUILD_TESTING)
   target_link_libraries(cfx_abi_header_test PRIVATE cfx)
   target_include_directories(cfx_abi_header_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
   add_test(NAME cfx_abi_header COMMAND cfx_abi_header_test)
+
+  add_executable(cfx_abi_exports_test ../abi/tests/abi_exports_test.c)
+  target_link_libraries(cfx_abi_exports_test PRIVATE cfx)
+  target_include_directories(cfx_abi_exports_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
+  add_test(NAME cfx_abi_exports COMMAND cfx_abi_exports_test)
 endif()

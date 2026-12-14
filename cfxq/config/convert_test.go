@@ -132,7 +132,7 @@ func TestAdaptConfRejectsTypedValues(t *testing.T) {
 	doc := &cfx.Config{Root: cfx.Table{"n": cfx.Int{I: 1}}}
 	_, err := Adapt(doc, ModeConf)
 	e, ok := AsError(err)
-	if !ok || e.Kind != KindConformance {
+	if !ok || e.Kind != KindValidation {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(e.Message, "integer") {
@@ -163,7 +163,7 @@ func TestAdaptConfRejectsAssertions(t *testing.T) {
 	}
 	_, err := Adapt(doc, ModeConf)
 	if err == nil {
-		t.Fatal("expected assertion conformance error")
+		t.Fatal("expected assertion validation error")
 	}
 }
 

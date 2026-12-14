@@ -13,6 +13,7 @@ GENERATED_PATHS=(
 	"$REPO_ROOT/cpp/include/cfx/version_generated.hpp"
 	"$REPO_ROOT/rust/src/version_generated.rs"
 	"$REPO_ROOT/go/version_generated.go"
+	"$REPO_ROOT/bindings/python/src/cfx/_version_generated.py"
 )
 cleanup() {
 	rm -f -- "$WATCH_ROOT_MARKER" "$WATCH_RUST_MARKER"

@@ -30,11 +30,14 @@ go build -tags cfx_version_generated ./go/...
 ```
 
 Generated artifacts are `abi/cfx_version_generated.h`,
-`cpp/include/cfx/version_generated.hpp`, `rust/src/version_generated.rs`, and
-`go/version_generated.go`. They are ignored and can be removed without affecting
-clean source builds. Each committed fallback reports `v0.0.0-dev`. Rust package
-metadata uses a temporary staged manifest populated by the resolver, leaving the
-tracked `rust/Cargo.toml` unchanged. See
+`cpp/include/cfx/version_generated.hpp`, `rust/src/version_generated.rs`,
+`go/version_generated.go`, and `bindings/python/src/cfx/_version_generated.py`.
+They are ignored and can be removed without affecting clean source builds. Each
+committed fallback reports `v0.0.0-dev`. The Python binding imports its
+generated module when present and otherwise falls back to `v0.0.0-dev`, matching
+the convention used by the other languages. Rust package metadata uses a
+temporary staged manifest populated by the resolver, leaving the tracked
+`rust/Cargo.toml` unchanged. See
 [`tools/test-versioning.sh`](../../tools/test-versioning.sh) for the
 deterministic version-contract checks.
 

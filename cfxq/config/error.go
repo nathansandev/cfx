@@ -17,7 +17,7 @@ const (
 	KindUnsupportedExtension ErrorKind = "unsupported-extension"
 	KindStdinAuto            ErrorKind = "stdin-auto"
 	KindParse                ErrorKind = "parse"
-	KindConformance          ErrorKind = "conformance"
+	KindValidation           ErrorKind = "validation"
 	KindConversion           ErrorKind = "conversion"
 	KindRepresentability     ErrorKind = "representability"
 	KindIO                   ErrorKind = "io"

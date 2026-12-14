@@ -1,0 +1,35 @@
+import api from "./index.cjs";
+
+export const {
+  Mode,
+  ValueKind,
+  Value,
+  Instance,
+  Config,
+  SyntaxDocument,
+  parseBytes,
+  parseSyntaxBytes,
+  parseFile,
+  parseSyntaxFile,
+  valueEqual,
+  documentEqual,
+  Status,
+  ErrorCategory,
+  CfxError,
+  CfxAddonLoadError,
+  CfxArgumentError,
+  CfxOutOfMemoryError,
+  CfxInvalidModeError,
+  CfxParseError,
+  CfxAbiMisuseError,
+  CfxUnsupportedAbiVersionError,
+  CfxUnsupportedRepresentationError,
+  CfxResourceLimitError,
+  CfxIoError,
+  CfxBufferTooSmallError,
+  CfxStaleRevisionError,
+  CfxIteratorInvalidatedError,
+  CfxClosedHandleError,
+} = api;
+
+export default api;

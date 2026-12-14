@@ -7,12 +7,13 @@ REPO_ROOT=$(CDPATH= cd "$SCRIPT_DIR/.." && pwd)
 VERSION=$(sh "$SCRIPT_DIR/cfx-version.sh" --full)
 
 if [ "$#" -eq 0 ]; then
-  set -- c cpp rust go
+  set -- c cpp rust go python
 fi
 
 write_if_different() {
   path=$1
   content=$2
+  mkdir -p "$(dirname "$path")"
   temporary="$path.tmp.$$"
   trap 'rm -f "$temporary"' EXIT HUP INT TERM
   printf '%s\n' "$content" >"$temporary"
@@ -45,6 +46,9 @@ for language in "$@"; do
 package cfx
 
 func Version() string { return \"$VERSION\" }"
+      ;;
+    python)
+      write_if_different "$REPO_ROOT/bindings/python/src/cfx/_version_generated.py" "VERSION = \"$VERSION\""
       ;;
     *)
       printf 'generate-version: unknown language: %s\n' "$language" >&2

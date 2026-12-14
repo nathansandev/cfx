@@ -50,8 +50,8 @@ type Position struct {
 // accept a structured category and byte offset. The legacy PositionError and
 // PositionErrorf are deprecated and cannot carry a category or offset.
 type Error struct {
-	// Category is stable and suitable for conformance comparisons. Message is
-	// intentionally human-readable and is not a compatibility key.
+	// Category is stable and suitable for cross-implementation comparisons.
+	// Message is intentionally human-readable and is not a compatibility key.
 	Category ErrorCategory
 
 	Filename string

@@ -14,6 +14,15 @@ compile_commands.json
 /go/version_generated.go
 /rust/src/version_generated.rs
 /rust/cfx-release-version.txt
+/bindings/python/src/cfx/_version_generated.py
+
+# Binding build output
+__pycache__/
+*.py[cod]
+/bindings/javascript/node_modules/
+/editors/vscode/node_modules/
+/editors/vscode/out/
+/editors/vscode/*.vsix
 
 # Editor settings
 .vscode/

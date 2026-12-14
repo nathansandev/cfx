@@ -11,8 +11,9 @@ usage() {
 Usage: tools/test-cross-language.sh [options]
 
 Options:
-  --target <name>   Run only the named target (go, c, cpp, rust). Repeatable.
-                     Without --target, all four targets are required.
+  --target <name>   Run only the named target (go, c, cpp, rust, python, javascript).
+                     Repeatable.
+                     Without --target, all six targets are required.
                      Every selected target runs the same complete shared case list.
   --report <path>   Write the aggregate JSON report to this path
                      (default: build/cross-language-tests/report.json).
@@ -71,7 +72,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-	TARGETS=(go c cpp rust)
+	TARGETS=(go c cpp rust python javascript)
 	PARTIAL=0
 else
 	PARTIAL=1
@@ -79,9 +80,9 @@ fi
 
 for target in "${TARGETS[@]}"; do
 	case "$target" in
-	go | c | cpp | rust) ;;
+	go | c | cpp | rust | python | javascript) ;;
 	*)
-		echo "tools/test-cross-language.sh: invalid target '$target' (expected go, c, cpp, or rust)" >&2
+		echo "tools/test-cross-language.sh: invalid target '$target' (expected go, c, cpp, rust, python, or javascript)" >&2
 		exit 2
 		;;
 	esac
@@ -111,7 +112,7 @@ VERSIONING_STATUS=not_run
 FIXTURE_ROOT=$REPO_ROOT/tests/fixtures/spec
 LANGUAGES=(conf ini cfx)
 CATEGORIES=(valid invalid canonical lossless limits)
-IMPLEMENTATIONS=(go c cpp rust)
+IMPLEMENTATIONS=(go c cpp rust python javascript)
 
 have_cmd() {
 	command -v "$1" >/dev/null 2>&1
@@ -321,7 +322,7 @@ run_c() {
 		cmake -S "$REPO_ROOT/c" -B "$build_dir" -DCFX_ENABLE_SANITIZERS=ON
 		echo "=== cmake build ==="
 		cmake --build "$build_dir"
-		echo "=== ctest (excluding conformance; run separately for case IDs) ==="
+		echo "=== ctest (excluding spec tests; run separately for case IDs) ==="
 		ctest --test-dir "$build_dir" --output-on-failure -E cfx_spec_tests
 	} >"$log" 2>&1 || rc=$?
 
@@ -342,7 +343,7 @@ run_c() {
 		fi
 	else
 		: >"$CASE_DIR/c.tsv"
-		echo "tools/test-cross-language.sh: c conformance binary missing: $spec_bin" >&2
+		echo "tools/test-cross-language.sh: C spec test binary missing: $spec_bin" >&2
 		rc=1
 	fi
 
@@ -379,7 +380,7 @@ run_cpp() {
 		cmake -S "$REPO_ROOT/cpp" -B "$build_dir" -DCFX_ENABLE_SANITIZERS=ON
 		echo "=== cmake build ==="
 		cmake --build "$build_dir"
-		echo "=== ctest (excluding conformance; run separately for case IDs) ==="
+		echo "=== ctest (excluding spec tests; run separately for case IDs) ==="
 		ctest --test-dir "$build_dir" --output-on-failure -E cfx_cpp_spec_tests
 	} >"$log" 2>&1 || rc=$?
 
@@ -400,7 +401,7 @@ run_cpp() {
 		fi
 	else
 		: >"$CASE_DIR/cpp.tsv"
-		echo "tools/test-cross-language.sh: cpp conformance binary missing: $spec_bin" >&2
+		echo "tools/test-cross-language.sh: C++ spec test binary missing: $spec_bin" >&2
 		rc=1
 	fi
 
@@ -448,6 +449,172 @@ run_rust() {
 	return 0
 }
 
+run_python() {
+	local log=$LOG_DIR/python.log
+	: >"$WORK_DIR/meta.python.commands"
+	if ! have_cmd python3; then
+		impl_meta python unavailable missing "python3 not found on PATH" 127
+		echo "tools/test-cross-language.sh: python3 unavailable" >&2
+		return 1
+	fi
+	if ! have_cmd cmake; then
+		impl_meta python unavailable missing "cmake not found on PATH" 127
+		echo "tools/test-cross-language.sh: cmake unavailable for Python" >&2
+		return 1
+	fi
+	local build=$WORK_ROOT/python-libcfx
+	append_command python "cmake -S c -B $build -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF"
+	if ! cmake -S "$REPO_ROOT/c" -B "$build" -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF >"$log" 2>&1; then
+		impl_meta python failed available "C shared library configure failed" 1
+		echo "tools/test-cross-language.sh: Python library configure failed (see $log)" >&2
+		return 1
+	fi
+	if ! cmake --build "$build" >>"$log" 2>&1; then
+		impl_meta python failed available "C shared library build failed" 1
+		echo "tools/test-cross-language.sh: Python library build failed (see $log)" >&2
+		return 1
+	fi
+	local lib
+	lib=$(find "$build" -maxdepth 2 -type f \( -name 'libcfx.so' -o -name 'libcfx.dylib' -o -name 'cfx.dll' \) | head -n 1)
+	if [[ -z "$lib" ]]; then
+		impl_meta python failed available "shared libcfx was not produced" 1
+		echo "tools/test-cross-language.sh: shared libcfx was not produced (see $log)" >&2
+		return 1
+	fi
+	sh "$REPO_ROOT/tools/generate-version.sh" python
+	append_command python "python3 -m unittest discover -s bindings/python/tests -p 'test_*.py'"
+	if ! (
+		cd "$REPO_ROOT"
+		CFX_LIB_PATH="$lib" PYTHONPATH="$REPO_ROOT/bindings/python/src" \
+			python3 -m unittest discover -s bindings/python/tests -p 'test_*.py'
+	) >>"$log" 2>&1; then
+		impl_meta python failed available "Python unittest failed" 1
+		echo "tools/test-cross-language.sh: Python tests failed (see $log)" >&2
+		return 1
+	fi
+	append_command python "python3 bindings/python/tests/test_spec.py"
+	if ! (
+		cd "$REPO_ROOT"
+		CFX_LIB_PATH="$lib" PYTHONPATH="$REPO_ROOT/bindings/python/src" \
+			python3 bindings/python/tests/test_spec.py
+	) >>"$log" 2>&1; then
+		parse_cfx_case_lines python "$log"
+		impl_meta python failed available "Python spec runner failed" 1
+		echo "tools/test-cross-language.sh: Python spec tests failed (see $log)" >&2
+		return 1
+	fi
+	parse_cfx_case_lines python "$log"
+	local output
+	output=$(cd "$REPO_ROOT" && CFX_LIB_PATH="$lib" PYTHONPATH="$REPO_ROOT/bindings/python/src" python3 bindings/python/examples/basic.py 2>>"$log")
+	if [[ "$output" != "8080" ]]; then
+		impl_meta python failed available "Python quickstart did not print 8080" 1
+		echo "tools/test-cross-language.sh: Python quickstart failed (see $log)" >&2
+		return 1
+	fi
+	impl_meta python passed available "" 0
+	return 0
+}
+run_javascript() {
+	local log=$LOG_DIR/javascript.log
+	: >"$WORK_DIR/meta.javascript.commands"
+	if ! have_cmd node; then
+		impl_meta javascript unavailable missing "node not found on PATH" 127
+		echo "tools/test-cross-language.sh: node unavailable" >&2
+		return 1
+	fi
+	if ! have_cmd cmake; then
+		impl_meta javascript unavailable missing "cmake not found on PATH" 127
+		echo "tools/test-cross-language.sh: cmake unavailable for JavaScript" >&2
+		return 1
+	fi
+	local build=$WORK_ROOT/js-native
+	append_command javascript "node bindings/javascript/scripts/build-native.mjs --build-dir $build"
+	if ! (
+		cd "$REPO_ROOT"
+		node bindings/javascript/scripts/build-native.mjs --build-dir "$build"
+	) >>"$log" 2>&1; then
+		impl_meta javascript failed available "Node-API addon build failed" 1
+		echo "tools/test-cross-language.sh: JavaScript addon build failed (see $log)" >&2
+		return 1
+	fi
+	local addon
+	addon=$(find "$build" -maxdepth 2 -type f -name 'cfx_napi.node' | head -n 1)
+	if [[ -z "$addon" ]]; then
+		impl_meta javascript failed available "cfx_napi.node was not produced" 1
+		echo "tools/test-cross-language.sh: cfx_napi.node missing (see $log)" >&2
+		return 1
+	fi
+	append_command javascript "node --test tests/api.test.mjs tests/cjs.test.cjs"
+	if ! (
+		cd "$REPO_ROOT/bindings/javascript"
+		CFX_NODE_ADDON_PATH="$addon" node --test tests/api.test.mjs tests/cjs.test.cjs
+	) >>"$log" 2>&1; then
+		impl_meta javascript failed available "Node runtime tests failed" 1
+		echo "tools/test-cross-language.sh: JavaScript tests failed (see $log)" >&2
+		return 1
+	fi
+	append_command javascript "node tests/spec.test.mjs"
+	if ! (
+		cd "$REPO_ROOT/bindings/javascript"
+		CFX_NODE_ADDON_PATH="$addon" node tests/spec.test.mjs
+	) >>"$log" 2>&1; then
+		parse_cfx_case_lines javascript "$log"
+		impl_meta javascript failed available "JavaScript spec runner failed" 1
+		echo "tools/test-cross-language.sh: JavaScript spec tests failed (see $log)" >&2
+		return 1
+	fi
+	parse_cfx_case_lines javascript "$log"
+	local output
+	output=$(cd "$REPO_ROOT/bindings/javascript" && CFX_NODE_ADDON_PATH="$addon" node examples/basic.mjs 2>>"$log")
+	if [[ "$output" != "8080" ]]; then
+		impl_meta javascript failed available "ESM quickstart did not print 8080" 1
+		echo "tools/test-cross-language.sh: ESM quickstart failed (see $log)" >&2
+		return 1
+	fi
+	output=$(cd "$REPO_ROOT/bindings/javascript" && CFX_NODE_ADDON_PATH="$addon" node examples/basic.cjs 2>>"$log")
+	if [[ "$output" != "8080" ]]; then
+		impl_meta javascript failed available "CommonJS quickstart did not print 8080" 1
+		echo "tools/test-cross-language.sh: CommonJS quickstart failed (see $log)" >&2
+		return 1
+	fi
+	local major minor
+	major=$(node -p 'process.versions.node.split(".")[0]')
+	minor=$(node -p 'process.versions.node.split(".")[1]')
+	if (( major > 22 || (major == 22 && minor >= 18) )); then
+		output=$(cd "$REPO_ROOT/bindings/javascript" && CFX_NODE_ADDON_PATH="$addon" node examples/basic.ts 2>>"$log")
+		if [[ "$output" != "8080" ]]; then
+			impl_meta javascript failed available "TypeScript quickstart did not print 8080" 1
+			echo "tools/test-cross-language.sh: TypeScript quickstart failed (see $log)" >&2
+			return 1
+		fi
+	elif (( major == 22 && minor >= 6 )); then
+		output=$(cd "$REPO_ROOT/bindings/javascript" && CFX_NODE_ADDON_PATH="$addon" node --experimental-strip-types examples/basic.ts 2>>"$log")
+		if [[ "$output" != "8080" ]]; then
+			impl_meta javascript failed available "TypeScript quickstart did not print 8080" 1
+			echo "tools/test-cross-language.sh: TypeScript quickstart failed (see $log)" >&2
+			return 1
+		fi
+	fi
+	local tsc=""
+	if [[ -x "$REPO_ROOT/bindings/javascript/node_modules/.bin/tsc" ]]; then
+		tsc=$REPO_ROOT/bindings/javascript/node_modules/.bin/tsc
+	elif have_cmd tsc; then
+		tsc=$(command -v tsc)
+	fi
+	if [[ -z "$tsc" ]]; then
+		impl_meta javascript failed missing "tsc not found; run npm ci --ignore-scripts" 127
+		echo "tools/test-cross-language.sh: tsc unavailable (run npm --prefix bindings/javascript ci --ignore-scripts)" >&2
+		return 1
+	fi
+	append_command javascript "$tsc --noEmit -p bindings/javascript/tsconfig.json"
+	if ! "$tsc" --noEmit -p "$REPO_ROOT/bindings/javascript/tsconfig.json" >>"$log" 2>&1; then
+		impl_meta javascript failed available "TypeScript type contract failed" 1
+		echo "tools/test-cross-language.sh: TypeScript typecheck failed (see $log)" >&2
+		return 1
+	fi
+	impl_meta javascript passed available "" 0
+	return 0
+}
 echo "tools/test-cross-language.sh: discovering shared fixture cases"
 CASE_LIST=$WORK_DIR/case-ids.txt
 if ! discover_cases >"$CASE_LIST"; then
@@ -466,6 +633,8 @@ for target in "${TARGETS[@]}"; do
 	c) run_c || OVERALL_RC=1 ;;
 	cpp) run_cpp || OVERALL_RC=1 ;;
 	rust) run_rust || OVERALL_RC=1 ;;
+	python) run_python || OVERALL_RC=1 ;;
+	javascript) run_javascript || OVERALL_RC=1 ;;
 	esac
 done
 
@@ -500,7 +669,7 @@ from pathlib import Path
 repo_root, work_dir, report_path, case_list_path, partial_flag, targets_joined, versioning_status, cfx_version = sys.argv[1:9]
 work = Path(work_dir)
 case_dir = work / "cases"
-implementations = ["go", "c", "cpp", "rust"]
+implementations = ["go", "c", "cpp", "rust", "python", "javascript"]
 targets = targets_joined.split()
 partial = partial_flag == "1"
 
