@@ -60,12 +60,15 @@ jobs:
           - os: ubuntu-24.04
             arch: X64
             asset: cfx-linux-x86_64.tar.gz
+            vscode_target: linux-x64
           - os: macos-15
             arch: ARM64
             asset: cfx-macos-arm64.tar.gz
+            vscode_target: darwin-arm64
           - os: windows-2022
             arch: X64
             asset: cfx-windows-x86_64.zip
+            vscode_target: win32-x64
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -86,34 +89,34 @@ jobs:
         run: |
           [[ "$RUNNER_ARCH" == "$EXPECTED_ARCH" ]] || exit 1
           cmake -S c -B build/c \
-            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/package" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/build/staging/sdk" \
             -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build build/c --config Release
           cmake --install build/c --config Release
 
           cmake -S cpp -B build/cpp \
-            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/package" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/build/staging/sdk" \
             -DCFX_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build build/cpp --config Release
           cmake --install build/cpp --config Release
 
           sh tools/generate-version.sh go
-          mkdir -p package/bin package/share/cfx
+          mkdir -p build/staging/sdk/bin build/staging/sdk/share/cfx build/packages/sdk
           if [[ "$RUNNER_OS" == Windows ]]; then exe_suffix=.exe; else exe_suffix=; fi
-          CGO_ENABLED=0 go build -tags cfx_version_generated -o "package/bin/cfxq$exe_suffix" ./cfxq
-          cp LICENSE package/share/cfx/LICENSE
+          CGO_ENABLED=0 go build -tags cfx_version_generated -o "build/staging/sdk/bin/cfxq$exe_suffix" ./cfxq
+          cp LICENSE build/staging/sdk/share/cfx/LICENSE
 
           if [[ "$RUNNER_OS" == Windows ]]; then
-            (cd package && cmake -E tar cfv "$GITHUB_WORKSPACE/$ARCHIVE" --format=zip .)
+            (cd build/staging/sdk && cmake -E tar cfv "$GITHUB_WORKSPACE/build/packages/sdk/$ARCHIVE" --format=zip .)
           else
-            tar -czf "$GITHUB_WORKSPACE/$ARCHIVE" -C package .
+            tar -czf "$GITHUB_WORKSPACE/build/packages/sdk/$ARCHIVE" -C build/staging/sdk .
           fi
 
       - name: Upload release archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.asset }}
-          path: ${{ github.workspace }}/${{ matrix.asset }}
+          path: build/packages/sdk/${{ matrix.asset }}
           if-no-files-found: error
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -122,6 +125,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+      - name: Install VS Code packaging dependencies
+        run: npm --prefix editors/vscode ci --ignore-scripts
+      - name: Build and package the native VS Code target
+        shell: bash
+        env:
+          CFX_VERSION_DISTANCE: "0"
+          VSCODE_TARGET: ${{ matrix.vscode_target }}
+        run: npm --prefix editors/vscode run package -- --target "$VSCODE_TARGET"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: vsix-${{ matrix.vscode_target }}
+          path: build/packages/vscode/
+          if-no-files-found: error
       - name: Get matching Windows headers and import library
         if: runner.os == 'Windows'
         shell: pwsh
@@ -135,20 +151,20 @@ jobs:
       - name: Build Python wheel and native Node module
         shell: bash
         run: |
-          python -m pip wheel --no-deps ./bindings/python -w build/wheels
+          python -m pip wheel --no-deps ./bindings/python -w build/python/wheels
           node bindings/javascript/scripts/build-native.mjs --build-dir build/node
           platform=$(node -p "process.platform + '-' + process.arch")
-          mkdir -p "build/modules/$platform"
-          cp "$(find build/node -name cfx_napi.node -print -quit)" "build/modules/$platform/"
+          mkdir -p "build/node/modules/$platform"
+          cp "$(find build/node -name cfx_napi.node -print -quit)" "build/node/modules/$platform/"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-${{ matrix.os }}
-          path: build/modules/
+          path: build/node/modules/
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cfx-wheel-${{ matrix.os }}
-          path: build/wheels/*.whl
+          path: build/python/wheels/*.whl
           if-no-files-found: error
 
   package:
@@ -161,28 +177,37 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.21.x"
+          cache: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: native-*
           path: bindings/javascript/prebuilds
           merge-multiple: true
-      - run: npm --prefix editors/vscode ci --ignore-scripts
       - run: node tools/package-release.mjs
         env:
           CFX_VERSION_TAG: ${{ needs.version.outputs.tag }}
+          CFX_VERSION_DISTANCE: "0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: vsix-*
+          path: build/packages/vscode
+          merge-multiple: true
       - name: Record npm package checksum
-        working-directory: build/distributions
+        working-directory: build/packages/npm
         run: |
           echo '### npm package SHA-256' >> "$GITHUB_STEP_SUMMARY"
           sha256sum *.tgz >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cfx-packages
-          path: build/distributions/
+          path: build/packages/
           if-no-files-found: error
 
   verify:
-    needs: package
+    needs: [version, package]
     strategy:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
@@ -205,17 +230,43 @@ jobs:
         with:
           name: cfx-wheel-${{ matrix.os }}
           path: dist
+      - name: Verify platform VSIX and run its bundled cfxq
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: python tools/verify-vsix.py dist "${RELEASE_TAG#v}" build/verify-vsix
+      - name: Exercise the packaged extension in VS Code
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 https://update.code.visualstudio.com/latest/linux-x64/stable -o build/code.tar.gz
+          tar -xzf build/code.tar.gz -C build
+          export CFX_VSCODE_RESULT="$RUNNER_TEMP/cfx-extension-result"
+          xvfb-run -a build/VSCode-linux-x64/code --disable-gpu --disable-extensions --disable-telemetry \
+            --user-data-dir="$RUNNER_TEMP/cfx-profile" --extensions-dir="$RUNNER_TEMP/cfx-extensions" \
+            --extensionDevelopmentPath="$PWD/build/verify-vsix/extension" \
+            --extensionTestsPath="$PWD/tools/verify-vscode.cjs"
+          grep -qx passed "$CFX_VSCODE_RESULT"
+      - name: Install locked TypeScript compiler
+        run: npm --prefix bindings/javascript ci --ignore-scripts
       - name: Run examples using installed packages outside the checkout
         shell: bash
         run: |
           python -m pip install --no-deps dist/*.whl
           cp bindings/python/examples/basic.py bindings/javascript/examples/basic.{mjs,cjs} dist/
+          cp bindings/javascript/examples/basic.ts dist/basic.mts
+          cp bindings/javascript/examples/basic.ts dist/basic.cts
+          compiler="$PWD/bindings/javascript/node_modules/typescript/bin/tsc"
           mv dist "$RUNNER_TEMP/installed"
           cd "$RUNNER_TEMP/installed"
-          npm install --ignore-scripts --no-audit --no-fund ./*.tgz
+          npm install --ignore-scripts --no-audit --no-fund ./npm/*.tgz
           python basic.py
           node basic.mjs
           node basic.cjs
+          for example in basic.mts basic.cts; do
+            node "$compiler" --strict --noEmit --module NodeNext --target ES2022 "$example"
+          done
 
   approve:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -243,7 +294,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum *.tar.gz *.zip *.whl *.tgz *.vsix > SHA256SUMS
+          mkdir -p release-assets
+          find . -path ./release-assets -prune -o -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.whl' -o -name '*.tgz' -o -name '*.vsix' \) \
+            -exec cp '{}' release-assets/ \;
+          cd release-assets
+          sha256sum * > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" --notes "SDK archives include cfxq, C and C++ libraries, headers and CMake files. Wheels include the C runtime. Verify downloads with SHA256SUMS."
 
@@ -269,7 +324,10 @@ jobs:
       - working-directory: editors/vscode
         run: |
           npm ci --ignore-scripts
-          ./node_modules/.bin/vsce publish --oidc --packagePath ../../dist/*.vsix
+          for target in linux-x64 darwin-arm64 win32-x64; do
+            package="../../dist/vscode/$target/cfx-${GITHUB_REF_NAME#v}-$target.vsix"
+            ./node_modules/.bin/vsce publish --oidc --skip-duplicate --packagePath "$package"
+          done
 
   npm:
     needs: publish
@@ -286,10 +344,10 @@ jobs:
         with:
           name: cfx-packages
           path: dist
-      - name: Publish tagged tarball with npm Trusted Publishing
+      - name: Publish verified tarball to npm with provenance
         run: |
           version="${GITHUB_REF_NAME#v}"
-          package="dist/nathansan-cfx-$version.tgz"
+          package="dist/npm/nathansan-cfx-$version.tgz"
           tar -xOf "$package" package/package.json | node -e '
             const manifest = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             if (manifest.name !== "@nathansan/cfx" || manifest.version !== process.argv[1]) {

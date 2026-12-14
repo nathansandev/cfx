@@ -26,7 +26,8 @@ const (
 // Error is a mode, adaptation, or conversion failure.
 type Error struct {
 	Kind     ErrorKind
-	Category cfx.ErrorCategory // set when Cause is a CFX structured error
+	Category cfx.ErrorCategory
+	Position *cfx.Position
 	Message  string
 	Path     string // filesystem path or semantic path
 	Target   string // target mode or output format name
@@ -50,6 +51,9 @@ func (e *Error) Error() string {
 	}
 	if e.Path != "" && e.Kind != KindUnsupportedExtension {
 		fmt.Fprintf(&b, "%s: ", e.Path)
+	}
+	if e.Position != nil {
+		fmt.Fprintf(&b, "%d:%d: ", e.Position.Line, e.Position.Column)
 	}
 	b.WriteString(e.Message)
 	if e.Cause != nil {
@@ -78,6 +82,7 @@ func wrapCFX(kind ErrorKind, fallback string, err error) error {
 	var ce *cfx.Error
 	if errors.As(err, &ce) {
 		out.Category = ce.Category
+		out.Position = ce.Position
 		if ce.Filename != "" {
 			out.Path = ce.Filename
 		}

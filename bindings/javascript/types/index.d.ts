@@ -1,4 +1,4 @@
-/** Strict TypeScript declarations for the ESM entry point. */
+/// <reference lib="esnext.disposable" />
 
 export type Mode = "AUTO" | "CONF" | "INI" | "CFX";
 export declare const Mode: {

@@ -1,5 +1,17 @@
 # Using CFX from Rust
 
+## Install with Cargo
+
+From your application directory, add the crate from [GitHub](https://github.com/nathansandev/cfx/tree/main/rust).
+
+```sh
+cargo add cfx --git https://github.com/nathansandev/cfx.git --tag v0.2.0
+```
+
+Cargo finds the crate under `rust/`. The build script uses `sh` to resolve the
+version. Save the [parsing example](#parse-configuration-from-memory) as
+`src/main.rs` and run `cargo run`.
+
 ## Run the example
 
 From the repository root, run the [bundled example](../rust/examples/) with
@@ -13,16 +25,12 @@ The example prints `8080`.
 
 ## Project integration
 
-Add this entry to the `[dependencies]` section of the application’s `Cargo.toml`.
+The equivalent dependency in `Cargo.toml` is
 
 ```toml
 [dependencies]
-cfx = { git = "https://github.com/nathansandev/cfx.git" }
+cfx = { git = "https://github.com/nathansandev/cfx.git", tag = "v0.2.0" }
 ```
-
-Cargo fetches the repository and finds the `cfx` crate under `rust/`. To pin a
-release, add `tag` with the release tag. To pin a commit, add `rev` with its
-hash.
 
 For a local checkout, set the dependency to
 `cfx = { path = "/path/to/cfx/rust" }`. The path must refer to the directory

@@ -1,60 +1,60 @@
 # CFX releases
 
-Use a [GitHub release](https://github.com/nathansandev/cfx/releases) containing
-the requested binding. Replace TAG with the full tag, including the leading v.
+## Install a release
 
-- Rust: `cargo add cfx --git https://github.com/nathansandev/cfx.git --tag TAG`.
-  Cargo finds the crate under rust/. Keep Cargo.lock for reproducible builds.
-- Python: download the matching wheel and run `python -m pip install ./FILE.whl`.
-  For a source build, use
-  `python -m pip install "cfx @ git+https://github.com/nathansandev/cfx.git@TAG#subdirectory=bindings/python"`.
-  This requires Git, sh, CMake and a C17 compiler. Use a fresh virtual environment
-  to avoid conflicts with unrelated distributions named cfx.
-- Node: `npm install @nathansan/cfx` after the first npm publication.
-- VS Code: `code --install-extension nathansan.cfx` after Marketplace publication.
+[GitHub Releases](https://github.com/nathansandev/cfx/releases) provides SDK
+archives, Python wheels, the npm tarball, VSIX packages and `SHA256SUMS`.
+Choose the release and architecture that match your environment.
 
-Native packages target Ubuntu 24.04 x64, macOS 15 ARM64 and Windows x64.
-Linux wheels are platform-specific builds, with no manylinux compatibility claim.
+| Platform | SDK with `cfxq` | VSIX suffix |
+| --- | --- | --- |
+| Linux x64 (glibc) | `cfx-linux-x86_64.tar.gz` | `linux-x64.vsix` |
+| macOS on Apple silicon | `cfx-macos-arm64.tar.gz` | `darwin-arm64.vsix` |
+| Windows x64 | `cfx-windows-x86_64.zip` | `win32-x64.vsix` |
+
+For C and C++, use the [SDK installer](../README.md#install). For
+[Go](using-in-go.md), [Rust](using-in-rust.md) and [Python](using-in-python.md),
+the guides show how to pin a GitHub release with Go modules, Cargo or pip.
+Python wheels bundle the C runtime. Linux wheels are built on Ubuntu 24.04
+and carry a platform tag without a manylinux compatibility guarantee.
+
+For JavaScript and TypeScript, install [@nathansan/cfx on npm](https://www.npmjs.com/package/@nathansan/cfx)
+with `npm install @nathansan/cfx`. For VS Code, install
+[CFX on the Marketplace](https://marketplace.visualstudio.com/items?itemName=nathansan.cfx)
+with `code --install-extension nathansan.cfx`. To install offline, download
+the VSIX with the matching suffix and run `code --install-extension ./FILE.vsix`
+using its actual filename.
 
 ## Preview and publish
 
 In Actions → Release → Run workflow, choose main and enter a numeric version
 such as 0.2.0. Manual runs build and verify packages without publishing.
-Download and extract cfx-packages. Install the VSIX in a temporary VS Code
-profile and try syntax highlighting and snippets on a .cfx file.
+The `cfx-packages` artifact contains `npm/*.tgz` and `vscode/<target>/*.vsix`.
+Each VSIX and its bundled `cfxq` are built on the matching native GitHub runner
+and then exercised on Linux, macOS, and Windows. Verification also runs the
+installed Python and Node.js examples and checks both TypeScript entry points.
+Linux runs the unpacked extension in VS Code.
 
 For production, push a new stable vMAJOR.MINOR.PATCH tag on main. Review
 the artifacts from the tag run before approving release-approval. The workflow
 publishes GitHub assets first, then the Marketplace and npm jobs run separately.
 If one registry fails, rerun only failed jobs on that run.
 
-## Register npm once before the first production tag
+## Publish to npm after GitHub approval
 
-Run the manual preview on main with an unused version such as 0.2.0.
-Wait for all verification jobs to succeed. Extract the cfx-packages artifact
-and compare the tarball digest with the package job summary. From that folder:
+In the Trusted Publishing settings for `@nathansan/cfx`, select GitHub Actions.
+Use owner `nathansandev`, repository `cfx`, workflow filename `release.yml`
+and environment `npm`. Enable `npm publish` and leave `npm dist-tag` disabled.
 
-```sh
-shasum -a 256 nathansan-cfx-0.2.0.tgz
-npm login
-npm whoami
-```
+Once you approve the release in GitHub and the GitHub release succeeds,
+the npm job checks that the tarball contains `@nathansan/cfx` and that its
+version matches the Git tag. It uses OIDC to publish the verified tarball
+publicly with provenance. No separate approval on npm is required.
 
-Confirm the account is nathansan, then publish the assembled tarball:
+## Publish to the VS Code Marketplace
 
-```sh
-npm publish ./nathansan-cfx-0.2.0.tgz --access public --ignore-scripts
-npm logout
-```
-
-The source manifest stays private to prevent accidental source-only publication.
-The tarball includes native modules for all three release platforms.
-
-When ready for the next release, configure GitHub Actions in the npm package's
-Trusted Publishing settings. Use owner nathansandev, repository cfx, workflow
-release.yml and environment npm. Enable direct npm publish. Complete the first
-CI publication within two days of creating the connection.
-
-Use a higher version for the first production tag (for example v0.2.1).
-Every production tag attempts npm publication. Never reuse the manual version.
-The other GitHub environments are release-approval and vscode-marketplace.
+Configure Trusted Publishing for publisher `nathansan` with owner
+`nathansandev`, repository `cfx`, workflow `release.yml` and GitHub
+environment `vscode-marketplace`. The job publishes each platform package
+under `nathansan.cfx`. A retry skips versions already published for a target.
+If a published binary needs correction, use a new release version.

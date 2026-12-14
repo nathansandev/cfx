@@ -96,6 +96,10 @@ sections. Use `tostring` to convert a typed scalar to a string when needed.
 | `1` | Input, query, evaluation, conversion, or output failure, or an unmet `--exit-status` condition |
 | `2` | Command-line usage error |
 
+When the parser provides a source location, `cfxq` reports it as
+`cfxq: line:column: message` for standard input. Lines and Unicode scalar
+columns start at one.
+
 Diagnostics go to standard error. `cfxq` evaluates the query and encodes every
 result before writing to standard output.
 

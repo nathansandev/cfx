@@ -1,10 +1,10 @@
 {
   "name": "cfx",
   "displayName": "CFX",
-  "description": "Language support for CFX configuration files",
-  "version": "0.1.0",
+  "description": "Syntax highlighting, contextual completions, formatting, and validation for CFX (Config Format eXtended) files.",
+  "version": "0.2.0",
   "publisher": "nathansan",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/nathansandev/cfx.git",
@@ -13,6 +13,10 @@
   "engines": {
     "vscode": "^1.85.0"
   },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:cfx"
+  ],
   "categories": [
     "Programming Languages"
   ],
@@ -22,19 +26,45 @@
     "syntax"
   ],
   "contributes": {
+    "commands": [
+      {
+        "command": "cfx.validate",
+        "title": "CFX: Validate Document"
+      },
+      {
+        "command": "cfx.format",
+        "title": "CFX: Format Document"
+      }
+    ],
     "languages": [
       {
         "id": "cfx",
         "aliases": [
           "CFX",
-          "cfx"
+          "cfx",
+          "Config Format eXtended"
         ],
         "extensions": [
           ".cfx"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/cfx-light.svg",
+          "dark": "./icons/cfx-dark.svg"
+        }
       }
     ],
+    "configuration": {
+      "title": "CFX",
+      "properties": {
+        "cfx.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Path to cfxq. Leave blank to use the bundled executable when available or search PATH."
+        }
+      }
+    },
     "grammars": [
       {
         "language": "cfx",
@@ -53,6 +83,7 @@
     "@vscode/vsce": "4.1.1"
   },
   "scripts": {
-    "package": "vsce package --no-dependencies"
-  }
+    "package": "node package.mjs"
+  },
+  "icon": "icons/cfx.png"
 }

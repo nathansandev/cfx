@@ -2,3 +2,5 @@ node_modules/**
 *.vsix
 package-lock.json
 .vscode/**
+DEVELOPMENT.md
+package.mjs

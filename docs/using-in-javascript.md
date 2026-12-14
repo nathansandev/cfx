@@ -1,13 +1,44 @@
 # Using CFX from JavaScript and TypeScript
 
-The JavaScript package exposes one Node.js 20+ binding for both JavaScript (ESM
-and CommonJS) and strict TypeScript. It calls the experimental C ABI (version
-0.2) through a pure-C Node-API v8 addon and does not reimplement CONF, INI, or
-CFX grammar. TypeScript declarations are bundled; no transpilation step is
-required at runtime.
+## Install with npm
 
-> The C ABI is experimental across `v0.x.x`. Pin the binding and `libcfx` to the
-> same revision; breaking ABI changes update both together.
+In a Node.js 20+ project, install [@nathansan/cfx](https://www.npmjs.com/package/@nathansan/cfx).
+JavaScript and TypeScript use the same package. It includes native code,
+ES module and CommonJS entry points, and declarations for both.
+
+```sh
+npm install @nathansan/cfx
+```
+
+Version 0.1.0 supports Linux x64 with glibc. The 0.2.0 release also targets
+macOS on Apple silicon and Windows x64. No separate CFX SDK is required.
+
+Save this as `app.mjs` and run `node app.mjs`. For CommonJS, save it as
+`app.cjs` and replace the import with `const { Mode, parseBytes } = require("@nathansan/cfx");`.
+
+```js
+import { Mode, parseBytes } from "@nathansan/cfx";
+
+const config = parseBytes("port = 8080", Mode.CFX);
+try {
+  const port = config.lookup("port");
+  if (port.kind === "integer") console.log(port.value); // 8080n
+} finally {
+  config.close();
+}
+```
+
+### TypeScript
+
+Save the same example as `app.mts`. After the `kind` check, TypeScript
+narrows `port.value` to `bigint`. Use TypeScript 5.2 or later for the
+disposable resource declarations. In a fresh project, compile and run with
+
+```sh
+npm install --save-dev typescript
+npx tsc app.mts --strict --module NodeNext --target ES2022 --outDir dist
+node dist/app.mjs
+```
 
 ## Run the example
 
@@ -27,8 +58,10 @@ The example prints `8080`. `examples/basic.cjs` uses CommonJS, and
 
 ## Project integration
 
-The package resolves the addon from `CFX_NODE_ADDON_PATH`, a package-local
-`build/` directory, or the repository `build/js-native/` directory. Build it
+The loader checks `CFX_NODE_ADDON_PATH` first, then the installed
+`prebuilds/<platform>-<architecture>/` directory. In a source checkout
+without prebuilds it searches the package-local `build/` and the repository
+`build/js-native/` directories. Build it
 offline with CMake and the local Node headers; the build script looks for
 `CFX_NODE_INCLUDE_DIR` and then `<node-prefix>/include/node`. It never downloads
 headers or native binaries. A missing addon fails with an actionable
@@ -44,7 +77,7 @@ instance. `Instance` manages an explicit native instance; close it after its
 documents.
 
 ```js
-import { Instance, Mode, parseBytes } from "@nathansan/cfx";
+import { Mode, parseBytes } from "@nathansan/cfx";
 
 const config = parseBytes("port = 8080\n", Mode.CONF);
 try {
@@ -54,9 +87,6 @@ try {
 } finally {
   config.close();
 }
-
-using instance = new Instance();
-const ini = instance.parseBytes("[server]\nport = 8080\n", Mode.INI);
 ```
 
 `Mode.CONF`, `Mode.INI`, and `Mode.CFX` are valid for in-memory parsing;
@@ -90,9 +120,12 @@ try {
 Byte parsers require a concrete mode and raise `CfxInvalidModeError` for
 `Mode.AUTO`. File parsers accept `Mode.AUTO` or an explicit mode:
 
-| Mode | Grammar | | --- | --- | | `Mode.CONF` | CONF | | `Mode.INI` | INI | |
-`Mode.CFX` | CFX | | `Mode.AUTO` | File parsers only; inferred from the
-extension |
+| Mode | Grammar |
+| --- | --- |
+| `Mode.CONF` | CONF |
+| `Mode.INI` | INI |
+| `Mode.CFX` | CFX |
+| `Mode.AUTO` | File parsers only; inferred from the extension |
 
 ## Edit a value while preserving formatting
 
@@ -150,12 +183,11 @@ documents are live and keeps the instance valid.
 
 ## Public API surface
 
-| Module entry | Exports | | --- | --- | | `cfx` | `Instance`, `Config`,
-`SyntaxDocument`, `parseBytes`, `parseFile`, `parseSyntaxBytes`,
-`parseSyntaxFile` | | Values | `Mode`, `ValueKind`, `Value`, `valueEqual`,
-`documentEqual`, and the `CfxValue` discriminated union | | Errors | `Status`,
-`ErrorCategory`, `CfxError` and focused subclasses such as `CfxParseError`,
-`CfxStaleRevisionError`, and `CfxAddonLoadError` |
+| Module entry | Exports |
+| --- | --- |
+| `@nathansan/cfx` | `Instance`, `Config`, `SyntaxDocument`, `parseBytes`, `parseFile`, `parseSyntaxBytes`, `parseSyntaxFile` |
+| Values | `Mode`, `ValueKind`, `Value`, `valueEqual`, `documentEqual`, and the `CfxValue` discriminated union |
+| Errors | `Status`, `ErrorCategory`, `CfxError` and focused subclasses such as `CfxParseError`, `CfxStaleRevisionError`, and `CfxAddonLoadError` |
 
 Node executes one JavaScript thread per Isolate or worker, and the addon keeps
 no mutable global state. See the [C ABI specification](c-abi-specification.md)

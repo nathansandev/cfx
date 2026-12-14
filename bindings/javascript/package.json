@@ -1,9 +1,12 @@
 {
   "name": "@nathansan/cfx",
-  "version": "0.0.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "JavaScript and TypeScript binding for the CFX configuration library (experimental C ABI 0.2)",
-  "license": "MIT",
+  "description": "Parse, edit, and serialize CFX, INI, and CONF files in Node.js with TypeScript types and comment-preserving edits.",
+  "keywords": ["cfx", "configuration", "ini", "conf", "parser", "node-api", "typescript"],
+  "homepage": "https://github.com/nathansandev/cfx/tree/main/bindings/javascript",
+  "bugs": { "url": "https://github.com/nathansandev/cfx/issues" },
+  "license": "Apache-2.0",
   "main": "./src/index.cjs",
   "types": "./types/index.d.ts",
   "exports": {

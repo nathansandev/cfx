@@ -1,5 +1,20 @@
 # Using CFX from C
 
+## Install the SDK
+
+Follow the [SDK installation instructions](../README.md#install) or extract
+the matching [GitHub release archive](https://github.com/nathansandev/cfx/releases)
+into a prefix of your choice. After defining your `app` target in CMake, add
+
+```cmake
+find_package(CFXC CONFIG REQUIRED)
+target_link_libraries(app PRIVATE cfx::c)
+```
+
+Configure with `-DCMAKE_PREFIX_PATH="$HOME/.local"` on Linux and macOS, or
+`-DCMAKE_PREFIX_PATH="$env:LOCALAPPDATA/CFX"` in PowerShell when using the
+default installation prefix.
+
 ## Run the example
 
 From the repository root, run the [bundled example](../c/examples/) with

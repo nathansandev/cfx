@@ -1,38 +1,82 @@
 # CFX for Visual Studio Code
 
-This extension associates `.cfx` files with the CFX language and provides
-TextMate syntax highlighting, editor language settings, and snippets. It does
-not currently validate, format, or complete CFX documents.
+Write **CFX (Config Format eXtended)** files with syntax highlighting, contextual
+completions, and formatting. The CFX parser checks your configuration as you type
+using the bundled `cfxq` executable.
 
-The syntax grammar follows the repository's
-[CFX language specification](https://github.com/nathansandev/cfx/blob/main/docs/cfx-language-specification.md).
+[Language specification](https://github.com/nathansandev/cfx/blob/main/docs/cfx-language-specification.md) · [Install CFX](https://github.com/nathansandev/cfx#install) · [Report an issue](https://github.com/nathansandev/cfx/issues)
 
-## Run locally
+## Install
 
-From the repository root, open an Extension Development Host with:
-
-```sh
-code --extensionDevelopmentPath="$PWD/editors/vscode"
-```
-
-Open a `.cfx` file in the new window to try the grammar and snippets. Changes
-to the manifest, grammar, language configuration, or snippets take effect after
-reloading that window.
-
-## Package
-
-From this directory, use the locked packaging tool:
+Open [CFX in the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=nathansan.cfx)
+or run the following command with the VS Code CLI on your path.
 
 ```sh
-npm ci --ignore-scripts
-npm run package
+code --install-extension nathansan.cfx
 ```
 
-The command creates a `.vsix` package in this directory. Install it in VS Code
-with **Extensions: Install from VSIX...**.
+Open a `.cfx` file and check that the status bar shows **CFX**.
+For offline installation, download the matching VSIX from
+[GitHub Releases](https://github.com/nathansandev/cfx/releases) and choose
+**Extensions: Install from VSIX...** in the Command Palette.
 
-## Scope
+## Try it in a file
 
-The extension currently supports CFX `.cfx` files. CONF and INI have separate
-grammars and are not claimed as CFX, even though the CFX command-line tool can
-also read those formats.
+Create `service.cfx` and paste this example.
+
+```cfx
+[service]
+port:int = 8080
+enabled:bool = true
+features = ["metrics", "tracing"]
+
+[[upstreams]]
+host = "primary.example.com"
+weight = 80
+---
+host = "backup.example.com"
+weight = 20
+```
+
+Add another `---` at the end of the file. On the next line, press **Ctrl+Space**
+to suggest `host` and `weight` for the new upstream. Each entry has its own keys.
+
+## Completions
+
+| Where you type | What CFX suggests |
+| --- | --- |
+| After `[` or `[[` | Known section names |
+| At the start of a line | Fields from the current section, followed by common keys |
+| After `port:` | Type assertions such as `int`, `float`, and `number` |
+| After `enabled:bool =` | `true` and `false` |
+
+CFX remembers section and field names from saved files in the current workspace.
+String suggestions come from the same key in the open document.
+
+## Validation and formatting
+
+Run **CFX: Validate Document** from the Command Palette to check the current
+file. Open **Problems** to read parser errors. For example, changing
+`port:int = 8080` to `port:int = "8080"` produces a type mismatch.
+
+Validation uses the `cfxq` executable bundled with the extension on Linux
+x64, macOS ARM64, and Windows x64. VS Code selects the matching package for
+your platform. To use another installation, set `cfx.executable` to its full
+path in **User Settings**.
+
+Run **Format Document** to normalize spacing around assignments. The formatter
+preserves multiline string content, line endings, and whether the file ends
+with a newline. Formatting and completions work without `cfxq`.
+
+## Snippets
+
+Type `cfx` and press **Ctrl+Space** to browse snippets. Press **Tab** to move
+between fields.
+
+| Prefix | Inserts |
+| --- | --- |
+| `cfx` | Key and value |
+| `cfx-type` | Assignment with a choice of type assertions |
+| `cfx-section` | Section header |
+| `cfx-array-table` | Array of tables header |
+| `cfx-multiline` | Triple-quoted string |

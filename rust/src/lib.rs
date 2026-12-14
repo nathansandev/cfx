@@ -1,7 +1,7 @@
 //! Rust implementation of the CONF, INI, and CFX configuration languages.
 //!
 //! CONF (`.conf`) and INI (`.ini`) store string values. CFX (`.cfx`, short
-//! for Config Extended) supports typed values, arrays, and tables. Format
+//! for Config Format eXtended) supports typed values, arrays, and tables. Format
 //! specifications are in the repository's `docs/` directory.
 //!
 //! Use [`parse_bytes`] to read configuration values, [`parse_syntax_bytes`] to

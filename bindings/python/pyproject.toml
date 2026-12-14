@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cfx"
 dynamic = ["version"]
-description = "Python binding for the CFX configuration library (experimental C ABI 0.2)"
+description = "Parse, edit, and serialize CFX, INI, and CONF configuration files in Python."
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 dependencies = []
 
 [tool.setuptools]

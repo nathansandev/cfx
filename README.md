@@ -1,8 +1,16 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="icons/cfx-dark.svg">
+  <img src="icons/cfx-light.svg" alt="CFX" width="144">
+</picture>
+
 # CFX
 
-CFX is a configuration library for C, C++, Go, Rust, Python, and
-JavaScript/TypeScript. It parses CONF, INI, and CFX files, serializes values in
-a consistent format, and preserves comments and formatting when you edit a file.
+[GitHub releases](https://github.com/nathansandev/cfx/releases) · [npm](https://www.npmjs.com/package/@nathansan/cfx) · [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nathansan.cfx) · [Language specification](docs/cfx-language-specification.md)
+
+CFX (Config Format eXtended) is a configuration library for C, C++, Go, Rust,
+Python, and JavaScript/TypeScript. It parses CONF, INI, and CFX files, serializes
+values in a consistent format, and preserves comments and formatting when you
+edit a file.
 
 The C++, Go, and Rust packages are independent native implementations. Python
 and JavaScript/TypeScript are bindings over the experimental C ABI provided by
@@ -24,6 +32,27 @@ host = "backup.example"
 ```
 
 ## Install
+
+Choose the package for your project. The pinned commands below target the
+`v0.2.0` release. Use a tag available on [GitHub](https://github.com/nathansandev/cfx/releases)
+that includes your binding.
+
+| Language | Add CFX to your project |
+| --- | --- |
+| [C](docs/using-in-c.md) | Install the [SDK](#native-sdk) and link `cfx::c` with CMake. |
+| [C++](docs/using-in-cpp.md) | Install the [SDK](#native-sdk) and link `cfx::cpp` with CMake. |
+| [Go](docs/using-in-go.md) | `go get github.com/nathansandev/cfx/go@v0.2.0` |
+| [Rust](docs/using-in-rust.md) | `cargo add cfx --git https://github.com/nathansandev/cfx.git --tag v0.2.0` |
+| [Python](docs/using-in-python.md) | `python -m pip install "cfx @ git+https://github.com/nathansandev/cfx.git@v0.2.0#subdirectory=bindings/python"` |
+| [JavaScript and TypeScript](docs/using-in-javascript.md) | `npm install @nathansan/cfx` |
+
+The Python Git installation builds the C library locally. To skip compilation,
+install the matching wheel from [GitHub Releases](https://github.com/nathansandev/cfx/releases).
+The [npm package](https://www.npmjs.com/package/@nathansan/cfx) bundles native
+code and TypeScript declarations. Version 0.1.0 supports Linux x64 with glibc.
+The 0.2.0 packages target Linux x64 with glibc, macOS on Apple silicon and Windows x64.
+
+### Native SDK
 
 The install scripts download a prebuilt bundle from the latest GitHub release.
 Bundles are available for Linux x86-64, macOS on Apple silicon, and Windows
@@ -62,13 +91,20 @@ configuration. Run `cfxq --help` to see the available options.
 
 ## VS Code
 
-The [`editors/vscode/`](editors/vscode/) extension adds CFX file recognition,
-syntax highlighting, language configuration, and snippets. It currently
-provides editor support for `.cfx` files without validation or formatting.
-See its [development guide](editors/vscode/README.md) to run it locally or
-package a VSIX.
+Install [CFX from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=nathansan.cfx)
+with the Extensions panel or the VS Code CLI.
 
-See [release downloads and installation](docs/releases.md) for Git dependencies, Python wheels, npm and VSIX packages.
+```sh
+code --install-extension nathansan.cfx
+```
+
+Open a `.cfx` file for highlighting, snippets, contextual completions and
+validation with the bundled `cfxq`. Use **CFX: Validate Document** to check
+the current file or **Format Document** to normalize spacing.
+
+For offline installation, choose the [VSIX for your platform](docs/releases.md).
+See the [extension guide](editors/vscode/README.md) for examples and the
+[development guide](editors/vscode/DEVELOPMENT.md) for local builds.
 
 ## Quickstarts
 

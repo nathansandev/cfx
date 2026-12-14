@@ -4,8 +4,8 @@ ______________________________________________________________________
 
 # CFX Language Specification
 
-CFX is a typed configuration language for `.cfx` files. A document defines a
-root table with string keys.
+CFX (Config Format eXtended) is a typed configuration language for `.cfx`
+files. A document defines a root table with string keys.
 
 This specification describes how to write a document, what values it produces,
 how errors are reported, and how a document is written back to text. It also

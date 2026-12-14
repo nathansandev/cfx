@@ -1,12 +1,28 @@
 # Using CFX from Python
 
-The Python binding is a pure-Python package that calls the experimental C ABI
-(version 0.2) through the standard library `ctypes` module. It does not
-reimplement CONF, INI, or CFX grammar, and it has no runtime dependencies
-outside the Python standard library.
+## Install with pip from GitHub
 
-> The C ABI is experimental across `v0.x.x`. Pin the binding and `libcfx` to the
-> same revision; breaking ABI changes update both together.
+Use Python 3.9 or later in a virtual environment. Building the
+[Python binding](https://github.com/nathansandev/cfx/tree/main/bindings/python)
+requires Git, a POSIX shell (`sh`), CMake 3.16+ and a C17 compiler.
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install "cfx @ git+https://github.com/nathansandev/cfx.git@v0.2.0#subdirectory=bindings/python"
+```
+
+In PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. To skip compilation,
+download a wheel for your platform from [GitHub Releases](https://github.com/nathansandev/cfx/releases)
+and run `python -m pip install ./FILE.whl` with the downloaded filename.
+Both installation methods include the C library loaded through `ctypes`.
+
+```python
+from cfx import Mode, parse_bytes
+
+with parse_bytes(b"port = 8080", Mode.CFX) as config:
+    print(config.lookup("port").integer)
+```
 
 ## Run the example
 
@@ -87,9 +103,12 @@ with an unpositioned `io-failure` category and the source filename.
 Byte parsers require a concrete mode and raise `CfxInvalidModeError` for
 `Mode.AUTO`. File parsers accept `Mode.AUTO` or an explicit mode:
 
-| Mode | Grammar | | --- | --- | | `Mode.CONF` | CONF | | `Mode.INI` | INI | |
-`Mode.CFX` | CFX | | `Mode.AUTO` | File parsers only; inferred from the
-extension |
+| Mode | Grammar |
+| --- | --- |
+| `Mode.CONF` | CONF |
+| `Mode.INI` | INI |
+| `Mode.CFX` | CFX |
+| `Mode.AUTO` | File parsers only; inferred from the extension |
 
 ## Edit a value while preserving formatting
 
@@ -142,12 +161,11 @@ numbers or booleans.
 
 ## Public API surface
 
-| Module | Exports | | --- | --- | | `cfx` | `Instance`, `Config`,
-`SyntaxDocument`, `parse_bytes`, `parse_file`, `parse_syntax_bytes`,
-`parse_syntax_file` | | `cfx.types` | `Mode`, `ValueKind`, `Limits`, `Value`,
-`value_equal`, `document_equal` | | `cfx.errors` | `Status`, `ErrorCategory`,
-`Position`, `CfxError`, focused subclasses such as `CfxParseError`,
-`CfxStaleRevisionError`, and `CfxLibraryLoadError` |
+| Module | Exports |
+| --- | --- |
+| `cfx` | `Instance`, `Config`, `SyntaxDocument`, `parse_bytes`, `parse_file`, `parse_syntax_bytes`, `parse_syntax_file` |
+| `cfx.types` | `Mode`, `ValueKind`, `Limits`, `Value`, `value_equal`, `document_equal` |
+| `cfx.errors` | `Status`, `ErrorCategory`, `Position`, `CfxError`, focused subclasses such as `CfxParseError`, `CfxStaleRevisionError`, and `CfxLibraryLoadError` |
 
 Every `Instance` serializes C ABI calls with a per-instance `threading.RLock`.
 `Instance.close()` raises `CfxAbiMisuseError` while child documents are live and

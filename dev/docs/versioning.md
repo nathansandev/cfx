@@ -4,13 +4,13 @@
 standard shell utilities, and accepts an exact `vMAJOR.MINOR.PATCH` release tag
 pattern.
 
-| Repository state | Full version | | --- | --- | | Clean `HEAD` exactly at a
-valid release tag | Tag without the leading `v`, for example `0.2.0` | | Commits
-after the nearest reachable valid release tag |
-`<tag>-dev.<distance>+g<12-character-commit>` | | No reachable valid release tag
-| `0.0.0-dev.<total-commit-count>+g<12-character-commit>` | | Dirty tracked
-checkout | The applicable development version with `.dirty` appended | | No Git
-metadata | A valid root `VERSION` stamp, otherwise `v0.0.0-dev` |
+| Repository state | Full version |
+| --- | --- |
+| Clean `HEAD` exactly at a valid release tag | Tag without the leading `v`, for example `0.2.0` |
+| Commits after the nearest reachable valid release tag | `<tag>-dev.<distance>+g<12-character-commit>` |
+| No reachable valid release tag | `0.0.0-dev.<total-commit-count>+g<12-character-commit>` |
+| Dirty tracked checkout | The applicable development version with `.dirty` appended |
+| No Git metadata | A valid root `VERSION` stamp, otherwise `v0.0.0-dev` |
 
 Untracked files do not affect the version. The resolver accepts `--full`,
 `--numeric`, `--commit`, and `--timestamp`; omitting an option is equivalent to
@@ -36,8 +36,8 @@ They are ignored and can be removed without affecting clean source builds. Each
 committed fallback reports `v0.0.0-dev`. The Python binding imports its
 generated module when present and otherwise falls back to `v0.0.0-dev`, matching
 the convention used by the other languages. Rust package metadata uses a
-temporary staged manifest populated by the resolver, leaving the tracked
-`rust/Cargo.toml` unchanged. See
+temporary staged manifest populated by the resolver, while the tracked crate
+version is kept aligned with the upcoming release. See
 [`tools/test-versioning.sh`](../../tools/test-versioning.sh) for the
 deterministic version-contract checks.
 
