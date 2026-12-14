@@ -13,7 +13,7 @@ Requires Node.js 20 or later. The package includes TypeScript declarations and s
 | Package version | Bundled native modules |
 | --- | --- |
 | 0.1.0 | Linux x64 with glibc |
-| 0.2.0 | Linux x64 with glibc, macOS on Apple silicon, Windows x64 |
+| 0.2.0 | Linux x64 and ARM64, macOS Intel and Apple silicon, Windows x64 |
 
 On these platforms, npm installs the native module with the package.
 See the [JavaScript and TypeScript guide](https://github.com/nathansandev/cfx/blob/main/docs/using-in-javascript.md)

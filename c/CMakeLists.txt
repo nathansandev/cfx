@@ -3,6 +3,14 @@ project(cfx LANGUAGES C)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
 
+function(cfx_enable_test_assertions target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(${target} PRIVATE -UNDEBUG)
+  endif()
+endfunction()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -125,4 +133,10 @@ if(BUILD_TESTING)
   target_link_libraries(cfx_abi_exports_test PRIVATE cfx)
   target_include_directories(cfx_abi_exports_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../abi)
   add_test(NAME cfx_abi_exports COMMAND cfx_abi_exports_test)
+
+  foreach(test_target IN ITEMS
+      cfx_abi_misuse_test cfx_api_test cfx_file_test cfx_numeric_test
+      cfx_alloc_failure_test cfx_spec_tests cfx_abi_header_test cfx_abi_exports_test)
+    cfx_enable_test_assertions(${test_target})
+  endforeach()
 endif()

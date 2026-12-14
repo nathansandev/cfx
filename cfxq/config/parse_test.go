@@ -233,7 +233,8 @@ func TestParseDoesNotResolveIncludeOrExecuteValues(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("unchanged"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	src := "include = " + strconv.Quote(marker) + "\ncommand = \"$(touch " + marker + ")\"\n"
+	command := "$(touch " + marker + ")"
+	src := "include = " + strconv.Quote(marker) + "\ncommand = " + strconv.Quote(command) + "\n"
 	doc, err := ParseString(src, ModeCfx, Limits{})
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +242,7 @@ func TestParseDoesNotResolveIncludeOrExecuteValues(t *testing.T) {
 	if got := doc.Root.Object["include"]; got.Kind != query.StringKind || got.String != marker {
 		t.Fatalf("include-like value = %#v", got)
 	}
-	if got := doc.Root.Object["command"]; got.Kind != query.StringKind || !strings.Contains(got.String, "touch") {
+	if got := doc.Root.Object["command"]; got.Kind != query.StringKind || got.String != command {
 		t.Fatalf("command-like value = %#v", got)
 	}
 	data, err := os.ReadFile(marker)

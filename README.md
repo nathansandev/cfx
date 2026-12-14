@@ -50,13 +50,14 @@ The Python Git installation builds the C library locally. To skip compilation,
 install the matching wheel from [GitHub Releases](https://github.com/nathansandev/cfx/releases).
 The [npm package](https://www.npmjs.com/package/@nathansan/cfx) bundles native
 code and TypeScript declarations. Version 0.1.0 supports Linux x64 with glibc.
-The 0.2.0 packages target Linux x64 with glibc, macOS on Apple silicon and Windows x64.
+The 0.2.0 packages target Linux x64 and ARM64, macOS Intel and Apple silicon,
+and Windows x64.
 
 ### Native SDK
 
 The install scripts download a prebuilt bundle from the latest GitHub release.
-Bundles are available for Linux x86-64, macOS on Apple silicon, and Windows
-x86-64.
+Bundles are available for Linux x86-64 and ARM64, macOS Intel and Apple silicon,
+and Windows x86-64.
 
 On Linux and macOS, run:
 
@@ -157,3 +158,7 @@ corpus, checks release and development version behavior, and writes a report to
 individual implementations or choose a different report path. GitHub Actions
 runs this suite on Linux and macOS. Its Windows runner builds and tests the C,
 C++, Go, and Rust implementations with their native toolchains.
+
+To simulate the Linux release jobs locally, including package creation and
+VSIX validation, run `make ci`. The target defaults to version `0.2.0` and
+writes outputs under `build/ci/`. It does not build macOS or Windows packages.

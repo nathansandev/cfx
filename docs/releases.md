@@ -9,8 +9,14 @@ Choose the release and architecture that match your environment.
 | Platform | SDK with `cfxq` | VSIX suffix |
 | --- | --- | --- |
 | Linux x64 (glibc) | `cfx-linux-x86_64.tar.gz` | `linux-x64.vsix` |
-| macOS on Apple silicon | `cfx-macos-arm64.tar.gz` | `darwin-arm64.vsix` |
+| Linux ARM64 (glibc) | `cfx-linux-arm64.tar.gz` | `linux-arm64.vsix` |
+| macOS Intel x64 | `cfx-macos-x86_64.tar.gz` | `darwin-x64.vsix` |
+| macOS Apple silicon ARM64 | `cfx-macos-arm64.tar.gz` | `darwin-arm64.vsix` |
 | Windows x64 | `cfx-windows-x86_64.zip` | `win32-x64.vsix` |
+
+The Linux VSIX targets work across Debian, Fedora, and other glibc-based Linux
+systems with a matching CPU architecture. CI checks `cfxq` in Debian stable and
+Fedora images.
 
 For C and C++, use the [SDK installer](../README.md#install). For
 [Go](using-in-go.md), [Rust](using-in-rust.md) and [Python](using-in-python.md),
@@ -27,13 +33,25 @@ using its actual filename.
 
 ## Preview and publish
 
+Before pushing, run the Linux portion of the release checks locally:
+
+```sh
+make ci CFX_CI_VERSION=0.2.0
+```
+
+This runs the shared language tests, builds the Linux SDK, Python wheel, Node
+addon, npm tarball and VSIX, then verifies the package contents and runs the
+VSIX's bundled validator without opening VS Code. It requires the project
+toolchains and Node.js headers. Outputs are written under `build/ci/`. This
+simulates the Linux jobs only; GitHub Actions must still build and verify macOS
+and Windows.
+
 In Actions → Release → Run workflow, choose main and enter a numeric version
 such as 0.2.0. Manual runs build and verify packages without publishing.
 The `cfx-packages` artifact contains `npm/*.tgz` and `vscode/<target>/*.vsix`.
 Each VSIX and its bundled `cfxq` are built on the matching native GitHub runner
 and then exercised on Linux, macOS, and Windows. Verification also runs the
 installed Python and Node.js examples and checks both TypeScript entry points.
-Linux runs the unpacked extension in VS Code.
 
 For production, push a new stable vMAJOR.MINOR.PATCH tag on main. Review
 the artifacts from the tag run before approving release-approval. The workflow

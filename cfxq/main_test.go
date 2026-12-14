@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nathansandev/cfx/cfxq/config"
+	"github.com/nathansandev/cfx/cfxq/query"
 )
 
 type invocation struct {
@@ -162,7 +165,7 @@ func TestHelpAndREADMEExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(readme)
+	text := strings.ReplaceAll(string(readme), "\r\n", "\n")
 	checks := []struct {
 		command string
 		input   string
@@ -237,8 +240,22 @@ func TestConfigurationSecurityLikeValuesRemainData(t *testing.T) {
 	src := "include = " + strconv.Quote(marker) + "\ncommand = " + strconv.Quote("$(touch "+marker+")") + "\nsecret = \"$CFXQ_TEST_SECRET\"\n"
 	var stdout, stderr bytes.Buffer
 	status := run([]string{"--mode", "cfx", "."}, strings.NewReader(src), &stdout, &stderr)
-	if status != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), marker) || !strings.Contains(stdout.String(), "$(touch") || !strings.Contains(stdout.String(), "$CFXQ_TEST_SECRET") {
+	if status != 0 || stderr.Len() != 0 {
 		t.Fatalf("security-like values: status=%d stdout=%q stderr=%q", status, stdout.String(), stderr.String())
+	}
+	doc, err := config.ParseString(stdout.String(), config.ModeCfx, config.Limits{})
+	if err != nil {
+		t.Fatalf("parse query output: %v", err)
+	}
+	values := doc.Root.Object
+	if got := values["include"]; got.Kind != query.StringKind || got.String != marker {
+		t.Errorf("include output = %#v, want original path %q", got, marker)
+	}
+	if got := values["command"]; got.Kind != query.StringKind || got.String != "$(touch "+marker+")" {
+		t.Errorf("command output = %#v, want command-like text unchanged", got)
+	}
+	if got := values["secret"]; got.Kind != query.StringKind || got.String != "$CFXQ_TEST_SECRET" {
+		t.Errorf("secret output = %#v, want literal environment-like text", got)
 	}
 	data, err := os.ReadFile(marker)
 	if err != nil || string(data) != "unchanged" {

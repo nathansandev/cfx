@@ -25,10 +25,12 @@ The command builds the host platform's `cfxq`, then creates a VSIX under
 `../../build/packages/vscode/<target>/`. The target is selected from the
 host by default. For local development, Go can cross-compile the bundled CLI
 by passing `--target`, for example `npm run package -- --target win32-x64`.
-The other targets are `linux-x64` and `darwin-arm64`. Official release VSIX
-files are built on matching Linux, macOS, and Windows GitHub runners. The
-matching CLI is included inside each VSIX, so validation works without a
-separate `cfxq` installation. Install a local package in VS Code with
+The other targets are `linux-x64`, `linux-arm64`, `darwin-x64`, and
+`darwin-arm64`. Official release VSIX files are built and verified on matching
+Linux, macOS, and Windows GitHub runners. Linux VSIX packages are shared across
+Debian, Fedora, and other glibc-based distributions with the same CPU
+architecture. The matching CLI is included inside each VSIX, so validation
+works without a separate `cfxq` installation. Install a local package in VS Code with
 **Extensions: Install from VSIX...**.
 
 Release builds use the same output tree:

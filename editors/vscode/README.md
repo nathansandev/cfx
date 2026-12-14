@@ -59,10 +59,11 @@ Run **CFX: Validate Document** from the Command Palette to check the current
 file. Open **Problems** to read parser errors. For example, changing
 `port:int = 8080` to `port:int = "8080"` produces a type mismatch.
 
-Validation uses the `cfxq` executable bundled with the extension on Linux
-x64, macOS ARM64, and Windows x64. VS Code selects the matching package for
-your platform. To use another installation, set `cfx.executable` to its full
-path in **User Settings**.
+Validation uses the `cfxq` executable bundled with the extension on Linux x64
+and ARM64, macOS Intel and Apple silicon, and Windows x64. VS Code selects the
+matching package for your platform. Linux packages are shared by Debian,
+Fedora, and other glibc-based distributions. To use another installation, set
+`cfx.executable` to its full path in **User Settings**.
 
 Run **Format Document** to normalize spacing around assignments. The formatter
 preserves multiline string content, line endings, and whether the file ends

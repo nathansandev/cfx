@@ -21,7 +21,7 @@ case $(uname -m) in
 esac
 
 case "$platform/$arch" in
-  linux/x86_64|macos/arm64) ;;
+  linux/x86_64|linux/arm64|macos/x86_64|macos/arm64) ;;
   *)
     printf 'No CFX release bundle for %s/%s\n' "$platform" "$arch" >&2
     exit 1

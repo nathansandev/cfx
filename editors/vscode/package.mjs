@@ -13,6 +13,8 @@ const option = (name, fallback) => {
 const target = option("--target", `${process.platform}-${process.arch}`);
 const targets = {
   "linux-x64": { goos: "linux", goarch: "amd64", executable: "cfxq" },
+  "linux-arm64": { goos: "linux", goarch: "arm64", executable: "cfxq" },
+  "darwin-x64": { goos: "darwin", goarch: "amd64", executable: "cfxq" },
   "darwin-arm64": { goos: "darwin", goarch: "arm64", executable: "cfxq" },
   "win32-x64": { goos: "windows", goarch: "amd64", executable: "cfxq.exe" },
 };
@@ -45,7 +47,8 @@ try {
   const binary = resolve(stage, "bin", platform.executable);
   mkdirSync(dirname(binary));
   execFileSync("sh", ["tools/generate-version.sh", "go"], { cwd: root, stdio: "inherit", env: versionEnv });
-  execFileSync("go", ["build", "-trimpath", "-tags", "cfx_version_generated", "-o", binary, "./cfxq"], {
+  execFileSync("go", ["build", "-trimpath", "-tags", "cfx_version_generated",
+    "-ldflags=-s -w", "-o", binary, "./cfxq"], {
     cwd: root, stdio: "inherit",
     env: { ...versionEnv, CGO_ENABLED: "0", GOOS: platform.goos, GOARCH: platform.goarch },
   });

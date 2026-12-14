@@ -11,7 +11,8 @@ npm install @nathansan/cfx
 ```
 
 Version 0.1.0 supports Linux x64 with glibc. The 0.2.0 release also targets
-macOS on Apple silicon and Windows x64. No separate CFX SDK is required.
+Linux ARM64, macOS Intel and Apple silicon, and Windows x64. No separate CFX
+SDK is required.
 
 Save this as `app.mjs` and run `node app.mjs`. For CommonJS, save it as
 `app.cjs` and replace the import with `const { Mode, parseBytes } = require("@nathansan/cfx");`.

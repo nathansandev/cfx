@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 dist, version, output = sys.argv[1:]
-arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64"}[platform.machine().lower()]
+arch = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64", "aarch64": "arm64"}[platform.machine().lower()]
 target = f"{sys.platform}-{arch}"
 vsix = Path(dist) / "vscode" / target / f"cfx-{version}-{target}.vsix"
 binary = "bin/cfxq.exe" if sys.platform == "win32" else "bin/cfxq"

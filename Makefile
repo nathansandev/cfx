@@ -5,12 +5,13 @@ BUILD_DIR ?= build
 CMAKE_CONFIG ?= Release
 PYTHON ?= python3
 NPM ?= npm
+CFX_CI_VERSION ?= 0.2.0
 
 .DEFAULT_GOAL := help
 .PHONY: help build build-all \
 	build-c build-cpp build-go build-rust build-cfxq build-javascript build-python \
 	test test-all test-c test-cpp test-go test-rust test-cfxq test-python test-javascript \
-	c cpp go rust cfxq javascript python cross-test version-test \
+	c cpp go rust cfxq javascript python cross-test version-test ci \
 	npm npm-install npm-build npm-test npm-package \
 	vscode vscode-install vscode-package vscode-package-all vscode-dev \
 	python-wheel release release-package clean
@@ -92,6 +93,9 @@ python: python-wheel ## Alias for the Python wheel build
 version-test: ## Check version resolution and generated metadata behavior
 	./tools/test-versioning.sh
 
+ci: ## Run the Linux release CI simulation (CFX_CI_VERSION defaults to 0.2.0)
+	CFX_CI_VERSION="$(CFX_CI_VERSION)" bash tools/ci-linux.sh
+
 npm: build-javascript ## Build the JavaScript package's native addon
 
 npm-install: ## Install locked JavaScript package development dependencies
@@ -112,8 +116,10 @@ vscode-install: ## Install locked VS Code extension packaging dependencies
 vscode-package: vscode-install ## Package the VS Code extension for this host
 	$(NPM) --prefix editors/vscode run package
 
-vscode-package-all: vscode-install ## Package VSIX files for Linux, macOS, and Windows
+vscode-package-all: vscode-install ## Package VSIX files for Linux, macOS, and Windows targets
 	$(NPM) --prefix editors/vscode run package -- --target linux-x64
+	$(NPM) --prefix editors/vscode run package -- --target linux-arm64
+	$(NPM) --prefix editors/vscode run package -- --target darwin-x64
 	$(NPM) --prefix editors/vscode run package -- --target darwin-arm64
 	$(NPM) --prefix editors/vscode run package -- --target win32-x64
 

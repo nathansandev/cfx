@@ -4,6 +4,14 @@ project(cfx_cpp LANGUAGES CXX)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
 
+function(cfx_cpp_enable_test_assertions target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(${target} PRIVATE -UNDEBUG)
+  endif()
+endfunction()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -75,6 +83,8 @@ if(CFX_BUILD_TESTS)
   target_link_libraries(cfx_cpp_spec_tests PRIVATE cfx::cpp)
   target_compile_features(cfx_cpp_spec_tests PRIVATE cxx_std_20)
   target_compile_definitions(cfx_cpp_spec_tests PRIVATE CFX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  cfx_cpp_enable_test_assertions(cfx_cpp_tests)
+  cfx_cpp_enable_test_assertions(cfx_cpp_spec_tests)
 
   if(CFX_ENABLE_SANITIZERS)
     target_compile_options(cfx_cpp_tests PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
