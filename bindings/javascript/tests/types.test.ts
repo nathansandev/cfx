@@ -5,7 +5,7 @@ import {
   parseBytes,
   type CfxIntegerValue,
   type CfxValue,
-} from "cfx";
+} from "@nathansan/cfx";
 
 const config = parseBytes("port = 8080\n", Mode.CONF);
 const root: CfxValue = config.root;

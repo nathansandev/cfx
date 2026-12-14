@@ -44,7 +44,7 @@ instance. `Instance` manages an explicit native instance; close it after its
 documents.
 
 ```js
-import { Instance, Mode, parseBytes } from "cfx";
+import { Instance, Mode, parseBytes } from "@nathansan/cfx";
 
 const config = parseBytes("port = 8080\n", Mode.CONF);
 try {
@@ -75,7 +75,7 @@ case. An explicit mode overrides the extension. File I/O failures raise
 `CfxIoError` with an unpositioned `io-failure` category and the source filename.
 
 ```js
-import { parseFile } from "cfx";
+import { parseFile } from "@nathansan/cfx";
 
 const config = parseFile("settings.CFX");
 try {
@@ -101,7 +101,7 @@ eleven edit operations. Pass `expectedRevision` to detect concurrent changes;
 omitting it uses the current revision.
 
 ```js
-import { Mode, Value, parseSyntaxBytes } from "cfx";
+import { Mode, Value, parseSyntaxBytes } from "@nathansan/cfx";
 
 const doc = parseSyntaxBytes('host = "example.com"\nport = 8080\n', Mode.CFX);
 try {
@@ -127,7 +127,7 @@ numbers. Omitted dimensions keep the C ABI defaults; an explicit `0n` enforces a
 zero cap.
 
 ```js
-import { Limits, Mode, parseBytes } from "cfx";
+import { Limits, Mode, parseBytes } from "@nathansan/cfx";
 
 const config = parseBytes("port = 8080\n", Mode.CONF, { inputBytes: 64n });
 try {

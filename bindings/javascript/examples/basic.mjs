@@ -1,4 +1,4 @@
-import { Mode, parseBytes } from "cfx";
+import { Mode, parseBytes } from "@nathansan/cfx";
 
 const config = parseBytes("port = 8080\n", Mode.CONF);
 try {

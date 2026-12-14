@@ -33,3 +33,9 @@ tmp/
 /dev/archive/
 /dev/plans/
 /dev/docs/shared-semantic-and-api-contract.md
+
+# Local distribution artifacts
+/bindings/python/src/*.egg-info/
+/bindings/python/dist/
+/bindings/javascript/prebuilds/
+/bindings/javascript/*.tgz

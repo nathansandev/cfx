@@ -3,7 +3,7 @@
   "displayName": "CFX",
   "description": "Language support for CFX configuration files",
   "version": "0.1.0",
-  "publisher": "nathansandev",
+  "publisher": "nathansan",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -48,5 +48,11 @@
         "path": "./snippets/cfx.json"
       }
     ]
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
+  },
+  "scripts": {
+    "package": "vsce package --no-dependencies"
   }
 }

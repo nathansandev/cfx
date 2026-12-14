@@ -1,6 +1,6 @@
 "use strict";
 
-const { Mode, parseBytes } = require("cfx");
+const { Mode, parseBytes } = require("@nathansan/cfx");
 
 const config = parseBytes("port = 8080\n", Mode.CONF);
 try {

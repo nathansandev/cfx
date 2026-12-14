@@ -14,7 +14,7 @@
     "types": [],
     "baseUrl": ".",
     "paths": {
-      "cfx": ["./types/index.d.ts"]
+      "@nathansan/cfx": ["./types/index.d.ts"]
     }
   },
   "include": ["tests/types.test.ts", "examples/basic.ts"]

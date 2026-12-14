@@ -39,7 +39,7 @@ if(APPLE)
   target_link_options(cfx_napi PRIVATE -undefined dynamic_lookup)
 elseif(WIN32)
   find_library(CFX_NODE_LIBRARY NAMES node
-    PATHS "${CFX_NODE_INCLUDE_DIR}/.." "${CFX_NODE_INCLUDE_DIR}/../lib" NO_DEFAULT_PATH)
+    PATHS "${CFX_NODE_INCLUDE_DIR}/../../x64" "${CFX_NODE_INCLUDE_DIR}/.." "${CFX_NODE_INCLUDE_DIR}/../lib" NO_DEFAULT_PATH)
   if(NOT CFX_NODE_LIBRARY)
     message(FATAL_ERROR "node.lib was not found near CFX_NODE_INCLUDE_DIR")
   endif()

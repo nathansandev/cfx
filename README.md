@@ -68,26 +68,21 @@ provides editor support for `.cfx` files without validation or formatting.
 See its [development guide](editors/vscode/README.md) to run it locally or
 package a VSIX.
 
+See [release downloads and installation](docs/releases.md) for Git dependencies, Python wheels, npm and VSIX packages.
+
 ## Quickstarts
 
 Choose your language to browse the source, add CFX to your project, or run the
 bundled example. Each example prints `8080`.
 
-| Language | Source | Guide | Run the bundled example | | --- | --- | --- | ---
-| | C17 | [`c/`](c/) | [Using CFX in C](docs/using-in-c.md) |
-[Build and run](docs/using-in-c.md#run-the-example) | | C++20 | [`cpp/`](cpp/) |
-[Using CFX in C++](docs/using-in-cpp.md) |
-[Build and run](docs/using-in-cpp.md#run-the-example) | | Go 1.21+ |
-[`go/`](go/) | [Using CFX in Go](docs/using-in-go.md) |
-[Run with Go](docs/using-in-go.md#run-the-example) | | Rust 2021 |
-[`rust/`](rust/) | [Using CFX in Rust](docs/using-in-rust.md) |
-[Run with Cargo](docs/using-in-rust.md#run-the-example) | | Python 3.9+ |
-[`bindings/python/`](bindings/python/) |
-[Using CFX in Python](docs/using-in-python.md) |
-[Build and run](docs/using-in-python.md#run-the-example) | | Node.js 20+ |
-[`bindings/javascript/`](bindings/javascript/) |
-[Using CFX in JavaScript and TypeScript](docs/using-in-javascript.md) |
-[Build and run](docs/using-in-javascript.md#run-the-example) |
+| Language | Source | Guide | Run the bundled example |
+| --- | --- | --- | --- |
+| C17 | [`c/`](c/) | [Using CFX in C](docs/using-in-c.md) | [Build and run](docs/using-in-c.md#run-the-example) |
+| C++20 | [`cpp/`](cpp/) | [Using CFX in C++](docs/using-in-cpp.md) | [Build and run](docs/using-in-cpp.md#run-the-example) |
+| Go 1.21+ | [`go/`](go/) | [Using CFX in Go](docs/using-in-go.md) | [Run with Go](docs/using-in-go.md#run-the-example) |
+| Rust 2021 | [`rust/`](rust/) | [Using CFX in Rust](docs/using-in-rust.md) | [Run with Cargo](docs/using-in-rust.md#run-the-example) |
+| Python 3.9+ | [`bindings/python/`](bindings/python/) | [Using CFX in Python](docs/using-in-python.md) | [Build and run](docs/using-in-python.md#run-the-example) |
+| Node.js 20+ | [`bindings/javascript/`](bindings/javascript/) | [Using CFX in JavaScript and TypeScript](docs/using-in-javascript.md) | [Build and run](docs/using-in-javascript.md#run-the-example) |
 
 The [public API reference](docs/public-api.md) compares the six interfaces. The
 [C ABI specification](docs/c-abi-specification.md) documents ownership,
@@ -95,12 +90,11 @@ lifetimes, and version negotiation for callers using [`cfx.h`](abi/cfx.h).
 
 ## File formats
 
-| Format | Data model | | --- | --- | |
-[CONF](docs/conf-language-specification.md) (`.conf`) | Raw strings and
-one-level sections | | [INI](docs/ini-language-specification.md) (`.ini`) | Raw
-or quoted strings and one-level sections | |
-[CFX](docs/cfx-language-specification.md) (`.cfx`) | Typed scalars, dotted
-paths, arrays, inline tables, and arrays of tables |
+| Format | Data model |
+| --- | --- |
+| [CONF](docs/conf-language-specification.md) (`.conf`) | Raw strings and one-level sections |
+| [INI](docs/ini-language-specification.md) (`.ini`) | Raw or quoted strings and one-level sections |
+| [CFX](docs/cfx-language-specification.md) (`.cfx`) | Typed scalars, dotted paths, arrays, inline tables, and arrays of tables |
 
 CFX follows the dialects defined in these specifications. Other tools that use
 the same file extensions may follow different syntax rules.

@@ -5,7 +5,7 @@ TextMate syntax highlighting, editor language settings, and snippets. It does
 not currently validate, format, or complete CFX documents.
 
 The syntax grammar follows the repository's
-[CFX language specification](../../docs/cfx-language-specification.md).
+[CFX language specification](https://github.com/nathansandev/cfx/blob/main/docs/cfx-language-specification.md).
 
 ## Run locally
 
@@ -21,11 +21,11 @@ reloading that window.
 
 ## Package
 
-Install the Visual Studio Code Extension Manager (`vsce`) and run it from this
-directory:
+From this directory, use the locked packaging tool:
 
 ```sh
-vsce package
+npm ci --ignore-scripts
+npm run package
 ```
 
 The command creates a `.vsix` package in this directory. Install it in VS Code

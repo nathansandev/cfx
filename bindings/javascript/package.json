@@ -1,5 +1,5 @@
 {
-  "name": "cfx",
+  "name": "@nathansan/cfx",
   "version": "0.0.0",
   "private": true,
   "description": "JavaScript and TypeScript binding for the CFX configuration library (experimental C ABI 0.2)",
@@ -21,8 +21,7 @@
   "files": [
     "src/",
     "types/",
-    "native/",
-    "scripts/"
+    "prebuilds/"
   ],
   "scripts": {
     "build:native": "node scripts/build-native.mjs",
@@ -35,5 +34,13 @@
   },
   "devDependencies": {
     "typescript": "5.6.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nathansandev/cfx.git",
+    "directory": "bindings/javascript"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
