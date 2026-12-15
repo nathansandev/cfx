@@ -24,7 +24,7 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -43,9 +43,18 @@ jobs:
 
   test-cross-language:
     name: Cross-Language Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - macos-26-intel
+          - macos-26
+          - windows-2022
     uses: ./.github/workflows/test-cross-language.yml
     with:
-      full_macos_matrix: true
+      runner: ${{ matrix.os }}
 
   build-library:
     name: Build library and cfxq (${{ matrix.os }})
@@ -71,7 +80,7 @@ jobs:
             arch: X64
             asset: cfx-macos-x86_64.tar.gz
             vscode_target: darwin-x64
-          - os: macos-latest
+          - os: macos-26
             arch: ARM64
             asset: cfx-macos-arm64.tar.gz
             vscode_target: darwin-arm64
@@ -81,12 +90,13 @@ jobs:
             vscode_target: win32-x64
     steps:
       - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.21.x"
           cache: false
@@ -126,16 +136,16 @@ jobs:
 
       - name: Upload release archive
         if: matrix.asset != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
           path: build/packages/sdk/${{ matrix.asset }}
           if-no-files-found: error
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - name: Install VS Code packaging dependencies
@@ -146,7 +156,7 @@ jobs:
           CFX_VERSION_DISTANCE: "0"
           VSCODE_TARGET: ${{ matrix.vscode_target }}
         run: npm --prefix editors/vscode run package -- --target "$VSCODE_TARGET"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vsix-${{ matrix.vscode_target }}
           path: build/packages/vscode/
@@ -169,12 +179,12 @@ jobs:
           platform=$(node -p "process.platform + '-' + process.arch")
           mkdir -p "build/node/modules/$platform"
           cp "$(find build/node -name cfx_napi.node -print -quit)" "build/node/modules/$platform/"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.os }}
           path: build/node/modules/
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cfx-wheel-${{ matrix.os }}
           path: build/python/wheels/*.whl
@@ -189,20 +199,20 @@ jobs:
       matrix:
         include:
           - distro: ubuntu
-            image: ubuntu:24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
             asset: cfx-ubuntu-x86_64.tar.gz
           - distro: debian
-            image: debian:stable-slim
+            image: debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
             asset: cfx-debian-x86_64.tar.gz
           - distro: fedora
-            image: fedora:latest
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
             asset: cfx-fedora-x86_64.tar.gz
     env:
       CFX_VERSION_TAG: ${{ needs.version.outputs.tag }}
       CFX_VERSION_COMMIT: ${{ github.sha }}
       CFX_VERSION_DIRTY: "0"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -219,18 +229,23 @@ jobs:
             "$DISTRO_IMAGE" sh -eu <<'SCRIPT'
           case "$DISTRO" in
             ubuntu|debian)
-              apt-get update
+              apt-get update --error-on=any
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 build-essential cmake git golang-go make tar
               ;;
             fedora)
-              dnf install -y cmake gcc gcc-c++ git golang make tar gzip
+              dnf --refresh install -y cmake gcc gcc-c++ git golang make tar gzip
               ;;
             *)
               echo "Unsupported Linux distro: $DISTRO" >&2
               exit 2
               ;;
           esac
+
+          gcc --version
+          g++ --version
+          cmake --version
+          go version
 
           prefix=/src/build/staging/sdk
           mkdir -p "$prefix" /src/build/packages/sdk
@@ -267,7 +282,7 @@ jobs:
 
           tar -czf "/src/build/packages/sdk/$ARCHIVE" -C "$prefix" .
           SCRIPT
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cfx-sdk-${{ matrix.distro }}-x86_64
           path: build/packages/sdk/${{ matrix.asset }}
@@ -277,17 +292,17 @@ jobs:
     needs: [version, build-library, build-linux-sdk]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.21.x"
           cache: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-*
           path: bindings/javascript/prebuilds
@@ -296,7 +311,7 @@ jobs:
         env:
           CFX_VERSION_TAG: ${{ needs.version.outputs.tag }}
           CFX_VERSION_DISTANCE: "0"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vsix-*
           path: build/packages/vscode
@@ -305,8 +320,8 @@ jobs:
         working-directory: build/packages/npm
         run: |
           echo '### npm package SHA-256' >> "$GITHUB_STEP_SUMMARY"
-          sha256sum *.tgz >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+          sha256sum -- *.tgz >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cfx-packages
           path: build/packages/
@@ -316,23 +331,23 @@ jobs:
     needs: [version, package]
     strategy:
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26-intel, macos-latest, windows-2022]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26-intel, macos-26, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cfx-packages
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cfx-wheel-${{ matrix.os }}
           path: dist
@@ -376,7 +391,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cfx-*
           path: dist
@@ -391,7 +406,7 @@ jobs:
           find . -path ./release-assets -prune -o -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.whl' -o -name '*.tgz' -o -name '*.vsix' \) \
             -exec cp '{}' release-assets/ \;
           cd release-assets
-          sha256sum * > SHA256SUMS
+          sha256sum -- * > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" --notes "SDK archives include cfxq, C and C++ libraries, headers and CMake files. Wheels include the C runtime. Verify downloads with SHA256SUMS."
 
@@ -403,14 +418,14 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: editors/vscode
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cfx-packages
           path: dist
@@ -430,10 +445,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cfx-packages
           path: dist

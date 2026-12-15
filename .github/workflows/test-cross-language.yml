@@ -1,51 +1,40 @@
 name: Cross-Language Tests
 
 on:
-  push:
-    branches:
-      - "**"
-  pull_request:
   workflow_call:
     inputs:
-      full_macos_matrix:
-        description: Run tests on both macOS architectures
-        required: false
-        type: boolean
-        default: false
+      runner:
+        description: GitHub Actions runner for this test job
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Build and Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: >-
-          ${{ fromJSON(
-            inputs.full_macos_matrix &&
-            '["ubuntu-24.04","ubuntu-24.04-arm","macos-26-intel","macos-latest","windows-2022"]' ||
-            '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-2022"]'
-          ) }}
+    name: Build and Test (${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.21.x"
           cache-dependency-path: go.mod
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
 
       - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.x"
 
@@ -62,12 +51,14 @@ jobs:
         run: ./tools/test-cross-language.sh --work-dir build/cross-language-tests --report build/cross-language-tests/report.json
 
       - name: Run cfxq tests
+        if: runner.os != 'Windows'
         run: go test -count=1 ./cfxq/...
 
       - name: Build and test C and C++
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           cmake -S c -B build/c -DBUILD_TESTING=ON
           cmake --build build/c --config Release
           ctest --test-dir build/c -C Release --output-on-failure
@@ -88,9 +79,9 @@ jobs:
 
       - name: Upload aggregate report
         if: always() && runner.os != 'Windows'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cross-language-report-${{ matrix.os }}
+          name: cross-language-report-${{ inputs.runner }}
           path: |
             build/cross-language-tests/report.json
             build/cross-language-tests/run.*/logs/

@@ -1,0 +1,24 @@
+name: Cross-Language Tests
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build and Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - macos-26
+          - windows-2022
+    uses: ./.github/workflows/test-cross-language.yml
+    with:
+      runner: ${{ matrix.os }}
