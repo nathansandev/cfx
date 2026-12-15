@@ -263,7 +263,7 @@ jobs:
 
           sh /src/tools/generate-version.sh go
           mkdir -p "$prefix/bin" "$prefix/share/cfx"
-          CGO_ENABLED=0 go build -tags cfx_version_generated -ldflags="-s -w" \
+          CGO_ENABLED=0 go build -buildvcs=false -tags cfx_version_generated -ldflags="-s -w" \
             -o "$prefix/bin/cfxq" ./cfxq
           cp /src/LICENSE "$prefix/share/cfx/LICENSE"
           sh /src/tools/prepare-file-type-assets.sh Linux "$prefix"
