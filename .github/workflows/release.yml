@@ -59,11 +59,11 @@ jobs:
         include:
           - os: ubuntu-24.04
             arch: X64
-            asset: cfx-linux-x86_64.tar.gz
+            asset: ""
             vscode_target: linux-x64
           - os: ubuntu-24.04-arm
             arch: ARM64
-            asset: cfx-linux-arm64.tar.gz
+            asset: cfx-ubuntu-arm64.tar.gz
             vscode_target: linux-arm64
           - os: macos-26-intel
             arch: X64
@@ -90,6 +90,7 @@ jobs:
           cache: false
 
       - name: Build and package the libraries and cfxq
+        if: matrix.asset != ''
         shell: bash
         env:
           ARCHIVE: ${{ matrix.asset }}
@@ -122,6 +123,7 @@ jobs:
           fi
 
       - name: Upload release archive
+        if: matrix.asset != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.asset }}
@@ -176,8 +178,101 @@ jobs:
           path: build/python/wheels/*.whl
           if-no-files-found: error
 
+  build-linux-sdk:
+    name: Build Linux SDK (${{ matrix.distro }}, x86_64)
+    needs: [version, test-cross-language]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: ubuntu
+            image: ubuntu:24.04
+            asset: cfx-ubuntu-x86_64.tar.gz
+          - distro: debian
+            image: debian:stable-slim
+            asset: cfx-debian-x86_64.tar.gz
+          - distro: fedora
+            image: fedora:latest
+            asset: cfx-fedora-x86_64.tar.gz
+    env:
+      CFX_VERSION_TAG: ${{ needs.version.outputs.tag }}
+      CFX_VERSION_COMMIT: ${{ github.sha }}
+      CFX_VERSION_DIRTY: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, verify, and package the distro SDK
+        env:
+          DISTRO: ${{ matrix.distro }}
+          DISTRO_IMAGE: ${{ matrix.image }}
+          ARCHIVE: ${{ matrix.asset }}
+        run: |
+          docker run --rm -i --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/src" --workdir /src \
+            --env DISTRO --env ARCHIVE \
+            --env CFX_VERSION_TAG --env CFX_VERSION_COMMIT --env CFX_VERSION_DIRTY \
+            "$DISTRO_IMAGE" sh -eu <<'SCRIPT'
+          case "$DISTRO" in
+            ubuntu|debian)
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                build-essential cmake git golang-go make tar
+              ;;
+            fedora)
+              dnf install -y cmake gcc gcc-c++ git golang make tar gzip
+              ;;
+            *)
+              echo "Unsupported Linux distro: $DISTRO" >&2
+              exit 2
+              ;;
+          esac
+
+          prefix=/src/build/staging/sdk
+          mkdir -p "$prefix" /src/build/packages/sdk
+          cmake -S /src/c -B /src/build/c \
+            -DCMAKE_INSTALL_PREFIX="$prefix" \
+            -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /src/build/c --config Release
+          cmake --install /src/build/c --config Release
+
+          cmake -S /src/cpp -B /src/build/cpp \
+            -DCMAKE_INSTALL_PREFIX="$prefix" \
+            -DCFX_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build /src/build/cpp --config Release
+          cmake --install /src/build/cpp --config Release
+
+          sh /src/tools/generate-version.sh go
+          mkdir -p "$prefix/bin" "$prefix/share/cfx"
+          CGO_ENABLED=0 go build -tags cfx_version_generated -ldflags="-s -w" \
+            -o "$prefix/bin/cfxq" ./cfxq
+          cp /src/LICENSE "$prefix/share/cfx/LICENSE"
+          sh /src/tools/prepare-file-type-assets.sh Linux "$prefix"
+
+          printf 'port = 8080\n' > /tmp/cfx-valid.conf
+          "$prefix/bin/cfxq" --mode cfx empty - < /tmp/cfx-valid.conf
+          printf 'port = 1\nport = 2\n' > /tmp/cfx-duplicate.conf
+          set +e
+          "$prefix/bin/cfxq" --mode cfx empty - < /tmp/cfx-duplicate.conf
+          status=$?
+          set -e
+          if [ "$status" -ne 1 ]; then
+            echo "Expected duplicate-key validation to fail with exit code 1; got $status"
+            exit 1
+          fi
+
+          tar -czf "/src/build/packages/sdk/$ARCHIVE" -C "$prefix" .
+          SCRIPT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cfx-sdk-${{ matrix.distro }}-x86_64
+          path: build/packages/sdk/${{ matrix.asset }}
+          if-no-files-found: error
+
   package:
-    needs: [version, build-library]
+    needs: [version, build-library, build-linux-sdk]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
