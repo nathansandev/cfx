@@ -17,11 +17,6 @@ A **config** contains parsed values. A **syntax document** retains the source so
 edits can preserve comments and formatting. A **table** is a collection of
 key-value pairs. A **section** is a named block in the source.
 
-The C++, Go, and Rust packages are independent native implementations. The C
-library is also the sole provider of the experimental C ABI; the Python and
-JavaScript/TypeScript packages are bindings over that ABI and do not contain
-their own parsers.
-
 ## C
 
 Include `cfx.h`. ABI 0.2 uses separate opaque handles for parsed values and
@@ -70,9 +65,9 @@ calling `value()` or `error_value()`. [Using CFX from C++](using-in-cpp.md) ·
 
 Import `github.com/nathansandev/cfx/go` as package `cfx`. Use `ParseBytes` or
 `ParseReader` to inspect values, `Unmarshal` to decode into Go data, or
-`ParseSyntaxBytes` to retain source for editing. Run `go doc -all ./go` from the
-repository root for signatures, exported fields, and constants.
-[Using CFX from Go](using-in-go.md) · [Package source](../go/)
+`ParseSyntaxBytes` to retain source for editing. Use `go doc` in your project
+for complete signatures, exported fields, and constants.
+[Using CFX from Go](using-in-go.md)
 
 | Area | Types and operations |
 | --- | --- |
@@ -95,8 +90,7 @@ components of an assignment path directly.
 Use the `cfx` crate. `Config` exposes semantic values, while `SyntaxDocument`
 adds syntax nodes and tokens for source inspection and editing. `OwnedValue`
 stores a value and `Value<'doc>` borrows one.
-[Using CFX from Rust](using-in-rust.md) ·
-[Rust crate API definitions](../rust/src/lib.rs)
+[Using CFX from Rust](using-in-rust.md)
 
 | Area | Types and operations |
 | --- | --- |
@@ -112,9 +106,8 @@ stores a value and `Value<'doc>` borrows one.
 
 ## Python
 
-Import the `cfx` package from `bindings/python/src`. It uses the standard
-library `ctypes` module over shared `libcfx`, requires Python 3.9 or later, and
-ships `py.typed`. [Using CFX from Python](using-in-python.md) ·
+Import the `cfx` package. It requires Python 3.9 or later and ships `py.typed`.
+[Using CFX from Python](using-in-python.md) ·
 [C ABI specification](c-abi-specification.md)
 
 | Area | Types and operations |
@@ -126,9 +119,8 @@ ships `py.typed`. [Using CFX from Python](using-in-python.md) ·
 
 ## JavaScript and TypeScript
 
-Import the `cfx` package from `bindings/javascript`. It targets Node.js 20 or
-later and provides dual ESM and CommonJS runtime exports over a pure-C Node-API
-v8 addon, with strict TypeScript declarations.
+Import the `cfx` package in Node.js 20 or later. It supports ESM and CommonJS,
+with TypeScript declarations for both.
 [Using CFX from JavaScript and TypeScript](using-in-javascript.md) ·
 [C ABI specification](c-abi-specification.md)
 

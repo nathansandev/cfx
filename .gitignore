@@ -29,10 +29,7 @@ __pycache__/
 
 # Local development notes and scratch files
 tmp/
-/dev/README.md
-/dev/archive/
-/dev/plans/
-/dev/docs/shared-semantic-and-api-contract.md
+/dev/
 
 # Local distribution artifacts
 /bindings/python/src/*.egg-info/

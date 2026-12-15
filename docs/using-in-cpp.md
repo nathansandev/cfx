@@ -15,35 +15,6 @@ Configure with `-DCMAKE_PREFIX_PATH="$HOME/.local"` on Linux and macOS, or
 `-DCMAKE_PREFIX_PATH="$env:LOCALAPPDATA/CFX"` in PowerShell when using the
 default installation prefix.
 
-## Run the example
-
-From the repository root, run the [bundled example](../cpp/examples/) with
-CMake 3.20 or later and a C++20 compiler. These commands use a POSIX shell and a
-single-config CMake generator.
-
-```sh
-cmake -S cpp -B build/cpp-quickstart-lib \
-  -DCFX_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF \
-  -DCMAKE_INSTALL_PREFIX="$PWD/build/cpp-quickstart-install"
-cmake --build build/cpp-quickstart-lib
-cmake --install build/cpp-quickstart-lib
-cmake -S cpp/examples -B build/cpp-quickstart-example \
-  -DCMAKE_PREFIX_PATH="$PWD/build/cpp-quickstart-install"
-cmake --build build/cpp-quickstart-example
-./build/cpp-quickstart-example/cfx_cpp_consumer
-```
-
-The example prints `8080`.
-
-## Project integration
-
-The [release installer](../README.md#install) provides the `CFXCpp` CMake
-package. Use the installer’s prefix as `CMAKE_PREFIX_PATH` and link the
-[exported CMake target](#link-an-installed-library-with-cmake).
-
-To compile CFX from source, add `cpp/src/cfx.cpp` to the build and
-`cpp/include/` to the include path. Compile with C++20.
-
 ## Parse configuration from memory
 
 `cfx::parse_text` parses a configuration document from memory. The program
@@ -153,38 +124,4 @@ port  = 9000 # HTTP listener
 
 Write the returned text to the file to save the edit.
 
-## Link an installed library with CMake
-
-These commands build a static CFX library and install it to a local prefix.
-
-```sh
-cfx_source=/path/to/cfx
-cfx_prefix="$PWD/cfx-install"
-cmake -S "$cfx_source/cpp" -B cfx-build \
-  -DCFX_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX="$cfx_prefix"
-cmake --build cfx-build
-cmake --install cfx-build
-```
-
-After declaring the application target in `CMakeLists.txt`, add the following
-package and link directives. Replace `app` with the application target name.
-
-```cmake
-find_package(CFXCpp CONFIG REQUIRED)
-target_link_libraries(app PRIVATE cfx::cpp)
-```
-
-Configure and build from the application's source directory. Set
-`CMAKE_PREFIX_PATH` to the CFX installation prefix.
-
-```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH="$cfx_prefix"
-cmake --build build
-```
-
-For a shared library, repeat the installation with `-DBUILD_SHARED_LIBS=ON` and
-choose a separate build directory and install prefix. Configure the application
-against that prefix. On Linux, if the loader cannot find the library, add the
-installed library directory to `LD_LIBRARY_PATH` when running the app.
-
-See the [standalone consumer example](../cpp/examples/) for a complete project.
+For a complete application, see the [standalone C++ example](../cpp/examples/).

@@ -1,0 +1,3 @@
+# Specification fixtures are byte-exact test data. Preserve LF and intentional
+# CRLF bytes on Windows checkouts instead of applying autocrlf conversion.
+tests/fixtures/spec/** -text

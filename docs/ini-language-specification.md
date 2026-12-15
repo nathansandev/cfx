@@ -1,7 +1,3 @@
-______________________________________________________________________
-
-## title: "INI Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: INI
-
 # INI Language Specification
 
 This specification defines the INI dialect for `.ini` files. A document contains
@@ -53,8 +49,7 @@ consequences. Rules without these keywords still apply.
 ### Value types
 
 Implementations MUST use the identifiers below when naming value types in
-portable APIs, error reports, test fixtures, or saved forms of the parsed
-result.
+portable APIs, error reports, or saved forms of the parsed result.
 
 | Stable identifier | Meaning | Produced by INI |
 | --- | --- | --- |
@@ -386,7 +381,7 @@ INI does not define:
 The INI dialect defined here is independent of CFX, Python `configparser`, and
 EditorConfig.
 
-| Source | Owner | Scope and relevant behavior | Review date |
-| --- | --- | --- | --- |
-| [Python `configparser`](https://docs.python.org/3/library/configparser.html) | Python Software Foundation and Python core developers | A configurable INI-like parser with selectable delimiters, comments, duplicate handling, case transformation, interpolation, and continuations. | 2026-08-29 |
-| [EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) | EditorConfig Team | An INI-like application format with sections, `=` pairs, comment lines, trimmed values, globs, discovery, and precedence. | 2026-08-29 |
+| Source | Relevant behavior |
+| --- | --- |
+| [Python `configparser`](https://docs.python.org/3/library/configparser.html) | A configurable INI-like parser with selectable delimiters, comments, duplicate handling, case transformation, interpolation, and continuations. |
+| [EditorConfig Specification 0.17.2](https://spec.editorconfig.org/) | An INI-like application format with sections, `=` pairs, comment lines, trimmed values, globs, discovery, and precedence. |

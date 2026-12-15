@@ -36,11 +36,20 @@ mkdirSync(staging, { recursive: true });
 const stage = mkdtempSync(resolve(staging, target + "-"));
 try {
   for (const entry of [".vscodeignore", "README.md", "CHANGELOG.md", "LICENSE", "extension.js", "editing.js",
-    "language-configuration.json", "icons", "snippets", "syntaxes"]) {
+    "language-configuration.json", "snippets", "syntaxes"]) {
     cpSync(resolve(editor, entry), resolve(stage, entry), { recursive: true });
   }
+  mkdirSync(resolve(stage, "icons"), { recursive: true });
+  cpSync(resolve(root, "icons/cfx-dark-background.png"), resolve(stage, "icons/cfx-dark-background.png"));
+  cpSync(resolve(root, "icons/256px/cfx-file.png"), resolve(stage, "icons/cfx-file.png"));
   const manifest = JSON.parse(readFileSync(resolve(editor, "package.json"), "utf8"));
   manifest.version = version;
+  manifest.icon = "./icons/cfx-dark-background.png";
+  const cfxLanguage = manifest.contributes.languages.find(({ id }) => id === "cfx");
+  cfxLanguage.icon = {
+    light: "./icons/cfx-file.png",
+    dark: "./icons/cfx-file.png",
+  };
   delete manifest.scripts;
   delete manifest.devDependencies;
   writeFileSync(resolve(stage, "package.json"), JSON.stringify(manifest, null, 2) + "\n");

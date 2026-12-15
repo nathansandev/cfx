@@ -1,7 +1,3 @@
-______________________________________________________________________
-
-## title: "CONF Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: CONF
-
 # CONF Language Specification
 
 CONF is a line-oriented configuration language for `.conf` files. A document
@@ -53,8 +49,7 @@ consequences. Rules without these keywords still apply.
 ### Value types
 
 Implementations MUST use the identifiers below when naming value types in
-portable APIs, error reports, test fixtures, or saved forms of the parsed
-result.
+portable APIs, error reports, or saved forms of the parsed result.
 
 | Stable identifier | Meaning | Produced by CONF |
 | --- | --- | --- |
@@ -367,7 +362,7 @@ CONF does not define:
 CONF is independent of CFX and application-specific `.conf` formats such as
 Apache and NGINX configuration.
 
-| Source | Owner | Scope and relevant behavior | Review date |
-| --- | --- | --- | --- |
-| [Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html) | Apache Software Foundation | Apache server directives, line continuation, quoting, includes, and expansion. | 2026-08-29 |
-| [NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX / F5 | NGINX directives terminated by semicolons, nested brace blocks, contexts, and hash comments. | 2026-08-29 |
+| Source | Relevant behavior |
+| --- | --- |
+| [Apache configuration files](https://httpd.apache.org/docs/2.4/configuring.html) | Apache server directives, line continuation, quoting, includes, and expansion. |
+| [NGINX Beginner's Guide](https://nginx.org/en/docs/beginners_guide.html) | NGINX directives terminated by semicolons, nested brace blocks, contexts, and hash comments. |

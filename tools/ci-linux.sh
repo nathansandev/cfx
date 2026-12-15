@@ -63,6 +63,7 @@ sh tools/generate-version.sh go
 mkdir -p "$CI_DIR/sdk/bin" "$CI_DIR/sdk/share/cfx" "$CI_DIR/packages/sdk"
 CGO_ENABLED=0 go build -tags cfx_version_generated -ldflags="-s -w" -o "$CI_DIR/sdk/bin/cfxq" ./cfxq
 cp LICENSE "$CI_DIR/sdk/share/cfx/LICENSE"
+sh tools/prepare-file-type-assets.sh Linux "$CI_DIR/sdk"
 tar -czf "$CI_DIR/packages/sdk/cfx-linux-x86_64.tar.gz" -C "$CI_DIR/sdk" .
 
 step "Build the Linux Python wheel and Node native module"

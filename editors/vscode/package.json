@@ -29,11 +29,13 @@
     "commands": [
       {
         "command": "cfx.validate",
-        "title": "CFX: Validate Document"
+        "title": "CFX: Validate Document",
+        "icon": "$(check)"
       },
       {
         "command": "cfx.format",
-        "title": "CFX: Format Document"
+        "title": "CFX: Format Document",
+        "icon": "$(indent)"
       }
     ],
     "languages": [
@@ -49,8 +51,8 @@
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./icons/cfx-light.svg",
-          "dark": "./icons/cfx-dark.svg"
+          "light": "../../icons/256px/cfx-file.png",
+          "dark": "../../icons/256px/cfx-file.png"
         }
       }
     ],
@@ -85,5 +87,5 @@
   "scripts": {
     "package": "node package.mjs"
   },
-  "icon": "icons/cfx.png"
+  "icon": "../../icons/cfx-dark-background.png"
 }

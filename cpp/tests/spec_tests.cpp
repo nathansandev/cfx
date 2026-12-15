@@ -244,6 +244,7 @@ bool check_case(const language_info& language, const fs::path& category,
     std::istringstream settings(read_bytes(limits));
     std::string line;
     while (std::getline(settings, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
       const auto equal = line.find('=');
       if (equal == std::string::npos) continue;
       std::size_t number{};

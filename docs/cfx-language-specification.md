@@ -1,7 +1,3 @@
-______________________________________________________________________
-
-## title: "CFX Language Specification" created: 2026-08-29 last_updated: 2026-12-06 language: CFX
-
 # CFX Language Specification
 
 CFX (Config Format eXtended) is a typed configuration language for `.cfx`
@@ -252,8 +248,7 @@ line ending.
 ## Values and tables
 
 Implementations MUST use the identifiers below when naming value types in
-portable APIs, error reports, test fixtures, or saved forms of the parsed
-result.
+portable APIs, error reports, or saved forms of the parsed result.
 
 | Stable identifier | Meaning |
 | --- | --- |
@@ -501,10 +496,7 @@ message text or any number an implementation assigns to the code.
 | `unsupported-representation` | Writing a value would change its CFX meaning. | No source position is required. |
 
 A parser that reports a categorized parse error MUST use one of the category
-spellings listed above. In the C implementation, float candidates of 256 bytes
-or more exceed the conversion buffer. The library returns
-`CFX_STATUS_UNSUPPORTED_REPRESENTATION` before numeric conversion or underflow
-classification.
+spellings listed above.
 
 ## Resource limits
 

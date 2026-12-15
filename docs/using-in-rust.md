@@ -2,39 +2,14 @@
 
 ## Install with Cargo
 
-From your application directory, add the crate from [GitHub](https://github.com/nathansandev/cfx/tree/main/rust).
+From your application directory, add the crate from GitHub:
 
 ```sh
 cargo add cfx --git https://github.com/nathansandev/cfx.git --tag v0.2.0
 ```
 
-Cargo finds the crate under `rust/`. The build script uses `sh` to resolve the
-version. Save the [parsing example](#parse-configuration-from-memory) as
-`src/main.rs` and run `cargo run`.
-
-## Run the example
-
-From the repository root, run the [bundled example](../rust/examples/) with
-Cargo and a Rust toolchain that supports edition 2021.
-
-```sh
-cargo run --quiet --manifest-path rust/examples/Cargo.toml
-```
-
-The example prints `8080`.
-
-## Project integration
-
-The equivalent dependency in `Cargo.toml` is
-
-```toml
-[dependencies]
-cfx = { git = "https://github.com/nathansandev/cfx.git", tag = "v0.2.0" }
-```
-
-For a local checkout, set the dependency to
-`cfx = { path = "/path/to/cfx/rust" }`. The path must refer to the directory
-containing the crate’s `Cargo.toml`.
+Save the [parsing example](#parse-configuration-from-memory) as `src/main.rs`
+and run `cargo run`.
 
 ## Parse configuration from memory
 

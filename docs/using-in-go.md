@@ -2,28 +2,17 @@
 
 ## Install with Go modules
 
-In your application directory, initialize a module with `go mod init example.com/app`
-if it has no `go.mod`. Fetch the [Go package](https://github.com/nathansandev/cfx/tree/main/go)
-using the release tag or replace `v0.2.0` with `latest`.
+In your application directory, initialize a module with
+`go mod init example.com/app` if it does not already contain a `go.mod` file.
+Then add CFX with Go modules:
 
 ```sh
 go get github.com/nathansandev/cfx/go@v0.2.0
 ```
 
-Import `"github.com/nathansandev/cfx/go"`. The package name is `cfx`.
-Save the [parsing example](#parse-configuration-from-memory) as `main.go`
-and run `go run .`.
-
-## Run the example
-
-From the repository root, run the [bundled example](../go/examples/) with
-Go 1.21 or later.
-
-```sh
-(cd go/examples && go run .)
-```
-
-The example prints `8080`.
+Import `github.com/nathansandev/cfx/go` as package `cfx`. Save the
+[parsing example](#parse-configuration-from-memory) as `main.go` and run
+`go run .`.
 
 ## Parse configuration from memory
 

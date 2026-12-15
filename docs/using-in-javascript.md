@@ -2,20 +2,24 @@
 
 ## Install with npm
 
-In a Node.js 20+ project, install [@nathansan/cfx](https://www.npmjs.com/package/@nathansan/cfx).
-JavaScript and TypeScript use the same package. It includes native code,
-ES module and CommonJS entry points, and declarations for both.
+In a Node.js 20 or later project, install
+[@nathansan/cfx](https://www.npmjs.com/package/@nathansan/cfx). JavaScript and
+TypeScript use the same package, with ES module and CommonJS entry points and
+declarations for both.
 
 ```sh
 npm install @nathansan/cfx
 ```
 
-Version 0.1.0 supports Linux x64 with glibc. The 0.2.0 release also targets
-Linux ARM64, macOS Intel and Apple silicon, and Windows x64. No separate CFX
-SDK is required.
+Release packages target Linux x64 and ARM64, macOS Intel and Apple silicon, and
+Windows x64. No separate CFX SDK is required.
 
 Save this as `app.mjs` and run `node app.mjs`. For CommonJS, save it as
-`app.cjs` and replace the import with `const { Mode, parseBytes } = require("@nathansan/cfx");`.
+`app.cjs` and replace the import with:
+
+```js
+const { Mode, parseBytes } = require("@nathansan/cfx");
+```
 
 ```js
 import { Mode, parseBytes } from "@nathansan/cfx";
@@ -40,36 +44,6 @@ npm install --save-dev typescript
 npx tsc app.mts --strict --module NodeNext --target ES2022 --outDir dist
 node dist/app.mjs
 ```
-
-## Run the example
-
-Build the addon with local Node headers and run the
-[bundled example](../bindings/javascript/examples/basic.mjs) from the package
-directory.
-
-```sh
-node bindings/javascript/scripts/build-native.mjs --build-dir build/js-native
-cd bindings/javascript
-CFX_NODE_ADDON_PATH="$PWD/../../build/js-native/cfx_napi.node" \
-  node examples/basic.mjs
-```
-
-The example prints `8080`. `examples/basic.cjs` uses CommonJS, and
-`examples/basic.ts` runs on Node 22.18 or later with native type stripping.
-
-## Project integration
-
-The loader checks `CFX_NODE_ADDON_PATH` first, then the installed
-`prebuilds/<platform>-<architecture>/` directory. In a source checkout
-without prebuilds it searches the package-local `build/` and the repository
-`build/js-native/` directories. Build it
-offline with CMake and the local Node headers; the build script looks for
-`CFX_NODE_INCLUDE_DIR` and then `<node-prefix>/include/node`. It never downloads
-headers or native binaries. A missing addon fails with an actionable
-`CfxAddonLoadError`.
-
-Package exports provide `import` and `require` entries over a single CommonJS
-runtime graph, so class identity is shared across module systems.
 
 ## Parse configuration from memory
 

@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +8,10 @@
 
 #ifndef CFX_SOURCE_DIR
 #define CFX_SOURCE_DIR "."
+#endif
+
+#ifndef CFX_SPEC_FIXTURE_MANIFEST
+#define CFX_SPEC_FIXTURE_MANIFEST "spec-fixtures.txt"
 #endif
 
 static char *read_file(const char *path, uint64_t *size) {
@@ -348,91 +351,48 @@ static int run_fixture(cfx_instance_t *instance, const char *language, const cha
     return okay;
 }
 
-static int compare_stems(const void *left, const void *right) {
-    return strcmp(*(const char *const *)left, *(const char *const *)right);
-}
-
-static int collect_source_stems(const char *directory, const char *extension, char ***stems_out, size_t *count_out) {
-    DIR *dir = opendir(directory);
-    if (!dir) return 0;
-    char **stems = NULL;
-    size_t count = 0;
-    size_t capacity = 0;
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        const char *dot = strrchr(entry->d_name, '.');
-        if (!dot || strcmp(dot, extension) != 0) continue;
-        size_t length = (size_t)(dot - entry->d_name);
-        if (length == 0 || length >= 256) {
-            closedir(dir);
-            for (size_t i = 0; i < count; ++i) free(stems[i]);
-            free(stems);
-            return 0;
-        }
-        char *stem = (char *)malloc(length + 1);
-        if (!stem) {
-            closedir(dir);
-            for (size_t i = 0; i < count; ++i) free(stems[i]);
-            free(stems);
-            return 0;
-        }
-        memcpy(stem, entry->d_name, length);
-        stem[length] = 0;
-        if (count == capacity) {
-            size_t next = capacity ? capacity * 2 : 16;
-            char **grown = (char **)realloc(stems, next * sizeof(char *));
-            if (!grown) {
-                free(stem);
-                closedir(dir);
-                for (size_t i = 0; i < count; ++i) free(stems[i]);
-                free(stems);
-                return 0;
-            }
-            stems = grown;
-            capacity = next;
-        }
-        stems[count++] = stem;
-    }
-    closedir(dir);
-    qsort(stems, count, sizeof(char *), compare_stems);
-    *stems_out = stems;
-    *count_out = count;
-    return 1;
-}
-
 int main(void) {
     cfx_instance_t *instance = NULL;
     assert(cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL) == CFX_STATUS_OK);
-    const char *languages[] = {"conf", "ini", "cfx"};
-    const char *categories[] = {"valid", "invalid", "canonical", "lossless", "limits"};
     int failures = 0;
-    for (size_t l = 0; l < 3; ++l) {
-        for (size_t c = 0; c < 5; ++c) {
-            char directory[512];
-            (void)snprintf(directory, sizeof(directory), "%s/tests/fixtures/spec/%s/%s", CFX_SOURCE_DIR, languages[l], categories[c]);
-            const char *extension = !strcmp(languages[l], "conf") ? ".conf" : !strcmp(languages[l], "ini") ? ".ini" : ".cfx";
-            char **stems = NULL;
-            size_t stem_count = 0;
-            if (!collect_source_stems(directory, extension, &stems, &stem_count)) {
-                fprintf(stderr, "CFX_DISCOVERY failed %s/%s: missing or unreadable category directory\n", languages[l], categories[c]);
-                failures += 1;
-                continue;
-            }
-            for (size_t i = 0; i < stem_count; ++i) {
-                char case_id[512];
-                (void)snprintf(case_id, sizeof(case_id), "%s/%s/%s", languages[l], categories[c], stems[i]);
-                int okay = run_fixture(instance, languages[l], categories[c], stems[i]);
-                printf("CFX_CASE %s %s\n", case_id, okay ? "passed" : "failed");
-                fflush(stdout);
-                if (!okay) {
-                    fprintf(stderr, "CFX_CASE %s failed\n", case_id);
-                    failures += 1;
-                }
-                free(stems[i]);
-            }
-            free(stems);
+    FILE *manifest = fopen(CFX_SPEC_FIXTURE_MANIFEST, "rb");
+    if (!manifest) {
+        fprintf(stderr, "CFX_DISCOVERY failed: cannot open fixture manifest %s\n",
+                CFX_SPEC_FIXTURE_MANIFEST);
+        cfx_instance_release(instance);
+        return 1;
+    }
+    char line[768];
+    while (fgets(line, sizeof(line), manifest)) {
+        size_t length = strlen(line);
+        while (length > 0 && (line[length - 1] == '\n' || line[length - 1] == '\r')) {
+            line[--length] = 0;
+        }
+        char *language = line;
+        char *category = strchr(language, '\t');
+        if (category) *category++ = 0;
+        char *name = category ? strchr(category, '\t') : NULL;
+        if (name) *name++ = 0;
+        if (!*language || !category || !*category || !name || !*name || strchr(name, '\t')) {
+            fprintf(stderr, "CFX_DISCOVERY failed: malformed fixture manifest entry\n");
+            failures += 1;
+            continue;
+        }
+        char case_id[512];
+        (void)snprintf(case_id, sizeof(case_id), "%s/%s/%s", language, category, name);
+        int okay = run_fixture(instance, language, category, name);
+        printf("CFX_CASE %s %s\n", case_id, okay ? "passed" : "failed");
+        fflush(stdout);
+        if (!okay) {
+            fprintf(stderr, "CFX_CASE %s failed\n", case_id);
+            failures += 1;
         }
     }
+    if (ferror(manifest)) {
+        fprintf(stderr, "CFX_DISCOVERY failed: unable to read fixture manifest\n");
+        failures += 1;
+    }
+    fclose(manifest);
     assert(cfx_instance_release(instance) == CFX_STATUS_OK);
     return failures ? 1 : 0;
 }

@@ -29,6 +29,24 @@ try {
     if ($entries -notcontains $bin) {
         [Environment]::SetEnvironmentVariable('Path', (($entries + $bin) -join ';'), 'User')
     }
+
+    $extensionKey = 'HKCU:\Software\Classes\.cfx'
+    New-Item -Path $extensionKey -Force | Out-Null
+    $icon = [System.IO.Path]::GetFullPath((Join-Path $prefix 'share\cfx\icons\cfx-file.ico'))
+    $iconKey = Join-Path $extensionKey 'DefaultIcon'
+    New-Item -Path $iconKey -Force | Out-Null
+    Set-Item -Path $iconKey -Value ('"' + $icon + '"')
+
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CfxShell {
+    [DllImport("Shell32.dll")]
+    public static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+}
+'@
+    [CfxShell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
+
     Write-Output "Installed CFX into $prefix"
     Write-Output 'Open a new terminal to use cfxq.'
 } finally {

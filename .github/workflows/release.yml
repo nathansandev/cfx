@@ -113,6 +113,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe_suffix=.exe; else exe_suffix=; fi
           CGO_ENABLED=0 go build -tags cfx_version_generated -ldflags="-s -w" -o "build/staging/sdk/bin/cfxq$exe_suffix" ./cfxq
           cp LICENSE build/staging/sdk/share/cfx/LICENSE
+          sh tools/prepare-file-type-assets.sh "$RUNNER_OS" build/staging/sdk
 
           if [[ "$RUNNER_OS" == Windows ]]; then
             (cd build/staging/sdk && cmake -E tar cfv "$GITHUB_WORKSPACE/build/packages/sdk/$ARCHIVE" --format=zip .)

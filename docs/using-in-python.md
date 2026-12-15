@@ -2,9 +2,8 @@
 
 ## Install with pip from GitHub
 
-Use Python 3.9 or later in a virtual environment. Building the
-[Python binding](https://github.com/nathansandev/cfx/tree/main/bindings/python)
-requires Git, a POSIX shell (`sh`), CMake 3.16+ and a C17 compiler.
+Use Python 3.9 or later in a virtual environment. Installing from GitHub
+requires Git, a POSIX shell (`sh`), CMake 3.16 or later, and a C17 compiler.
 
 ```sh
 python -m venv .venv
@@ -15,7 +14,7 @@ python -m pip install "cfx @ git+https://github.com/nathansandev/cfx.git@v0.2.0#
 In PowerShell, activate with `.\.venv\Scripts\Activate.ps1`. To skip compilation,
 download a wheel for your platform from [GitHub Releases](https://github.com/nathansandev/cfx/releases)
 and run `python -m pip install ./FILE.whl` with the downloaded filename.
-Both installation methods include the C library loaded through `ctypes`.
+Both installation methods include the native runtime required by the package.
 
 ```python
 from cfx import Mode, parse_bytes
@@ -24,42 +23,10 @@ with parse_bytes(b"port = 8080", Mode.CFX) as config:
     print(config.lookup("port").integer)
 ```
 
-## Run the example
+## Type checking
 
-Build the shared C library and run the
-[bundled example](../bindings/python/examples/basic.py) with Python 3.9 or later
-from the repository root.
-
-```sh
-cmake -S c -B build/python-libcfx -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
-cmake --build build/python-libcfx
-CFX_LIB_PATH="$PWD/build/python-libcfx/libcfx.so" \
-  PYTHONPATH="$PWD/bindings/python/src" \
-  python3 bindings/python/examples/basic.py
-```
-
-On macOS the library is `libcfx.dylib`; on Windows it is `cfx.dll`. The example
-prints `8080`.
-
-## Project integration
-
-Add `bindings/python/src` to `PYTHONPATH`, or install the package with
-`python3 -m pip install --no-deps ./bindings/python`. The package includes
-`py.typed`, so type checkers consume its PEP 484 annotations without a stub
-package.
-
-The loader resolves `libcfx` deterministically and never downloads native
-binaries:
-
-1. the explicit `library_path` argument, when supplied;
-1. the `CFX_LIB_PATH` environment variable;
-1. a package-local `cfx/_native/` directory containing the platform library;
-1. the operating system search path (`ctypes.util.find_library` and platform
-   filenames).
-
-A missing library raises `CfxLibraryLoadError` with build instructions. The
-loader also rejects a library whose `cfx_abi_version()` differs from
-`0x00000002`.
+The package includes `py.typed`, so type checkers can use its PEP 484
+annotations without a separate stub package.
 
 ## Parse configuration from memory
 

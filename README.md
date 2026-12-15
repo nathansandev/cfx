@@ -82,7 +82,13 @@ Invoke-WebRequest https://raw.githubusercontent.com/nathansandev/cfx/main/script
 The Windows installer uses `%LOCALAPPDATA%\CFX` and adds its `bin` directory to
 your user `PATH`. Open a new terminal after installation. Set
 `CFX_INSTALL_PREFIX` before running either installer to use a different
-directory.
+directory. The installers register the `.cfx` file icon with the operating
+system. On Linux, the default `~/.local` install uses the standard
+user data directory; with a custom prefix, add its `share` directory to
+`XDG_DATA_DIRS` if the icon does not appear. On Windows, the icon registration
+does not change the default application for `.cfx` files. On macOS, CFX
+registers the icon without becoming the default application for opening `.cfx`
+files.
 
 ## Command-line tool
 

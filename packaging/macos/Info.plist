@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>cfx-filetype</string>
+  <key>CFBundleIconFile</key>
+  <string>cfx-file</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.nathansan.cfx-filetype</string>
+  <key>CFBundleName</key>
+  <string>CFX File Type</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeIconFile</key>
+      <string>cfx-file</string>
+      <key>CFBundleTypeName</key>
+      <string>CFX Configuration</string>
+      <key>CFBundleTypeRole</key>
+      <string>None</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>dev.nathansan.cfx</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.text</string>
+      </array>
+      <key>UTTypeDescription</key>
+      <string>CFX Configuration</string>
+      <key>UTTypeIconFiles</key>
+      <array>
+        <string>cfx-file</string>
+      </array>
+      <key>UTTypeIdentifier</key>
+      <string>dev.nathansan.cfx</string>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>cfx</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
