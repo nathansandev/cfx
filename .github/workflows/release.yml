@@ -44,6 +44,8 @@ jobs:
   test-cross-language:
     name: Cross-Language Tests
     uses: ./.github/workflows/test-cross-language.yml
+    with:
+      full_macos_matrix: true
 
   build-library:
     name: Build library and cfxq (${{ matrix.os }})
