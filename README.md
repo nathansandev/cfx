@@ -17,9 +17,16 @@
   <a href="https://github.com/nathansandev/cfx/releases">Releases</a>
 </p>
 
-CFX (Config Format eXtended) is a configuration library for C, C++, Go, Rust,
-Python, and JavaScript/TypeScript. Use it to look up values, serialize a new
-configuration, or change a single setting in an existing file.
+CFX is a configuration library for reading and editing CONF, INI, and CFX files
+in C, C++, Go, Rust, Python, and JavaScript/TypeScript. It provides consistent
+value lookup and serialization, and preserves comments and formatting when you
+edit an existing file.
+
+The C++, Go, and Rust packages are native implementations. Python and
+JavaScript/TypeScript use the C ABI from the C library. CFX handles typed values,
+dotted paths, nested sections, inline tables, arrays, and arrays of tables.
+Parsing is data-only: it does not follow include directives or expand
+placeholders.
 
 ## Quickstart
 
@@ -82,9 +89,8 @@ for a published tag that includes your package.
 
 C, C++, Go, and Rust each have a native implementation. Python and the
 [npm package](https://www.npmjs.com/package/@nathansan/cfx) use the C parser
-through the [experimental C ABI](docs/c-abi-specification.md). Both ship
-their native runtime in prebuilt packages. The npm package also includes
-TypeScript declarations.
+through the [C ABI](docs/c-abi-specification.md). Both ship their native runtime
+in prebuilt packages. The npm package also includes TypeScript declarations.
 
 ### Python from Git
 
@@ -143,8 +149,9 @@ For example, `port = 8080` produces a string in CONF and INI and an integer in C
 | [INI](docs/ini-language-specification.md) | Raw or quoted strings | One level of sections |
 | [CFX](docs/cfx-language-specification.md) | Strings, numbers, booleans, and null | Nested sections, dotted paths, arrays, inline tables, and arrays of tables |
 
-The parser follows the linked dialects and does not import files or expand
-placeholders. Other tools may interpret the same extensions differently.
+The parser follows the linked dialects; it does not follow include directives
+or expand placeholders. Other tools may interpret the same extensions
+differently.
 
 ## VS Code
 
