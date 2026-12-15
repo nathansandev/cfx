@@ -38,8 +38,13 @@ jobs:
         with:
           node-version: "22.x"
 
+      - name: Set up Python
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
       - name: Install JavaScript dev dependencies
-        if: runner.os != 'Windows'
         run: npm --prefix bindings/javascript ci --ignore-scripts
 
       - name: Generate German UTF-8 locale
@@ -76,6 +81,42 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: cargo test --manifest-path rust/Cargo.toml -- --nocapture
+
+      - name: Build C shared library for Python tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S c -B build/python-c -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/python-c --config Release
+          "CFX_LIB_PATH=$PWD/build/python-c/Release/cfx.dll" >> $env:GITHUB_ENV
+          "PYTHONPATH=$PWD/bindings/python/src" >> $env:GITHUB_ENV
+
+      - name: Run Python binding tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m unittest discover -s bindings/python/tests -p 'test_*.py'
+          python bindings/python/tests/test_spec.py
+
+      - name: Build JavaScript native addon on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $headers = Join-Path $env:RUNNER_TEMP "node-headers"
+          $version = node -p "process.versions.node"
+          $gyp = Join-Path (Split-Path (Get-Command node).Source) "node_modules/npm/node_modules/node-gyp/bin/node-gyp.js"
+          node $gyp install --devdir=$headers --target=$version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CFX_NODE_INCLUDE_DIR = "$headers/$version/include/node"
+          node bindings/javascript/scripts/build-native.mjs --build-dir build/js-native
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:CFX_NODE_ADDON_PATH = "$PWD/build/js-native/Release/cfx_napi.node"
+          npm --prefix bindings/javascript test
+          npm --prefix bindings/javascript run test:spec
+          npm --prefix bindings/javascript run typecheck
 
       - name: Upload aggregate report
         if: always() && runner.os != 'Windows'
