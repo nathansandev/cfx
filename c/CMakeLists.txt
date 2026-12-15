@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(cfx LANGUAGES C)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPkgConfig.cmake)
 
 function(cfx_enable_test_assertions target)
   if(MSVC)
@@ -73,6 +74,14 @@ install(FILES
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfig.cmake
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCConfigVersion.cmake
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXC
+)
+set(_cfx_pkg_libs "-lcfx")
+if(UNIX)
+  string(APPEND _cfx_pkg_libs " -lm")
+endif()
+cfx_install_pkg_config(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPkgConfig.pc.in"
+  cfx "CFX C configuration library" "${_cfx_pkg_libs}" "" ""
 )
 
 include(CTest)

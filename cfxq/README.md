@@ -40,7 +40,13 @@ The default query is `.`. Omit the path or pass `-` to read from standard input.
 | `-n`, `--null-input` | Evaluate once with `null` as input. Specify an explicit input format. |
 | `-f`, `--from-file FILE` | Read the UTF-8 query from a file, subject to the `query-bytes` limit. The only positional argument is the optional input path. |
 | `-e`, `--exit-status` | Return status 1 when the query produces no results or its final result is false or null. |
+| `--version` | Print the CFX version embedded when `cfxq` was built. |
 | `-h`, `--help` | Show command-line help. |
+
+The version comes from the generated CFX version source, so it works when Go
+VCS stamping is disabled with `-buildvcs=false`. For example, a clean build at
+tag `v1.4.0` prints `cfxq 1.4.0`; a build three commits after that tag with local
+changes prints `cfxq 1.4.0-dev.3+g1a2b3c4d5e6.dirty`.
 
 ## Resource limits
 
@@ -149,7 +155,10 @@ the CFX Go library in the same checkout.
 
 ```sh
 mkdir -p build
-go build -o build/cfxq ./cfxq
+sh tools/generate-version.sh go
+CGO_ENABLED=0 go build -buildvcs=false -tags cfx_version_generated \
+  -o build/cfxq ./cfxq
+build/cfxq --version
 go test ./cfxq/...
 ```
 

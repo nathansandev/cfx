@@ -15,6 +15,18 @@ Configure with `-DCMAKE_PREFIX_PATH="$HOME/.local"` on Linux and macOS, or
 `-DCMAKE_PREFIX_PATH="$env:LOCALAPPDATA/CFX"` in PowerShell when using the
 default installation prefix.
 
+On Linux, you can also use pkg-config. Add the installed SDK's library
+directories to `PKG_CONFIG_PATH`, then query or link the C++ package:
+
+```sh
+export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$HOME/.local/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+pkg-config --modversion cfx-cpp
+c++ app.cpp -o app $(pkg-config --cflags --libs cfx-cpp)
+```
+
+The `cfx-cpp` pkg-config package supplies the include path and the C++20
+compiler flag required by the public headers.
+
 ## Parse configuration from memory
 
 `cfx::parse_text` parses a configuration document from memory. The program

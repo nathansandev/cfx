@@ -11,6 +11,7 @@ import (
 
 	"github.com/nathansandev/cfx/cfxq/config"
 	"github.com/nathansandev/cfx/cfxq/query"
+	cfx "github.com/nathansandev/cfx/go"
 )
 
 const usage = `Usage: cfxq [OPTIONS] [QUERY] [PATH]
@@ -25,6 +26,7 @@ Options:
   -f, --from-file FILE    read the query program from FILE
   -e, --exit-status       fail when the final result is false, null, or empty
       --limit NAME=VALUE  override one resource limit (repeatable)
+      --version           print the embedded CFX version
   -h, --help              print this help
 
 Modes: .conf selects CONF, .ini selects INI, and .cfx selects CFX in auto mode.
@@ -48,6 +50,7 @@ functions from other query languages.
 type options struct {
 	mode       config.Mode
 	output     string
+	version    bool
 	nullInput  bool
 	exitStatus bool
 	fromFile   string
@@ -66,6 +69,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, help, err := parseArgs(args)
 	if help && err == nil {
 		if _, err := io.WriteString(stdout, usage); err != nil {
+			fmt.Fprintf(stderr, "cfxq: output error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if opts.version {
+		if err := writeAll(stdout, []byte("cfxq "+cfx.Version()+"\n")); err != nil {
 			fmt.Fprintf(stderr, "cfxq: output error: %v\n", err)
 			return 1
 		}
@@ -195,6 +205,10 @@ func parseArgs(args []string) (options, bool, error) {
 		}
 		if parseOptions && (arg == "-h" || arg == "--help") {
 			return opts, true, nil
+		}
+		if parseOptions && arg == "--version" {
+			opts.version = true
+			return opts, false, nil
 		}
 		if parseOptions && strings.HasPrefix(arg, "-") && arg != "-" {
 			name, value, hasValue := strings.Cut(arg, "=")

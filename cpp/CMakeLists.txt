@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(cfx_cpp LANGUAGES CXX)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXGitVersion.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPkgConfig.cmake)
 
 function(cfx_cpp_enable_test_assertions target)
   if(MSVC)
@@ -70,6 +71,10 @@ install(FILES
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfig.cmake
   ${CMAKE_CURRENT_BINARY_DIR}/CFXCppConfigVersion.cmake
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CFXCpp
+)
+cfx_install_pkg_config(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CFXPkgConfig.pc.in"
+  cfx-cpp "CFX C++ configuration library" "-lcfx_cpp" "" "-std=c++20"
 )
 
 if(CFX_BUILD_TESTS)

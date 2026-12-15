@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/@CFX_PC_PREFIX_RELATIVE_PATH@
+exec_prefix=${prefix}
+libdir=@CFX_PC_LIBDIR@
+includedir=@CFX_PC_INCLUDEDIR@
+
+Name: @CFX_PC_NAME@
+Description: @CFX_PC_DESCRIPTION@
+Version: @CFX_VERSION@
+Libs: -L${libdir} @CFX_PC_LIBS@
+@CFX_PC_PRIVATE_LINE@Cflags: -I${includedir}@CFX_PC_CFLAGS_SUFFIX@

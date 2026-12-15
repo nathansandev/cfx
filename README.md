@@ -104,8 +104,9 @@ python -m pip install "cfx @ git+https://github.com/nathansandev/cfx.git@v0.2.0#
 ### Native SDK
 
 The installers download the latest release bundle with `cfxq`, C and C++
-libraries, headers, and CMake package files. Supported targets include Linux
-x64 and ARM64, macOS Intel and Apple silicon, and Windows x64.
+libraries, headers, and CMake package files. Linux SDK archives also include
+pkg-config metadata. Supported targets include Linux x64 and ARM64, macOS Intel
+and Apple silicon, and Windows x64.
 
 **Linux and macOS**
 
@@ -113,8 +114,44 @@ x64 and ARM64, macOS Intel and Apple silicon, and Windows x64.
 curl -fsSL https://raw.githubusercontent.com/nathansandev/cfx/main/scripts/install.sh | sh
 ```
 
-The default prefix is `~/.local`. Follow the installer's instructions if
-`~/.local/bin` is missing from your `PATH`.
+The installer asks for the install directory and whether to add CFX's
+environment setup to your shell profile. The default prefix is `~/.local`.
+Accepting shell integration adds a managed source block to `.bashrc`, `.zshrc`,
+or `.profile`; declining it leaves your profile untouched and prints a command
+to load the environment in the current shell. That environment makes CFX's
+`bin`, CMake package, and pkg-config package discoverable. The prompts work
+when the installer is piped from `curl` because they read from the terminal.
+
+Set `CFX_INSTALL_PREFIX` or pass `--prefix DIR` to choose another install
+directory. For noninteractive installs, the script uses the selected/default
+prefix and skips shell-profile changes. A home-directory install does not need
+`sudo`. CMake and pkg-config only read the installed files and use your
+environment, so they do not need `sudo` either. Only a protected install prefix
+such as `/usr/local` requires administrator write permission.
+
+To install the development version from a local checkout, run the installer
+from inside the CFX Git repository:
+
+```sh
+sh scripts/install.sh --dev
+```
+
+This builds C, C++, and `cfxq` from that checkout into a temporary staging
+directory, then installs the result to the selected prefix. It requires Git,
+CMake, C and C++ compilers, and Go. The regular curl command continues to
+install the latest published release.
+
+To remove an installation, run this from a POSIX shell or pass the same
+`--prefix DIR` used for a custom install:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nathansandev/cfx/main/scripts/install.sh | sh -s -- --uninstall
+```
+
+The script removes CFX binaries, SDK files, package metadata, its managed
+profile block, and CFX file association assets while leaving unrelated files in
+the prefix. For a noninteractive uninstall, add `--yes`; use `--dry-run` to
+preview first.
 
 **Windows PowerShell**
 
@@ -124,8 +161,16 @@ Invoke-WebRequest https://raw.githubusercontent.com/nathansandev/cfx/main/script
 & $installer
 ```
 
-The installer adds `%LOCALAPPDATA%\CFX\bin` to your user `PATH`. Open a new
-terminal to use `cfxq`.
+The installer adds `%LOCALAPPDATA%\CFX\bin` to your user `PATH` and
+`%LOCALAPPDATA%\CFX` to your user `CMAKE_PREFIX_PATH`. Open a new terminal to
+use `cfxq` and let CMake find the installed packages. These per-user settings do
+not require administrator permission.
+
+To uninstall, download the script as above and run `& $installer -Uninstall`.
+Pass `-Prefix` if you installed to a custom directory. This removes CFX files,
+its user environment entries, and its `.cfx` icon registration without removing
+unrelated files from the installation prefix. For noninteractive use, add
+`-Yes`; use `-DryRun` to preview the actions.
 
 <details>
 <summary>Custom installation directories and file icons</summary>
