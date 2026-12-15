@@ -5,9 +5,86 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "cfx.h"
+
+enum { cfx_test_padding_bytes = 4096 };
+
+static const uint8_t bom_source[] = "\xef\xbb\xbf" "port = 8080\n";
+
+/* Fixtures are written in binary mode at run time: file(WRITE) from CMake and
+   git checkouts both translate line endings on Windows, while this test
+   depends on exact byte counts and on intentional CRLF bytes. */
+static void write_fixture(const char *filename, const void *data, size_t size) {
+    FILE *file = fopen(filename, "wb");
+    assert(file != NULL);
+    assert(fwrite(data, 1, size, file) == size);
+    assert(fclose(file) == 0);
+}
+
+static void write_text_fixture(const char *filename, const char *text) {
+    write_fixture(filename, text, strlen(text));
+}
+
+static void write_fixtures(void) {
+    static const char comment[] = "# comment\r\n";
+    static const char statement[] = "port = 8080\r\n";
+    /* The padding makes the file larger than one 4096-byte read chunk, so
+       loading has to join partial reads before parsing. */
+    uint8_t padded[sizeof(comment) - 1 + cfx_test_padding_bytes + sizeof(statement) - 1];
+    memcpy(padded, comment, sizeof(comment) - 1);
+    memset(padded + (sizeof(comment) - 1), ' ', cfx_test_padding_bytes);
+    memcpy(padded + (sizeof(comment) - 1) + cfx_test_padding_bytes, statement,
+           sizeof(statement) - 1);
+
+    write_fixture("settings.CFX", padded, sizeof(padded));
+    write_text_fixture("settings.ini", "port = 8080\n");
+    write_text_fixture("settings.conf", "port = 8080\n");
+    write_text_fixture("settings", "port = 8080\n");
+    write_text_fixture("invalid.cfx", "port = 01\n");
+    write_fixture("empty.cfx", "", 0);
+    write_fixture("bom.cfx", bom_source, sizeof(bom_source) - 1);
+}
+
+/* A bare assertion cannot show the parser's reason, so failures of parses
+   that are expected to succeed print the error details first. */
+static void report_unexpected_error(const char *filename, cfx_status_t status,
+                                    cfx_error_t **error) {
+    fprintf(stderr, "file_test: %s: expected CFX_STATUS_OK, got status %lu", filename,
+            (unsigned long)status);
+    if (*error) {
+        cfx_error_code_t code;
+        uint8_t present;
+        uint64_t offset, line, column;
+        const uint8_t *message = NULL;
+        uint64_t size = 0;
+        if (cfx_error_code(*error, &code) == CFX_STATUS_OK)
+            fprintf(stderr, ", code %lu", (unsigned long)code);
+        if (cfx_error_position(*error, &present, &offset, &line, &column) == CFX_STATUS_OK &&
+            present)
+            fprintf(stderr, " at offset %llu (line %llu, column %llu)",
+                    (unsigned long long)offset, (unsigned long long)line,
+                    (unsigned long long)column);
+        if (cfx_error_message(*error, &message, &size) == CFX_STATUS_OK)
+            fprintf(stderr, ": %.*s", (int)size, (const char *)message);
+        cfx_error_release(*error);
+        *error = NULL;
+    }
+    fputc('\n', stderr);
+}
+
+static void parse_syntax_file_ok(cfx_instance_t *instance, cfx_mode_t mode, const char *filename,
+                                 const cfx_parse_options_t *options,
+                                 cfx_syntax_document_t **document) {
+    cfx_error_t *error = NULL;
+    cfx_status_t status = cfx_parse_syntax_file(instance, mode, filename, options, document,
+                                                &error);
+    if (status != CFX_STATUS_OK) report_unexpected_error(filename, status, &error);
+    assert(status == CFX_STATUS_OK);
+    assert(error == NULL);
+}
 
 static void expect_error(cfx_instance_t *instance, cfx_mode_t mode, const char *filename,
                          const cfx_parse_options_t *options, cfx_status_t expected_status,
@@ -33,6 +110,7 @@ int main(void) {
     cfx_instance_t *instance = NULL;
     assert(cfx_instance_create(CFX_ABI_VERSION, NULL, NULL, NULL, &instance, NULL) ==
            CFX_STATUS_OK);
+    write_fixtures();
 
     const struct {
         const char *filename;
@@ -52,8 +130,8 @@ int main(void) {
     assert(cfx_parse_options_create(instance, &options, NULL) == CFX_STATUS_OK);
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-        assert(cfx_parse_syntax_file(instance, cases[i].requested_mode, cases[i].filename,
-                              options, &document, NULL) == CFX_STATUS_OK);
+        parse_syntax_file_ok(instance, cases[i].requested_mode, cases[i].filename,
+                             options, &document);
         cfx_mode_t actual_mode;
         assert(cfx_syntax_document_mode(document, &actual_mode) == CFX_STATUS_OK);
         assert(actual_mode == cases[i].expected_mode);
@@ -84,8 +162,7 @@ int main(void) {
 
     assert(cfx_parse_options_set_limit(options, CFX_LIMIT_INPUT_BYTES, 12, NULL) ==
            CFX_STATUS_OK);
-    assert(cfx_parse_syntax_file(instance, CFX_MODE_AUTO, "settings.ini", options, &document, NULL) ==
-           CFX_STATUS_OK);
+    parse_syntax_file_ok(instance, CFX_MODE_AUTO, "settings.ini", options, &document);
     cfx_buffer_t *buffer = NULL;
     assert(cfx_syntax_document_render_to_buffer(document, &buffer, NULL) ==
            CFX_STATUS_OK);
@@ -104,14 +181,12 @@ int main(void) {
            CFX_STATUS_OK);
     expect_error(instance, CFX_MODE_AUTO, "settings.ini", options, CFX_STATUS_RESOURCE_LIMIT,
                  CFX_ERROR_RESOURCE_LIMIT, 1, 0);
-    assert(cfx_parse_syntax_file(instance, CFX_MODE_AUTO, "empty.cfx", options, &document, NULL) ==
-           CFX_STATUS_OK);
+    parse_syntax_file_ok(instance, CFX_MODE_AUTO, "empty.cfx", options, &document);
     assert(cfx_syntax_document_release(document) == CFX_STATUS_OK);
     assert(cfx_parse_options_set_limit(options, CFX_LIMIT_INPUT_BYTES, 1, NULL) ==
            CFX_STATUS_OK);
     cfx_error_t *file_error = NULL;
     cfx_error_t *bytes_error = NULL;
-    const uint8_t bom_source[] = "\xef\xbb\xbf" "port = 8080\n";
     assert(cfx_parse_syntax_file(instance, CFX_MODE_AUTO, "bom.cfx", options,
                           &document, &file_error) == CFX_STATUS_RESOURCE_LIMIT);
     assert(document == NULL);
