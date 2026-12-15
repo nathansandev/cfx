@@ -391,6 +391,21 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Prepare release notes from the tag
+        run: |
+          ref="refs/tags/$GITHUB_REF_NAME"
+          [[ "$(git rev-parse "$ref^{commit}")" == "$GITHUB_SHA" ]]
+          notes="$RUNNER_TEMP/release-notes.md"
+          : > "$notes"
+          if [[ "$(git cat-file -t "$ref")" == tag ]]; then
+            # Use only the message body; Git excludes the tag signature.
+            git for-each-ref --format='%(contents:body)' "$ref" > "$notes"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: cfx-*
@@ -407,8 +422,15 @@ jobs:
             -exec cp '{}' release-assets/ \;
           cd release-assets
           sha256sum -- * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --generate-notes \
-            --title "$GITHUB_REF_NAME" --notes "SDK archives include cfxq, C and C++ libraries, headers and CMake files. Wheels include the C runtime. Verify downloads with SHA256SUMS."
+          notes="$RUNNER_TEMP/release-notes.md"
+          downloads="SDK archives include cfxq, C and C++ libraries, headers and CMake files. Wheels include the C runtime. Verify downloads with SHA256SUMS."
+          if grep -q '[^[:space:]]' "$notes"; then
+            printf '\n## Downloads\n\n%s\n' "$downloads" >> "$notes"
+            args=(--notes-file "$notes")
+          else
+            args=(--generate-notes --notes "$downloads")
+          fi
+          gh release create "$GITHUB_REF_NAME" ./* --verify-tag --title "$GITHUB_REF_NAME" "${args[@]}"
 
   marketplace:
     needs: publish
