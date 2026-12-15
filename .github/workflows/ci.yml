@@ -11,14 +11,17 @@ permissions:
 
 jobs:
   test:
-    name: CI (${{ matrix.os }})
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-24.04
-          - macos-26
-          - windows-2022
+        include:
+          - os: ubuntu-24.04
+            name: Ubuntu
+          - os: macos-26
+            name: macOS
+          - os: windows-2022
+            name: Windows
     uses: ./.github/workflows/test-cross-language.yml
     with:
       runner: ${{ matrix.os }}

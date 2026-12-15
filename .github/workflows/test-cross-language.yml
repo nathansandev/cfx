@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   test:
-    name: Build and Test (${{ inputs.runner }})
+    name: Build and Test
     runs-on: ${{ inputs.runner }}
     steps:
       - name: Check out repository
